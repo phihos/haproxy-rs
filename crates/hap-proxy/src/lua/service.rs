@@ -102,15 +102,20 @@ fn response_message(head: &ResponseHead, version_11: bool, room: usize) -> Optio
         }
     }
     let version: &[u8] = if version_11 { b"HTTP/1.1" } else { b"HTTP/1.0" };
-    let reason = head.reason.clone();
-    let reason = reason.unwrap_or_else(|| hap_http::status::reason(head.status).into());
+    let reason = match &head.reason {
+        Some(reason) => reason.as_slice(),
+        None => hap_http::status::reason(head.status).as_bytes(),
+    };
+    // `set_status` takes nothing above 599.
+    let code = [100, 10, 1].map(|unit| b'0' + (head.status / unit % 10) as u8);
     let mut message = Message::new(room);
+    message.expect_blocks(head.headers.len() + 2);
     message
         .push(Block::Response(StatusLine {
             flags: LineFlags(flags),
             status: head.status,
             version: version.into(),
-            code: head.status.to_string().into_bytes().into(),
+            code: code.as_slice().into(),
             reason: reason.into(),
         }))
         .ok()?;
@@ -150,6 +155,8 @@ impl Applet for Buffers<'_> {
         let Some(mut message) = response_message(&head, self.version_11, self.head_room) else {
             return false;
         };
+        // The head, and the data which follows it.
+        self.io.response.expect_blocks(head.headers.len() + 3);
         while let Some(block) = message.pop_front() {
             if self.io.response.push(block).is_err() {
                 return false;

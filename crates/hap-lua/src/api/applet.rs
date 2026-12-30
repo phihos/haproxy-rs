@@ -41,8 +41,9 @@ pub struct ResponseHead {
     pub status: u16,
     /// `None` for the usual one of the status.
     pub reason: Option<Vec<u8>>,
-    /// In the order of the script's table, the `transfer-encoding` which is added included.
-    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    /// In the order of the script's table, the `transfer-encoding` which is added included. Shared with the
+    /// strings of the script.
+    pub headers: Vec<(Arc<[u8]>, Arc<[u8]>)>,
     /// The end of the body can be told (`XFER_LEN`).
     pub length_known: bool,
     pub content_length: bool,
@@ -431,10 +432,16 @@ fn response_table(lua: &mut Lua, what: &str) -> Result<TableRef, LuaError> {
 
 fn add_header(lua: &mut Lua, data: &Shared) -> Outcome {
     check(lua, data, true)?;
-    let name = core::c_string(lua, 2)?;
-    let value = lua.check_string(3)?;
+    // Both are checked as strings, which turns a number into one in its place.
+    let name = lua.check_bytes(2)?;
+    lua.check_bytes(3)?;
+    let value = lua.arg(3);
     let response = response_table(lua, "add_header")?;
-    let key = lua.new_string(&name)?;
+    // C takes the name up to its first NUL.
+    let key = match name.iter().position(|&c| c == 0) {
+        Some(end) => lua.new_string(&name[..end])?,
+        None => lua.arg(2),
+    };
     let values = match lua.raw_get(response, key) {
         Value::Nil => {
             let values = lua.create_table(1, 0)?;
@@ -445,7 +452,7 @@ fn add_header(lua: &mut Lua, data: &Shared) -> Outcome {
         other => {
             let message = [
                 b"Lua: 'add_header' internal error: AppletHTTP['response']['",
-                &name[..],
+                super::c_bytes(&name),
                 b"'] is expected as an array. ",
                 other.type_of().name().as_bytes(),
                 b" found",
@@ -454,7 +461,6 @@ fn add_header(lua: &mut Lua, data: &Shared) -> Outcome {
             return Err(lua.error_from_host(message));
         }
     };
-    let value = lua.new_string(&value)?;
     let end = lua.raw_len(values) + 1;
     lua.raw_set(values, Value::Int(end), value)?;
     lua.push(Value::Bool(true))?;
@@ -481,7 +487,6 @@ fn set_status(lua: &mut Lua, data: &Shared) -> Outcome {
 /// `hlua_applet_http_send_response` does.
 fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError> {
     let Some(Object {
-        name,
         status,
         reason,
         version_11,
@@ -491,9 +496,10 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
         return Err(lua.arg_error(1, "(null)"));
     };
     let (status, reason, version_11) = (*status, reason.clone(), *version_11);
-    let prefix = [b"Lua applet http '", &name[..], b"': "].concat();
     let fail = |lua: &mut Lua, parts: &[&[u8]]| {
-        let message = [&prefix[..], &parts.concat()].concat();
+        let name = lua.userdata::<Object>(object).map(|o| &o.name[..]);
+        let name = name.unwrap_or_default();
+        let message = [b"Lua applet http '", name, b"': ", &parts.concat()].concat();
         lua.error_from_host(message)
     };
     if status < 200 && status != 101 {
@@ -510,6 +516,8 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
         reason,
         ..ResponseHead::default()
     };
+    // Room for what a response usually has.
+    head.headers.reserve(4);
     let mut flags = MsgFlags(MsgFlags::RESP);
     let mut length = None;
     let mut key = Value::Nil;
@@ -526,15 +534,15 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
                 ],
             ));
         };
-        let name = lua.bytes(next).unwrap_or_default().to_vec();
-        let shown = super::c_bytes(&name).to_vec();
+        let name = lua.check_shared(next);
+        let shown = super::c_bytes(&name);
         let Value::Table(values) = values else {
             let kind = values.type_of().name().as_bytes();
             return Err(fail(
                 lua,
                 &[
                     b"AppletHTTP['response']['",
-                    &shown,
+                    shown,
                     b"'] element must be an table. got ",
                     kind,
                     b".\n",
@@ -553,7 +561,7 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
                         lua,
                         &[
                             b"AppletHTTP['response']['",
-                            &shown,
+                            shown,
                             b"'][] element must be a number. got ",
                             kind,
                             b".\n",
@@ -568,7 +576,7 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
                     lua,
                     &[
                         b"AppletHTTP['response']['",
-                        &shown,
+                        shown,
                         b"'][",
                         id.as_bytes(),
                         b"] element must be a string. got ",
@@ -577,8 +585,8 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
                     ],
                 ));
             };
-            let value = lua.bytes(value).unwrap_or_default().to_vec();
-            let invalid: [&[u8]; 3] = [b"Invalid '", &shown, b"' header.\n"];
+            let value = lua.check_shared(value);
+            let invalid: [&[u8]; 3] = [b"Invalid '", shown, b"' header.\n"];
             if name.eq_ignore_ascii_case(b"transfer-encoding") {
                 if parse_transfer_encoding(&mut flags, &value).is_err() {
                     return Err(fail(lua, &invalid));
@@ -605,8 +613,10 @@ fn response_head(lua: &mut Lua, object: Value) -> Result<ResponseHead, LuaError>
     if version_11 && !head.length_known && status >= 200 && status != 204 && status != 304 {
         head.transfer_encoding = true;
         head.length_known = true;
-        head.headers
-            .push((b"transfer-encoding".to_vec(), b"chunked".to_vec()));
+        head.headers.push((
+            Arc::from(&b"transfer-encoding"[..]),
+            Arc::from(&b"chunked"[..]),
+        ));
     }
     Ok(head)
 }

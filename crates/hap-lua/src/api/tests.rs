@@ -746,7 +746,7 @@ fn an_http_service_reads_the_request_and_frames_its_response() {
     assert_eq!(written(&stream), "abc\n|defg|hijk");
     let head = stream.service.head.expect("head");
     assert!(head.transfer_encoding && head.length_known && !head.chunked);
-    let header = |name: &str, value: &str| (name.into(), value.into());
+    let header = |name: &str, value: &str| (name.as_bytes().into(), value.as_bytes().into());
     assert_eq!(
         head.headers,
         [

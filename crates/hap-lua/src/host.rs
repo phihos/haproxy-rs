@@ -217,6 +217,14 @@ impl Lua {
         }
     }
 
+    /// The bytes of the string `value`, shared with it; nothing of another value.
+    pub(crate) fn check_shared(&self, value: Value) -> Arc<[u8]> {
+        match value {
+            Value::Str(s) => self.heap.shared_str(s),
+            _ => Arc::from(&b""[..]),
+        }
+    }
+
     pub(crate) fn opt_bytes(
         &mut self,
         index: usize,
