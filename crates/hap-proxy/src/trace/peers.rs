@@ -119,6 +119,7 @@ pub(crate) struct Of<'a> {
 
 impl<'a> Of<'a> {
     /// The lines about the peer at `at`, on the connection it has.
+    #[inline]
     pub fn peer(
         shared: &'a Shared,
         section: &'a Section,
@@ -168,16 +169,28 @@ impl<'a> Of<'a> {
         }
     }
 
+    #[inline(always)]
     fn write(
+        &self,
+        level: usize,
+        events: u64,
+        place: (Option<&'static str>, &'static str),
+        message: &str,
+    ) {
+        // Several times a message.
+        if self.shared.logs.trace.on(SOURCE) {
+            self.written(level, events, place, message);
+        }
+    }
+
+    #[inline(never)]
+    fn written(
         &self,
         level: usize,
         events: u64,
         (function, at): (Option<&'static str>, &'static str),
         message: &str,
     ) {
-        if !self.shared.logs.trace.on(SOURCE) {
-            return;
-        }
         let place = Place {
             source: SOURCE,
             level,
@@ -252,6 +265,7 @@ impl<'a> Of<'a> {
         self.write(level::ERROR, events, (None, at), message);
     }
 
+    #[inline]
     pub fn proto(&self, events: u64, at: &'static str, message: &str) {
         self.write(level::PROTO, events, (None, at), message);
     }
@@ -265,6 +279,7 @@ impl<'a> Of<'a> {
     }
 
     /// `TRACE_ENTER()`, `TRACE_LEAVE()` and the developer lines.
+    #[inline]
     pub fn devel(&self, events: u64, function: &'static str, at: &'static str, message: &str) {
         self.write(level::DEVELOPER, events, (Some(function), at), message);
     }
