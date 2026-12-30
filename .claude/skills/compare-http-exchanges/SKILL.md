@@ -563,6 +563,14 @@ says which functions and which callers the instructions are (`sum`). What it has
   reference receives from every ready connection before its tasks send, so its sends to a server come in a run, while a
   task which receives, processes and sends in one go spaces them by a whole request's work. A `yield_now()` right before
   a send shows the effect (origin sleeps 0.4 to 0.02 per request); one farther back, with other awaits between, does not.
+- What a turn of the loop holds, without a build: preload a throwaway C library (scratchpad, never the tree) which wraps
+  `epoll_wait`, `recv`, `recvfrom`, `recvmsg`, `send`, `sendto`, `sendmsg` and `writev` (the reference writes with
+  `sendmsg`), and records in a mapped file the call, the side (the peer's port says server or client) and the events
+  returned. Between two `epoll_wait` it then reads as a line like `RRRrrsssccc` (recv from server, client; send to
+  server, client). Count the sends to one side in a row: `origin woken` follows that, not the length of the turn. The
+  reference sends all to servers first and then all to clients (a request's stream is a hop nearer the run queue than a
+  response's). Runtime settings (`event_interval`, events per poll) are tried with an environment variable in one quick
+  build and a wrapper script named `haproxy` per value.
 - That is what `stream/turns.rs` does since: a task goes to the back of the run queue (`wake_by_ref`, not
   `yield_now`, which polls the driver first) ahead of a head, where another connection's task was polled since its own
   last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,

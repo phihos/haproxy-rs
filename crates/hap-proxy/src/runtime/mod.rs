@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::io::PipeReader;
 use std::marker::PhantomData;
+use std::num::NonZeroI32;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
@@ -174,6 +175,19 @@ pub(crate) struct Running {
     handles: Vec<thread::JoinHandle<()>>,
     /// Closed at the other end once every thread is gone.
     ended: PipeReader,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_is_what_the_tuning_says_or_as_long_as_in_c() {
+        let n = NonZeroI32::new;
+        assert_eq!(turn_limits(None, None), (280, 200));
+        assert_eq!(turn_limits(n(-1), n(-7)), (280, 200));
+        assert_eq!(turn_limits(n(1), n(3)), (1, 3));
+    }
 }
 
 #[cfg(test)]
@@ -345,6 +359,23 @@ async fn busy_poll(shared: Arc<Shared>, index: usize) {
     }
 }
 
+/// How many tasks a thread runs before it asks for events again
+/// (`tune.runqueue-depth`, C: `RUNQUEUE_DEPTH`), and how many events it takes
+/// at once (`tune.maxpollevents`, C: `MAX_POLL_EVENTS`). The longer the turn,
+/// the more messages for one peer go out while it is still awake. A value of
+/// zero or less is the default, as in C.
+fn turn_limits(depth: Option<NonZeroI32>, events: Option<NonZeroI32>) -> (u32, usize) {
+    let set = |value: Option<NonZeroI32>| {
+        value
+            .and_then(|n| u32::try_from(n.get()).ok())
+            .filter(|&n| n > 0)
+    };
+    (
+        set(depth).unwrap_or(280),
+        set(events).map_or(200, |n| n as usize),
+    )
+}
+
 fn run_thread(
     shared: Arc<Shared>,
     place: ThreadInfo,
@@ -354,7 +385,13 @@ fn run_thread(
     sockets: Vec<(Socket, Receiver)>,
 ) {
     let mut builder = tokio::runtime::Builder::new_current_thread();
-    builder.enable_io().enable_time();
+    let tune = &shared.global.no_effect;
+    let (depth, events) = turn_limits(tune.runqueue_depth, tune.max_poll_events);
+    builder
+        .enable_io()
+        .enable_time()
+        .event_interval(depth)
+        .max_io_events_per_tick(events);
     // How busy it is, for `maxcompcpuusage` and whoever asks.
     filters::load::set_group(place.group);
     let published = shared.clone();
