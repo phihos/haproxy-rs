@@ -1,0 +1,16 @@
+title = "Lua services: memory of large answers; library calls and sort"
+status = "ready"
+priority = 10
+depends_on = ["lua-calls"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+vtc = []
+details = """
+Left by lua-calls.
+1. Memory first: a Lua service which answers with 1 MiB while clients reset levels off at 230 to 280 MB, C at 50 to 90 (four threads; ours also answers some ten times as many, so compare at the same rate and number of clients). Suspected: `send_step` (hap-lua/src/api/applet.rs) copies the string, and the collector learns of it late. How much does a waiting service hold for a string of N bytes, and what
+does the collector count? C keeps one string on the stack of the coroutine and copies what fits the buffer. Also a client which reads slowly, `core.tcp` sockets with large sends, and `tune.lua.maxmem`.
+2. Calls of library functions (math, string) cost twice liblua's CPU, `sort` with an order function 1.9 times, methods 1.7: `call_frame`, `call_and_go_on`, `finish`, `deliver` (vm/call.rs, vm/exec.rs); `sort` boxes a continuation for each comparison (9% of its instructions are malloc and free). A smaller `Frame` was bounded: nothing. Is there a way for functions which return at
+once (most of math and string) that makes no frame at all? Time it with one function first.
+3. After an action raised an error under a script's call hook, C reports four more `call` events, of its own protected calls.
+4. 78 allocations a service request; the largest: Lua tables 14, `start_response` 10, the message's queue growing 7, `add_header` 6.
+"""

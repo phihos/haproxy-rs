@@ -15,4 +15,5 @@ Left by filtered-bodies-end, whose `counters.py` (compare-filters) finds them; d
 4. The server timeout with split chunks from an HTTP/3 client, and answers in split chunks to an HTTP/2 client: not compared yet.
 Found by rules-cost, on main too: `random_filters.py` (compare-filters) seed 77123 case 11 and seed 66190 case 7 and seed 71503000 case 6 differ on every run, C on none.
 Also seed 90811000 case 1, on every run: a filter whose `msg:forward(3)` fails at the third piece of a chunked request. The client gets 500 from both, but the server has got from C also the chunk `2 ae` and `0\r\n` of the last one, from ours only the first chunk. When does C's mux write what the filter has let through before the stream is ended?
+And seed 318811000 case 13, on every run: C calls `forward` a few more times (`forward=0`).
 """
