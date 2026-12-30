@@ -400,7 +400,12 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         });
     // The client took nothing of the response for its time, so its side is
     // shut first.
-    let stalled_client = cause == b'c' && state == b'D' && outline.request_complete;
+    let stalled_client = cause == b'c'
+        && state == b'D'
+        && outline.request_complete
+        && !outline.tcp
+        && !outline.multiplexed
+        && outline.upgraded.is_none();
     let client_first = half_ended
         || stalled_client
         || refused_stream
