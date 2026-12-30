@@ -374,7 +374,7 @@ impl Chain {
         // As the filters of the backend (`FLT_FL_IS_BACKEND_FILTER`).
         let of_backend = at != frontend;
         // Where each of the proxy's filters is in the chain, if attached.
-        let mut attached: Vec<Option<usize>> = Vec::new();
+        let mut attached: SmallVec<[Option<usize>; 4]> = SmallVec::new();
         for (number, filter) in proxy.filters.all.iter().enumerate() {
             let made: Option<Box<dyn Filter>> = if !filter.enabled {
                 None
@@ -435,7 +435,7 @@ impl Chain {
             order
                 .iter()
                 .filter_map(|&i| attached.get(i).copied().flatten())
-                .collect::<Vec<_>>()
+                .collect::<SmallVec<[usize; 4]>>()
         };
         let mut state = self.state.borrow_mut();
         // The backend's come after for the request and before for the response.

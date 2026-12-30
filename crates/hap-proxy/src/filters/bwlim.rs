@@ -8,6 +8,7 @@ use hap_core::freq::FreqCtr;
 use hap_sample::Direction;
 use hap_sample::expr::Expr;
 use hap_stick::{DataType, EntryRef, Table};
+use smallvec::SmallVec;
 use tokio::time::{Duration, Instant};
 
 use super::body::Body;
@@ -161,8 +162,9 @@ enum Kind {
 
 struct BwlimStream {
     direction: Limited,
-    name: Vec<u8>,
-    proxy: Vec<u8>,
+    /// Beside the filter where short: a stream has one of each for every limit.
+    name: SmallVec<[u8; 22]>,
+    proxy: SmallVec<[u8; 22]>,
     /// The filter's limit, and its smallest piece.
     limit: u32,
     min_size: u32,
@@ -189,7 +191,7 @@ pub(crate) trait Settable {
 
 impl Settable for BwlimStream {
     fn is(&self, proxy: &[u8], name: &[u8]) -> bool {
-        self.proxy == proxy && self.name == name
+        self.proxy[..] == *proxy && self.name[..] == *name
     }
 
     fn shared(&self) -> Option<(Arc<Table>, Arc<Expr>, Clock)> {
@@ -390,8 +392,8 @@ pub(super) fn attach(config: &Config, proxy: &[u8], shared: &Shared) -> Option<B
     };
     Some(Box::new(BwlimStream {
         direction: config.direction,
-        name: config.name.clone(),
-        proxy: proxy.to_vec(),
+        name: SmallVec::from_slice(&config.name),
+        proxy: SmallVec::from_slice(proxy),
         limit: config.limit,
         min_size: config.min_size,
         kind,
