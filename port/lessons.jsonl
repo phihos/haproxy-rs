@@ -311,3 +311,4 @@
 {"item": "samples-speed", "refusals": {}, "lesson": "Subtract what a plain request costs before comparing: only then the kinds which are really dearer than C stand out."}
 {"item": "external-checks-load", "refusals": {}, "lesson": "A result which depends on when a late thread looks is a fault of what made it late: find that, not the order of the two looks."}
 {"item": "lua-speed", "refusals": {}, "lesson": "Time an interpreter as well as counting its instructions: a value written in pieces and read back whole stalls, which halved the speed at the same count."}
+{"item": "many-headers", "refusals": {}, "lesson": "Time the part alone in a loop first: that bounds what an item on it can give, here a fifth of the gap it was planned for."}

@@ -1,5 +1,5 @@
 title = "Requests and responses with many header lines cost half as much again as in C"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["samples-speed"]
 touches = ["crates/hap-http/", "crates/hap-sample/src/pattern/", "crates/hap-proxy/src/h1/"]
