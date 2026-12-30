@@ -174,6 +174,13 @@ async fn purge(shared: Arc<Shared>, proxy: usize, table: Arc<Table>) {
     }
 }
 
+/// Has glibc sort the small blocks freed so far into its free lists. It keeps
+/// them aside until a big one is asked for, and after a million removed entries
+/// that one request takes tens of milliseconds. C's entries are in pools.
+fn sort_freed() {
+    std::hint::black_box(Vec::<u8>::with_capacity(4096));
+}
+
 async fn expire(table: Arc<Table>, clock: Clock) {
     let sooner = Arc::new(Notify::new());
     let notify = sooner.clone();
@@ -184,7 +191,9 @@ async fn expire(table: Arc<Table>, clock: Clock) {
             return;
         };
         let next = loop {
-            if let Some(next) = run.step() {
+            let done = run.step();
+            sort_freed();
+            if let Some(next) = done {
                 break next;
             }
             yield_now().await;

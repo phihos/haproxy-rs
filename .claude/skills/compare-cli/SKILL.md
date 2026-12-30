@@ -394,3 +394,7 @@ and entries change far from where the dump stands (near it the sockets' buffers 
 
 A client which pipelines lines gets their answers in one write (C holds them while more lines are there): a new way
 to leave the connection's loop in `cli/mod.rs` must send `pending` first.
+
+A stall of some 30 ms which no step of ours shows, after very many small objects were freed, is glibc: it sorts its
+fastbins all at the next large request. `GLIBC_TUNABLES=glibc.malloc.mxfast=0` in the environment tells whether
+that is it; the table expiry asks for a large block now and then instead (`stick/mod.rs`, `sort_freed`).
