@@ -54,7 +54,7 @@ pub(crate) fn run(lua: &mut Lua, task: impl Task) -> Outcome {
 }
 
 /// The table itself, when a read or write of `object` can call nothing.
-fn plain(lua: &Lua, object: Value) -> Option<TableRef> {
+pub(crate) fn plain(lua: &Lua, object: Value) -> Option<TableRef> {
     match object {
         Value::Table(t) => lua.heap.table(t)?.metatable.is_none().then_some(t),
         _ => None,

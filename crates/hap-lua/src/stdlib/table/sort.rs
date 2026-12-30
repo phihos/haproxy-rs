@@ -258,7 +258,22 @@ impl Task for Sort {
             self.answered(lua, answer.truthy())?;
         }
         let table = lua.arg(1);
-        match self.ops.pop_front() {
+        // Without a metatable nothing can be asked: the elements are read and written here. The
+        // order function may give the table one at any call.
+        let plain = task::plain(lua, table);
+        let next = loop {
+            match (self.ops.pop_front(), plain) {
+                (Some(Op::Read(i, slot)), Some(table)) => {
+                    let value = lua.raw_get(table, Value::Int(i));
+                    lua.set_arg(slot, value);
+                }
+                (Some(Op::Write(i, slot)), Some(table)) => {
+                    lua.raw_set(table, Value::Int(i), lua.arg(slot))?;
+                }
+                (next, _) => break next,
+            }
+        };
+        match next {
             Some(Op::Read(i, slot)) => {
                 self.reading = slot;
                 Ok(Request::Get(table, Value::Int(i)))
