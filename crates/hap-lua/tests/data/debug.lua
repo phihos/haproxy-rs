@@ -120,3 +120,12 @@ debug.sethook(function(e) debug.sethook() print(debug.traceback()) end, "l")
 local w = 1
 debug.sethook(function(e) error({}) end, "c")
 print(select("#", pcall(function() end)))
+--- sethook_off_for_the_handler_after_a_hook_overflows
+-- The call of the hook is the call which is one too many: hooks stay off for the message handler.
+local events = {}
+debug.sethook(function(e) events[#events + 1] = e end, "crl")
+local ok, message = xpcall(function() error("x") end, function(m) error("again") end)
+local caught = #events
+local closed = pcall(function() local t <close> = setmetatable({}, {__close = function() error("c") end}) error("o") end)
+debug.sethook()
+print(ok, message, caught, closed, #events - caught)

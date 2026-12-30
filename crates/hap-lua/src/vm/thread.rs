@@ -161,6 +161,10 @@ pub(crate) struct Thread {
     pub hook_count: u32,
     /// What `debug.sethook` has set, in place of the host's hook.
     pub script: Option<Box<ScriptHook>>,
+    /// A hook could not be called: C leaves hooks off for the message handler
+    /// which gets that error, until the error is caught (`luaD_hook` sets
+    /// `allowhook` back only when the call returns).
+    pub hook_failed: bool,
     /// The thread cannot yield at all (the main thread, and calls made by the host).
     pub main: bool,
 }
@@ -183,6 +187,7 @@ impl Default for Thread {
             collect_top: None,
             hook_count: 0,
             script: None,
+            hook_failed: false,
             main: false,
         }
     }
@@ -195,7 +200,9 @@ impl Thread {
 
     /// Whether no events are due: in a hook, or in a finalizer (`GCTM`).
     pub fn hooks_off(&self) -> bool {
-        self.finalizers != 0 || (self.frames.iter()).any(|f| matches!(f.then, Then::Hook { .. }))
+        self.finalizers != 0
+            || self.hook_failed
+            || (self.frames.iter()).any(|f| matches!(f.then, Then::Hook { .. }))
     }
 
     pub fn push_frame(&mut self, frame: Frame) {

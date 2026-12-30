@@ -190,3 +190,5 @@ false	bad argument #2 to 'debug.sethook' (string expected, got no value)
 false	bad argument #2 to 'debug.sethook' (string expected, got table)
 false	bad argument #3 to 'debug.sethook' (number expected, got string)
 error 2: case:6: in hook line
+--- sethook_off_for_the_handler_after_a_hook_overflows
+false	error in error handling	596	false	13

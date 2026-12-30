@@ -708,6 +708,8 @@ impl Lua {
 
     /// Closes what is above `level` for the protected frame `catcher`, then hands it the error.
     fn close_level(&mut self, catcher: usize, level: usize, error: Option<LuaError>) -> Stepped {
+        // Caught: `__close` methods run with hooks again (`luaD_pcall`).
+        self.thread.hook_failed = false;
         while self.thread.frames.len() > catcher + 1 {
             self.thread.pop_frame();
         }

@@ -201,6 +201,8 @@ impl Lua {
         let at = self.thread.live_top();
         self.thread.top = at;
         self.push_all(&[function.unwrap_or_default(), name, line])?;
-        self.call_frame(at, at, Then::Hook { top, after }, true, true, false)
+        let called = self.call_frame(at, at, Then::Hook { top, after }, true, true, false);
+        self.thread.hook_failed |= called.is_err();
+        called
     }
 }
