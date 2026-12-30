@@ -13,14 +13,18 @@ use hap_sample::Direction;
 #[derive(Debug, Default)]
 pub struct Slots(Box<[Option<Vec<u8>>]>);
 
-/// The values a stream has captured.
+/// The values a stream has captured. Few proxies capture, and only their
+/// streams keep room for it.
 #[derive(Debug, Default)]
-pub struct Captured {
-    pub request: Slots,
-    pub response: Slots,
+pub struct Captured(Option<Box<Kept>>);
+
+#[derive(Debug, Default)]
+struct Kept {
+    request: Slots,
+    response: Slots,
     /// `%CC` and `%CS`
-    pub client_cookie: Option<Vec<u8>>,
-    pub server_cookie: Option<Vec<u8>>,
+    client_cookie: Option<Vec<u8>>,
+    server_cookie: Option<Vec<u8>>,
 }
 
 fn declared(frontend: &Proxy, direction: Direction) -> (&[CaptureHeader], u32) {
@@ -72,18 +76,62 @@ impl Slots {
 impl Captured {
     /// All slots of `frontend`, empty.
     pub fn new(frontend: &Proxy) -> Captured {
+        if frontend.request_captures == 0 && frontend.response_captures == 0 {
+            return Captured(None);
+        }
         let slots = |n: u32| Slots(vec![None; n as usize].into_boxed_slice());
-        Captured {
+        Captured(Some(Box::new(Kept {
             request: slots(frontend.request_captures),
             response: slots(frontend.response_captures),
-            ..Captured::default()
+            ..Kept::default()
+        })))
+    }
+
+    pub fn request_values(&self) -> Option<&[Option<Vec<u8>>]> {
+        self.0.as_ref()?.request.values()
+    }
+
+    pub fn response_values(&self) -> Option<&[Option<Vec<u8>>]> {
+        self.0.as_ref()?.response.values()
+    }
+
+    pub fn client_cookie(&self) -> Option<&[u8]> {
+        self.0.as_ref()?.client_cookie.as_deref()
+    }
+
+    pub fn server_cookie(&self) -> Option<&[u8]> {
+        self.0.as_ref()?.server_cookie.as_deref()
+    }
+
+    pub fn take_client_cookie(&mut self) -> Option<Vec<u8>> {
+        self.0.as_mut()?.client_cookie.take()
+    }
+
+    pub fn take_server_cookie(&mut self) -> Option<Vec<u8>> {
+        self.0.as_mut()?.server_cookie.take()
+    }
+
+    pub fn set_client_cookie(&mut self, cookie: Option<Vec<u8>>) {
+        if cookie.is_some() || self.0.is_some() {
+            self.kept().client_cookie = cookie;
         }
     }
 
+    pub fn set_server_cookie(&mut self, cookie: Option<Vec<u8>>) {
+        if cookie.is_some() || self.0.is_some() {
+            self.kept().server_cookie = cookie;
+        }
+    }
+
+    fn kept(&mut self) -> &mut Kept {
+        self.0.get_or_insert_default()
+    }
+
     fn slots(&mut self, direction: Direction) -> &mut Slots {
+        let kept = self.kept();
         match direction {
-            Direction::Request => &mut self.request,
-            Direction::Response => &mut self.response,
+            Direction::Request => &mut kept.request,
+            Direction::Response => &mut kept.response,
         }
     }
 

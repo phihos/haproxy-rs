@@ -223,7 +223,7 @@ pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
         server: None,
         last_date: stream.persist.last_date,
         first_date: stream.persist.first_date,
-        captured: stream.captured.client_cookie.take(),
+        captured: stream.captured.take_client_cookie(),
     };
     let mut after = None;
     while let Some(mut at) = stream.request.find_header(b"cookie", after.as_ref(), true) {
@@ -248,7 +248,7 @@ pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
     stream.persist.client = seen.state;
     stream.persist.last_date = seen.last_date;
     stream.persist.first_date = seen.first_date;
-    stream.captured.client_cookie = seen.captured;
+    stream.captured.set_client_cookie(seen.captured);
     if let Some(server) = seen.server {
         assign(stream, server);
     }
@@ -277,6 +277,7 @@ fn set_cookies(stream: &mut Stream<'_>) -> bool {
     };
     let mut present = false;
     let mut after = None;
+    let mut captured = stream.captured.take_server_cookie();
     while let Some(mut at) = stream
         .response
         .find_header(b"set-cookie", after.as_ref(), true)
@@ -290,7 +291,7 @@ fn set_cookies(stream: &mut Stream<'_>) -> bool {
         };
         let mut text = field.value.to_vec();
         let (start, length) = trimmed(&text);
-        let scanned = rules.header(&mut stream.captured.server_cookie, &mut text, start, length);
+        let scanned = rules.header(&mut captured, &mut text, start, length);
         if let Some(left) = scanned.shortened {
             text.truncate(left);
             let _ = stream.response.replace_header_value(&mut at, &text, false);
@@ -318,6 +319,7 @@ fn set_cookies(stream: &mut Stream<'_>) -> bool {
         }
         after = Some(at);
     }
+    stream.captured.set_server_cookie(captured);
     present
 }
 

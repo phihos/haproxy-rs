@@ -5,6 +5,7 @@ use super::{Progress, ResponseError, UploadError};
 use crate::stream::Stream;
 use crate::stream::client::RequestError;
 use crate::stream::count::counting;
+use crate::stream::rarely::rarely;
 use std::cell::RefCell;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -88,7 +89,13 @@ pub(super) fn both_directions<'r>(
                 }
             }
         });
-        let response_result = counting(response_result, contstats, running).await;
+        // Few proxies count while the exchange runs, and their counting has a box: the future
+        // of every exchange would hold its place.
+        let response_result = if contstats {
+            rarely(counting(response_result, true, running)).await
+        } else {
+            response_result.await
+        };
         if matches!(response_result, Some(Ok(()))) {
             progress.response_done.set(true);
             progress.signals.notify_one(Signal::Answered);
@@ -97,7 +104,11 @@ pub(super) fn both_directions<'r>(
                 request_result = Some(if progress.server_failed.get() {
                     Err(UploadError::ServerGone)
                 } else {
-                    counting(request, contstats, running).await
+                    if contstats {
+                        rarely(counting(request, true, running)).await
+                    } else {
+                        request.await
+                    }
                 });
             }
         }

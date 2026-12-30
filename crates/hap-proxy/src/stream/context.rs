@@ -792,11 +792,11 @@ impl LogContext for Stream<'_> {
     }
 
     fn request_captures(&self) -> Option<&[Option<Vec<u8>>]> {
-        self.captured.request.values()
+        self.captured.request_values()
     }
 
     fn response_captures(&self) -> Option<&[Option<Vec<u8>>]> {
-        self.captured.response.values()
+        self.captured.response_values()
     }
 
     fn status(&self) -> i64 {
@@ -862,11 +862,11 @@ impl LogContext for Stream<'_> {
     }
 
     fn client_cookie(&self) -> Option<&[u8]> {
-        self.captured.client_cookie.as_deref()
+        self.captured.client_cookie()
     }
 
     fn server_cookie(&self) -> Option<&[u8]> {
-        self.captured.server_cookie.as_deref()
+        self.captured.server_cookie()
     }
 
     fn termination(&self) -> [u8; 2] {
