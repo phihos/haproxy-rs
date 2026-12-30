@@ -1,0 +1,14 @@
+title = "Peers: a lesson takes 1.3 to 1.45 times as long as in C at the same CPU time"
+status = "ready"
+priority = 12
+depends_on = ["peers-learn"]
+touches = ["crates/hap-proxy/src/peers/", "crates/hap-stick/"]
+subsystems = []
+upstream = ["src/peers.c"]
+vtc = []
+details = """
+Left by peers-learn. One million entries, release builds, from the request to the end, two runs: C to C 0.55 and 0.75 s, C to ours 0.73 and 0.99, ours to C 0.60 and 0.80, ours to ours 0.86 and 1.08; the CPU of the learner is level. A longer lesson means that a newcomer keeps fewer entries of a table which expires meanwhile (944 to 973 thousand of a million; C keeps all, or also loses some under load).
+1. Where does the time go which is not CPU? Count for both programs the reads, writes, bytes in each, wake-ups and acknowledgements of a lesson (`strace -c -f`, `stall.py`, resync.py of compare-peers), and how long each side waits for the other: a learner which reads less at a time, or acknowledges later, lets the teacher wait. No change before the wait has a name.
+2. `softstop.py` seed 4170, older than peers-learn: 0.3 s after the stop ours still holds `key=k0` in table `g`, C nothing.
+3. `traces.py` 7320 and 7367, `hostile.py` 1 plain and 3 split cases which differ on every run: which are rules, which chance?
+"""

@@ -14,4 +14,5 @@ Proof: churn.py of compare-cli with 200,000 servers and 20,000 backends beside T
 reg-tests/server/cli_purge_all_servers.vtc is a race between the purge and the first request; under load the reference failed 15 of 700 runs, ours 25: look whether ours is later there.
 reg-tests/server/cli_purge_server.vtc under load: the reference failed 18 of 400, ours 24, of which 3 with a 503 for client c2 that the reference never gave: look at those.
 From state-files-rest, not tried: health checks over TLS after a server state file has set use_ssl to -1 (C: check.c:1836; checks/run.rs does not read the server's value), `sticky` and hash balancing during a slowstart which a state file continues.
+A server which one added at run time tracked stays marked for good in C (`srv_apply_track()` sets `SRV_F_NAME_REFD`, nothing clears it): once the tracker is deleted ours lets it be renamed ("Server name updated."), C refuses. `referred()` in server/dynamic.rs asks only for the trackers of now; set `name_referred` when a tracker is added. The same flag stands in the way of `del server`: check both. `cmd_random.py`, seed 91301006.
 """
