@@ -14,4 +14,6 @@ details = """
 3. 55501/2 (`set - req`): the server gets a chunk of 0x3F6B bytes, 0x3F69 in C.
 4. Streams which now stall until `timeout server` as in C: many of them at once, their memory against C's, and a configuration without `timeout server`.
 5. `bwlim` on a GET adds 17.3k instructions, C 6.1k: `Chain::again` for responses too.
+Added while under way, without filters: the server timeout during a slow upload. Chunks of one byte every 1.2 s, `timeout server 2s`: once the size line of a chunk came apart from its data (`1\\r\\n`, then `x\\r\\n`),
+what is sent afterwards no longer starts the timeout anew: 504 at 4.4 s, C 10.4 s, the last send plus two (`timeouts.py random 39585000 16` of compare-http-exchanges, case r010, every run). With whole chunks only it is right.
 """
