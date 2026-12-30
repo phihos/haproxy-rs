@@ -302,3 +302,4 @@
 {"item": "large-config", "refusals": {}, "lesson": "Ask for the figures of the shapes nobody has measured, not only for the one of the item: 1000 frontends with a small maxconn showed a fault which every test had missed."}
 {"item": "quic-request-cost", "refusals": {}, "lesson": "A table of cost by step, C beside ours, says where not to look: what is left of a small HTTP/3 request lies in the runs of tasks and the shared stream engine, not in QUIC."}
 {"item": "filtered-bodies-end", "refusals": {}, "lesson": "When what is written differs from what was read (filters), count at the write; one counter for both hides it from every test without a filter."}
+{"item": "large-tables-cli", "refusals": {}, "lesson": "Measure how long one command keeps others waiting, not only its CPU: answers built in one go were invisible in every total."}

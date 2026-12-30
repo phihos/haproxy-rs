@@ -1,5 +1,5 @@
 title = "Commands over large tables and many servers: CPU of set table, and threads held up by show table and show stat"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["large-config"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-stick/"]
