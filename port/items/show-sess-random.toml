@@ -1,0 +1,15 @@
+title = "show sess and show fd: what random cases of the multiplexers still show otherwise"
+status = "ready"
+priority = 14
+depends_on = ["show-sess-last", "bulk-rest", "h2-server-rest"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stream.c: strm_dump_to_buffer()", "src/mux_h1.c: h1_dump_h1c_info(), h1_dump_h1s_info()", "src/mux_h2.c: h2_dump_h2c_info(), h2_dump_h2s_info()", "src/cli.c: cli_io_handler_show_fd()"]
+vtc = []
+details = """
+Left by show-sess-last; `mux_random.py` of compare-cli, seeds 700 to 747: C against itself 2 of 48 differ, ours 30. A request must not pay for any of it (0.1%, `icount.py keep`): what costs more goes to docs/DEVIATIONS.md with its price.
+1. No cost to a request: h2 flags after GOAWAY, a zero window update or an early 103 (`h2c .flg` 0x118e00/0x118600, 0x10a00/0x10600, `h2s` 0x406000/0x404000: r109, r116, r128); the `tmask` of a QUIC client; QUIC sockets to servers, which `show fd` lacks (`quicsrv`); a FastCGI stream which still connects shows no `fstrm`/`fconn` (`fcgiconn`); failed HTTP/1 streams, `.evts=` and a stream with 502 which C still lists (r103); interim 103 responses, `status=` and `out=` (r101, r128); a QUIC connection within its handshake, which has a bare line in C.
+2. Known only by counting while a body passes: `in=` and MSG_DONE behind the head (`h2upload`, r107, r116), `out=` of a FastCGI client (`fcgipart` 88/64), `sd.kop`, `sd.kip`, `used=` of the request (`fcgiupload`). First look whether a number which is kept anyway gives it; else price it and stop.
+3. Not compared yet: the wait for a body with HTTP/2 and QUIC clients and with `option http-buffer-request` without FastCGI; frontends with filters of their own beside the one of FastCGI; `.glitches` of HTTP/1 server connections; full buffers.
+4. Then rewrite the entries `show sess` and `show fd` of docs/DEVIATIONS.md, which describe a state long past: give the new text in the report.
+"""
