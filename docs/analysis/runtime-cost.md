@@ -149,3 +149,5 @@ What is left is the head of the response (752 bytes) and what lies around it (`f
 A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 ns, a search in a `BTreeMap` 200 to 240, so the hashes stay.
 
 30 December, `cache-cost` (release builds, us a hit, C, before, after): 1 kB 12.2, 11.4, 13.1 (one run after); 100 kB 35.7, 53 to 59, 44.3; 5 MB 2260, 3000 to 3100, 2054. Each 16 kB went out as two sends and was copied; now blocks move, and 5 MB take 308 sends (before 586, C 307).
+
+30 December, `spoe-peers-rest`, instructions, C, before, after: SPOE one message a request 67.8k, 84k, 76.7k, five 74.9k, 100k, 88k; a peer which learns 100,000 entries 302M, 720M, 616M, one which teaches them 184M, 303M, 253M. The future of an exchange is made in place, and messages of a teaching peer are written into kept buffers.

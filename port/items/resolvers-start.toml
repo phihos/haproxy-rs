@@ -1,0 +1,16 @@
+title = "Resolvers: 5000 names take 5 s, C 1 to 2; peers and SPOE leftovers"
+status = "ready"
+priority = 9
+depends_on = ["spoe-peers-rest"]
+touches = ["crates/hap-proxy/src/resolvers/", "crates/hap-stick/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/filters/spoe.rs"]
+subsystems = []
+vtc = []
+details = """
+Left by spoe-peers-rest.
+1. First: until all servers of a configuration with 5000 names have an address (`compare-resolvers/cost.py names`): C 1 to 2 s, ours 1.2, 6.2 and 5.2 with the release build, at about C's CPU. So answers are lost and asked for again after `timeout retry`: the machine counts UDP receive errors for both. How many questions does ours send at once and how often does it read, how large is the receive buffer
+C asks for (dns.c, `dns_nameserver`, the rings and `resolv_process_responses`), and does C read the socket until it is empty between two sends? Do as C does. This is a time an operator waits after each start.
+2. SPOE `two-engines` (compare-spoe): the server's `smax` is 1, C 2, on every run. `ack-split1` and `group-twice` differ more often than C from itself.
+3. Peers, CPU against C: a learner 1.2 times (616M instructions for 100,000 entries, C 302M: the BTreeMap and BTreeSet of table.rs and sync.rs, and `learn_data`), a teacher with shards 1.45, a sender to five 1.3. C has each entry in ebtrees by key, by time and by update. Is a hash for the keys and an ordered structure only for `show table` right,
+or the updates kept as a list by number? Memory of an entry must not grow (106 MB for the learner's 300,000, C 100).
+4. SPOE: five messages 88k instructions a request, C 75k; an agent which answers late with 1000 exchanges waiting costs 1.3 times C's CPU (spop/exchange.rs). Time it on a quiet machine first.
+"""
