@@ -1134,6 +1134,10 @@ believing it. `NOLINGER=1` puts the option on `reuseload.py` and `cases_timeline
 `performance.py`: its p99 at 16,000 requests is the 160 slowest, as many as the first requests of 40 connections with four streams, and three rounds of it spread by a factor of
 four, for the reference against itself too. A factor in the tail is a finding only after ten rounds with the reference twice (30 December, HTTP/2 over TLS: 1.3 to 3.4 in three runs, 4.7 against 4.9 and 4.9 ms in ten rounds).
 `scripts/large_other.py certs|table|cache|frontends|reload|stats REF OURS` measures the other large sizes, one at a time.
+`scripts/stall.py servers|table|sessions|maps|expiry REF OURS` gives the longest wait of a client of a one thread
+proxy while each long command runs (large_other.py's probe opens a connection a request and reads in the same
+process, which once showed 36 ms where there were 5). Callgrind of a command: ours changes its root as root, so put
+`chroot /` in `global`, and dump with `callgrind_control -d <pid>` while it runs; the file written at exit is empty.
 To account for memory: dhat of a quick build with `CARGO_PROFILE_QUICK_DEBUG=line-tables-only` (global `chroot /`, end it
 with SIGTERM), 2000 servers or backends and not 5000 (20 s), summed by the hap frames of each allocation; take apart
 backends without servers, one backend of many, with and without `check`. A vector's growth counts its spare room, so

@@ -381,3 +381,16 @@ so its lines are sorted there.
 C's waits which nobody would guess: the filter of an `fcgi-app` waits for the whole request body before the rules
 (`MSG_BODY`, `filters={.. [0]}`); its `calls` are 1 once the request's head has passed and 2 once the response's
 has. `filters={}` is printed for that filter alone.
+
+## Long answers
+
+A command whose answer grows with the configuration or with traffic returns `Reply::Dump`, whose part adds lines
+until it holds `tune.bufsize` and keeps a number to go on from, so that the thread's connections are served between
+(`cli/stats/proxy.rs`, `Rows`; `show_servers`). Read the C handler first: where C goes through everything in one
+call (`clear table`, a `show table` filter which lets nothing through), ours does too.
+`stall.py` of compare-http-exchanges measures the wait of the others, C beside ours.
+`scripts/dump_changes.py <reference haproxy> target/debug/haproxy 1 2` compares such answers read late while servers
+and entries change far from where the dump stands (near it the sockets' buffers decide), cut off, and not read at all.
+
+A client which pipelines lines gets their answers in one write (C holds them while more lines are there): a new way
+to leave the connection's loop in `cli/mod.rs` must send `pending` first.
