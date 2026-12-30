@@ -26,6 +26,10 @@ does so in a loop (comparators, metamethods, replacement functions) write it as 
 recurses with the length of the data. Keep Lua values on the stack, never in the closure or the task (the collector
 does not see them). `yieldable: false` gives C's `attempt to yield across a C-call boundary`.
 
+All modes at once, two at a time: `printf '%s\n' mutate expr program pattern format pack table hook | xargs -P 2 -I{}
+python3 -B $S/fuzz.py {} 2000 SEED` takes about five minutes on a `--profile quick` `lua-run` (`LUA_RUN=`); 500 cases a
+mode are enough for the build which collects at every instruction.
+
 ## Cases that reach the outside
 
 Recorded scripts run against the real file system, in every gate. A case removes only what it created itself (under an
