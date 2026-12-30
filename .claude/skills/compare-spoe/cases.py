@@ -544,5 +544,73 @@ def drawn(seed, count):
         case("rnd%03d" % number, steps=steps, **kw)
 
 
+def strays(seed, count):
+    """Stray, cut and ill-formed frames between the answers: cases `str000`..., `SPOE_STRAY=seed:count`."""
+    r = random.Random(seed)
+
+    def one(s, f):
+        """What the agent says to the `NOTIFY` of stream `s`: the bytes, as a function of the two."""
+        good = frame(103, set_var("sess", "score", typed("int32", 7)), s, f)
+        how = r.choice(["good", "zeros", "junk", "cut", "frame", "frame", "frame", "length", "nothing"])
+        if how == "good":
+            return good
+        if how == "zeros":
+            return b"\0" * r.choice([1, 2, 3, 4, 8, 11])
+        if how == "junk":
+            return bytes(r.randrange(256) for _ in range(r.choice([1, 2, 5, 11, 20])))
+        if how == "nothing":
+            return b""
+        if how == "cut":
+            return good[:r.randrange(1, len(good))]
+        if how == "length":
+            return frame(103, b"\0" * r.choice([0, 3]), s, f, length=r.choice([0, 3, 7, 8, 20, 40, 2**31, 16381]))
+        kind = r.choice([9, 101, 102, 103, 103, 103])
+        sid = max(0, s + r.choice([-99, -2, 0, 0, 2, 100]))
+        payload = bytes(r.choice([0, 1, 3, 255]) for _ in range(r.choice([0, 0, 1, 4, 30])))
+        return frame(kind, payload, sid, r.choice([0, 1, 1, 2]), flags=r.choice([0, 1, 1, 1, 3]))
+
+    def ack():
+        how = r.choice(["ok", "late", "never", "raw", "raw", "raw", "raw"])
+        if how == "ok":
+            return "ok"
+        if how == "never":
+            return how
+        if how == "late":
+            return ("late", r.choice([0.12, 0.9]), set_var("sess", "score", typed("int32", 8)))
+        # The pieces are drawn now, the ids filled in when the `NOTIFY` is there.
+        states = []
+        for _ in range(r.choice([1, 1, 2, 3])):
+            states.append(r.getstate())
+            one(5, 1)
+
+        def make(s, f, states=states):
+            keep = r.getstate()
+            out = b""
+            for state in states:
+                r.setstate(state)
+                out += one(s, f)
+            r.setstate(keep)
+            return out
+
+        return ("raw", make) if r.random() < 0.9 else ("rawclose", make)
+
+    for number in range(count):
+        kw = {"agent": {"acks": [ack() for _ in range(r.randrange(1, 4))] + ["ok"]}, "options": ERRS,
+              "processing": r.choice(["300ms", "600ms", "2s"]),
+              "messages": "spoe-message m\n    args beh=req.hdr(x-beh) src\n    event on-frontend-http-request\n"}
+        if r.random() < 0.2:
+            kw["agent_server"] = "400ms"
+        if r.random() < 0.2:
+            kw["options"] = ERRS + ["no option pipelining"]
+        steps = []
+        for i in range(r.randrange(2, 5)):
+            if i:
+                steps.append(("sleep", r.choice([0.1, 0.1, 0.5])))
+            steps.append(get("s%d" % i))
+        case("str%03d" % number, steps=steps, **kw)
+
+
+if os.environ.get("SPOE_STRAY"):
+    strays(*map(int, os.environ["SPOE_STRAY"].split(":")))
 if os.environ.get("SPOE_RANDOM"):
     drawn(*map(int, os.environ["SPOE_RANDOM"].split(":")))

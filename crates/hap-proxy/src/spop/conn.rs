@@ -37,7 +37,7 @@ pub(crate) enum Event {
     Ready,
     /// The `NOTIFY` is among what is to be written.
     Sent,
-    /// The actions of the `ACK`, empty for none.
+    /// The actions of the `ACK`, a `NOOP` for none.
     Ack(Vec<u8>),
     /// The stream is in error, with the code of the connection or its own.
     Error(u32),
@@ -126,9 +126,10 @@ struct State {
     done: bool,
     /// The agent has said `DISCONNECT` to a running connection.
     left: bool,
-    /// The header of the frame at the head of the input has been traced,
-    /// which C does once however long its payload takes.
-    headed: bool,
+    /// The header of the frame being read, taken off the input (`dsi`, `dfl`):
+    /// its length is what of the payload is still to be dropped or taken.
+    /// Some errors leave it, and what comes next is read as that payload.
+    current: Option<frame::Header>,
     /// The agent has shut its side (`read0`).
     read0: bool,
     tracing: Option<Tracing>,
@@ -300,26 +301,41 @@ fn spawn(
 }
 
 /// A connection kept from before which takes another stream for `key`: one
-/// with streams and room first, then one which waits (`be_reuse_connection`).
+/// with streams and room first, then one which waits. One which is looked at
+/// and takes none, having met with an error, is off the list from then on and
+/// no other is tried (`be_reuse_connection`).
 pub(crate) fn find(place: Place, key: &Key) -> Option<Rc<Conn>> {
     CONNS.with_borrow(|list| {
         // What tells most connections apart is looked at before the key,
         // whose comparison costs with a thousand of them.
-        let fits = |c: &Rc<Conn>| c.place == place && c.room() > 0 && c.key == *key;
-        let available = list.iter().find(|c| c.state.borrow().available && fits(c));
-        available.cloned().or_else(|| {
-            // Of those which wait, the one which has for the longest.
-            let since = |c: &&Rc<Conn>| c.state.borrow().parked.as_ref().map(|p| p.1);
-            let parked = list.iter().filter(|c| since(c).is_some() && fits(c));
-            let oldest = parked.min_by_key(since)?;
-            oldest.unpark().then(|| oldest.clone())
-        })
+        let of = |c: &Rc<Conn>| c.place == place && c.key == *key;
+        let available = list.iter().find(|c| c.state.borrow().available && of(c));
+        if let Some(found) = available {
+            if found.room() > 0 {
+                return Some(found.clone());
+            }
+            found.state.borrow_mut().available = false;
+            return None;
+        }
+        // Of those which wait, the one which has for the longest.
+        let since = |c: &&Rc<Conn>| c.state.borrow().parked.as_ref().map(|p| p.1);
+        let parked = list.iter().filter(|c| since(c).is_some() && of(c));
+        let oldest = parked.min_by_key(since)?;
+        (oldest.unpark() && oldest.room() > 0).then(|| oldest.clone())
     })
 }
 
 impl Conn {
+    /// One claimed from another thread which takes no stream: nobody will
+    /// leave it, so its time starts now.
+    pub(crate) fn expect_nothing(&self) {
+        let idle = self.timeouts.idle.map(|limit| Instant::now() + limit);
+        self.state.borrow_mut().deadline = idle;
+        self.wake.notify_one();
+    }
+
     /// How many more streams it takes (`spop_avail_streams`).
-    fn room(&self) -> u32 {
+    pub(crate) fn room(&self) -> u32 {
         let state = self.state.borrow();
         if state.phase >= Phase::Error || state.done {
             return 0;
@@ -602,6 +618,12 @@ impl State {
         self.phase = phase;
     }
 
+    /// `DISCONNECT`, with what was wrong.
+    fn give_up(&mut self) {
+        self.trace(&st::SENDING_HAPROXY_DISCONNECT_FRAME);
+        self.disconnect();
+    }
+
     fn disconnect(&mut self) {
         if matches!(self.phase, Phase::Closing) {
             return;
@@ -636,72 +658,91 @@ impl State {
             if at == input.len() {
                 break;
             }
-            if !std::mem::take(&mut first) && !self.headed {
-                self.trace(&st::RECEIVING_FRAME_HEADER);
-            }
-            let Some((head, used)) = frame::header(&input[at..]) else {
-                break;
+            let announced = std::mem::take(&mut first);
+            let head = match self.current {
+                Some(head) => head,
+                None => {
+                    if !announced {
+                        self.trace(&st::RECEIVING_FRAME_HEADER);
+                    }
+                    let Some((head, used)) = frame::header(&input[at..]) else {
+                        break;
+                    };
+                    let too_long = head.length < 0 || head.length as u64 > self.max_frame;
+                    // What comes before the frames of streams must be an
+                    // `AGENT-HELLO` or what closes, and end the connection at
+                    // once otherwise.
+                    if self.phase == Phase::Hello || self.phase == Phase::Closing {
+                        let hello_or_bye =
+                            matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT);
+                        let fin = head.flags & frame::FIN != 0;
+                        let unexpected =
+                            self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO;
+                        if unexpected
+                            || hello_or_bye && (head.stream != 0 || head.frame != 0 || !fin)
+                        {
+                            at += used;
+                            self.fail(error::INVALID, Phase::Closed);
+                            let (error, then) = if unexpected {
+                                (
+                                    &st::UNEXPECTED_FRAME_TYPE_AGENT_HELLO_EXPECTED,
+                                    &st::SWITCHING_TO_CLOSED_2083,
+                                )
+                            } else {
+                                (
+                                    &st::UNEXPECTED_FRAME_META_DATA,
+                                    &st::SWITCHING_TO_CLOSED_2090,
+                                )
+                            };
+                            self.trace_error(error, then);
+                            break;
+                        }
+                        if too_long {
+                            at += used;
+                            self.fail(error::BAD_FRAME_SIZE, Phase::Closed);
+                            self.trace_error(
+                                &st::INVALID_AGENT_HELLO_FRAME_LENGTH,
+                                &st::SWITCHING_TO_CLOSED_2098,
+                            );
+                            break;
+                        }
+                    }
+                    at += used;
+                    if too_long {
+                        self.fail(error::BAD_FRAME_SIZE, Phase::Error);
+                        self.trace_error(&st::INVALID_FRAME_LENGTH, &st::SWITCHING_TO_ERROR_2131);
+                        break;
+                    }
+                    self.current = Some(head);
+                    self.trace(&st::FRAME_HEADER_RCVD);
+                    if head.flags & frame::FIN == 0 {
+                        self.fail(error::FRAG_NOT_SUPPORTED, Phase::Error);
+                        self.trace_error(
+                            &st::FRAME_FRAGMENTATION_NOT_SUPPORTED,
+                            &st::SWITCHING_TO_ERROR_2147,
+                        );
+                        break;
+                    }
+                    if head.stream == 0 && head.kind == frame::AGENT_ACK {
+                        self.fail(error::INVALID, Phase::Error);
+                        self.trace_error(
+                            &st::INVALID_FRAME_ACK_DSI_0,
+                            &st::SWITCHING_TO_ERROR_2153,
+                        );
+                        break;
+                    }
+                    if head.stream != 0 && head.frame == 0 {
+                        self.fail(error::INVALID, Phase::Error);
+                        self.trace_error(
+                            &st::INVALID_FRAME_DSI_0_DFI_0,
+                            &st::SWITCHING_TO_ERROR_2159,
+                        );
+                        break;
+                    }
+                    head
+                }
             };
             let hello_or_bye = matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT);
-            let fin = head.flags & frame::FIN != 0;
-            let too_long = head.length < 0 || head.length as u64 > self.max_frame;
-            // What comes before the frames of streams must be an `AGENT-HELLO`
-            // or what closes, and end the connection at once otherwise.
-            if self.phase == Phase::Hello || self.phase == Phase::Closing {
-                let wrong = self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO
-                    || hello_or_bye && (head.stream != 0 || head.frame != 0 || !fin);
-                if wrong {
-                    let unexpected = self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO;
-                    self.fail(error::INVALID, Phase::Closed);
-                    let (error, then) = if unexpected {
-                        (
-                            &st::UNEXPECTED_FRAME_TYPE_AGENT_HELLO_EXPECTED,
-                            &st::SWITCHING_TO_CLOSED_2083,
-                        )
-                    } else {
-                        (
-                            &st::UNEXPECTED_FRAME_META_DATA,
-                            &st::SWITCHING_TO_CLOSED_2090,
-                        )
-                    };
-                    self.trace_error(error, then);
-                    break;
-                }
-                if too_long {
-                    self.fail(error::BAD_FRAME_SIZE, Phase::Closed);
-                    self.trace_error(
-                        &st::INVALID_AGENT_HELLO_FRAME_LENGTH,
-                        &st::SWITCHING_TO_CLOSED_2098,
-                    );
-                    break;
-                }
-            }
-            if too_long {
-                self.fail(error::BAD_FRAME_SIZE, Phase::Error);
-                self.trace_error(&st::INVALID_FRAME_LENGTH, &st::SWITCHING_TO_ERROR_2131);
-                break;
-            }
-            if !std::mem::replace(&mut self.headed, true) {
-                self.trace(&st::FRAME_HEADER_RCVD);
-            }
-            if !fin {
-                self.fail(error::FRAG_NOT_SUPPORTED, Phase::Error);
-                self.trace_error(
-                    &st::FRAME_FRAGMENTATION_NOT_SUPPORTED,
-                    &st::SWITCHING_TO_ERROR_2147,
-                );
-                break;
-            }
-            if head.stream == 0 && head.kind == frame::AGENT_ACK {
-                self.fail(error::INVALID, Phase::Error);
-                self.trace_error(&st::INVALID_FRAME_ACK_DSI_0, &st::SWITCHING_TO_ERROR_2153);
-                break;
-            }
-            if head.stream != 0 && head.frame == 0 {
-                self.fail(error::INVALID, Phase::Error);
-                self.trace_error(&st::INVALID_FRAME_DSI_0_DFI_0, &st::SWITCHING_TO_ERROR_2159);
-                break;
-            }
             let slot = self.slots.iter().position(|s| s.id == head.stream);
             let ignored = if head.stream == 0 {
                 if !hello_or_bye {
@@ -728,20 +769,36 @@ impl State {
             } else {
                 false
             };
-            let Some(payload) = input[at + used..].get(..head.length as usize) else {
+            // Nothing is made of a `HELLO` or `DISCONNECT` of a stream.
+            let skipped = ignored
+                || !matches!(head.kind, frame::AGENT_ACK) && !(hello_or_bye && head.stream == 0);
+            let jammed = !ignored && head.stream != 0 && hello_or_bye;
+            // `length` is not negative here.
+            let wanted = head.length as usize;
+            let Some(payload) = input[at..].get(..wanted) else {
+                // What there is of a frame nobody reads goes as it comes.
+                let given_up = self.phase == Phase::Error;
+                if given_up {
+                    self.give_up();
+                }
+                if given_up || skipped && !jammed {
+                    let there = input.len() - at;
+                    at = input.len();
+                    self.current = Some(frame::Header {
+                        length: (wanted - there) as i64,
+                        ..head
+                    });
+                }
                 break;
             };
             // A `HELLO` or `DISCONNECT` of a stream stays where it is, and
             // holds up what is behind it, for as long as the stream is there.
-            if !ignored
-                && head.stream != 0
-                && matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT)
-            {
+            if jammed && self.phase != Phase::Error {
                 self.jammed = true;
                 break;
             }
-            at += used + payload.len();
-            self.headed = false;
+            at += payload.len();
+            self.current = None;
             let length = Some(payload.len());
             match head.kind {
                 _ if ignored => self.trace(&st::RECEIVING_IGNORED_FRAME),
@@ -755,11 +812,7 @@ impl State {
                             self.max_frame = hello.max_frame;
                             self.phase = Phase::Running;
                         }
-                        Err(code) => {
-                            self.fail(code, Phase::Error);
-                            self.trace(&st::SENDING_HAPROXY_DISCONNECT_FRAME);
-                            self.disconnect();
-                        }
+                        Err(code) => self.fail(code, Phase::Error),
                     }
                 }
                 frame::AGENT_DISCONNECT if head.stream == 0 => {
@@ -774,6 +827,10 @@ impl State {
                         let acked = slot.acked.get_or_insert_default();
                         // What a stream has not taken is bounded by a buffer.
                         if acked.len() as u64 + head.length as u64 <= self.max_frame {
+                            // An empty one is a `NOOP`, behind which nothing
+                            // counts (`spop_conn_handle_ack`).
+                            let noop: &[u8] = if payload.is_empty() { &[0] } else { &[] };
+                            acked.extend_from_slice(noop);
                             acked.extend_from_slice(payload);
                         }
                     }
@@ -789,12 +846,17 @@ impl State {
                 }
                 _ => self.trace(&st::RECEIVING_IGNORED_FRAME),
             }
+            // Once something is wrong, the next frame that is taken is the
+            // last: C looks for this after each one.
+            if self.phase == Phase::Error {
+                self.give_up();
+            }
             self.trace(&st::RESET_DSI);
             if self.phase == Phase::Closed && at < input.len() {
                 self.trace(&st::END_OF_CONNECTION_REPORTED);
             }
         }
-        if self.phase == Phase::Error {
+        if self.phase >= Phase::Error {
             input.clear();
         } else {
             input.drain(..at);
@@ -942,9 +1004,6 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
                 state.receive(&mut input);
                 state.answer();
                 state.send();
-                if state.phase >= Phase::Error {
-                    state.available = false;
-                }
                 if state.left {
                     state.end(false);
                     break;

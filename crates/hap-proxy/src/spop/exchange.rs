@@ -453,9 +453,12 @@ async fn connect(
         if let Some(Taken::Offloaded(moving)) = taken
             && let Some(found) = conn::resume(&shared, thread, *moving)
         {
-            stream.count_connection(true);
-            stream.server_established();
-            return Ok((found.attach(messages.to_vec()), true));
+            if found.room() > 0 {
+                stream.count_connection(true);
+                stream.server_established();
+                return Ok((found.attach(messages.to_vec()), true));
+            }
+            found.expect_nothing();
         }
     }
     if !state.servers[server].may_connect(line) {

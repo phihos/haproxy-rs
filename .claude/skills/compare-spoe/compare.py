@@ -28,7 +28,7 @@ def main():
     a, b = transcripts(reference, wanted), transcripts(ours, wanted)
     different = [name for name in a if a[name] != b.get(name)]
     print("%d of %d cases differ: %s" % (len(different), len(a), " ".join(different)))
-    if os.environ.get("SPOE_RANDOM"):
+    if os.environ.get("SPOE_RANDOM") or os.environ.get("SPOE_STRAY"):
         # The point: the agent of the reference got a NOTIFY.
         print("SAMPLE " + json.dumps({"cases": list(a), "differ": different, "crashed": [n for n in a if "alive False" in a[n] and "no start" not in a[n]],
                                       "reached": [n for n in a if any(" NOTIFY " in line for line in a[n])]}))
