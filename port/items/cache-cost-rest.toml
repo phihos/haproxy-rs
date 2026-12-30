@@ -1,5 +1,5 @@
 title = "Cache: storing, replacing and `vary`"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["cache-cost"]
 touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs"]
