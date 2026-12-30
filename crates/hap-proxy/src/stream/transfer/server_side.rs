@@ -16,7 +16,6 @@ use hap_http::h1::Parser;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
 use hap_net::Transport;
-use std::sync::Arc;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
 /// The server's side of one exchange.
@@ -140,15 +139,45 @@ impl Server {
         }
     }
 
-    /// Has the connection put away once the stream is done with it. That of a stream of
-    /// HTTP/2 goes on by itself.
+    /// Puts the connection away. That of a stream of HTTP/2 goes on by itself.
+    ///
+    /// One which is listed is listed at once: nothing closes, so nobody can tell that C does it
+    /// later. One which is not wanted waits for the line of the log as one to be closed does.
     pub(super) fn keep(self, stream: &mut Stream<'_>) {
-        if let Server::H2(handle) = &self
-            && stream.server_private
-        {
-            handle.server().set_private(&stream.session.private);
+        match self {
+            Server::H1 {
+                _counted: counted,
+                reader,
+                writer,
+                mut lease,
+                ..
+            } => {
+                if let Some(side) = &reader.trace {
+                    h1t::detached(side, true);
+                }
+                if stream.server_private {
+                    lease.set_private();
+                }
+                let most = stream.shared.proxies[stream.session.frontend]
+                    .connections
+                    .session_server_connections;
+                if let Some((transport, lease)) = reuse::release(
+                    &stream.shared,
+                    &mut stream.session.private,
+                    stream.session.thread,
+                    most,
+                    reader.into_inner().unsplit(writer),
+                    lease,
+                ) {
+                    stream.parting = Some(Parting::new(counted, transport, lease));
+                }
+            }
+            Server::H2(handle) => {
+                if stream.server_private {
+                    handle.server().set_private(&stream.session.private);
+                }
+            }
         }
-        self.part(stream, true);
     }
 
     /// Closes a connection which is not kept, with a reset if `reset` and the
@@ -163,8 +192,10 @@ impl Server {
             ..
         } = self
         {
+            if let Some(side) = &reader.trace {
+                h1t::detached(side, false);
+            }
             let ended = reader.ended;
-            let trace = reader.trace.clone();
             let mut transport = reader.into_inner().unsplit(writer);
             // Its end may have come behind the response (`term_events`).
             let reset = reset && !ended && !transport.note_waiting_end();
@@ -173,22 +204,12 @@ impl Server {
             } else {
                 let _ = transport.shutdown().await;
             }
-            stream.parting = Some(Box::new(Parting::Kept(Detaching {
-                _counted: counted,
-                transport,
-                lease,
-                trace,
-                keep: false,
-            })));
+            stream.parting = Some(Parting::new(counted, transport, lease));
         }
     }
 
     /// Closes a connection which is not kept, as it is.
     pub(super) fn leave(self, stream: &mut Stream<'_>) {
-        self.part(stream, false);
-    }
-
-    fn part(self, stream: &mut Stream<'_>, keep: bool) {
         if let Server::H1 {
             _counted: counted,
             reader,
@@ -197,75 +218,30 @@ impl Server {
             ..
         } = self
         {
-            stream.parting = Some(Parting::new(counted, reader, writer, lease, keep));
+            if let Some(side) = &reader.trace {
+                h1t::detached(side, false);
+            }
+            let transport = reader.into_inner().unsplit(writer);
+            stream.parting = Some(Parting::new(counted, transport, lease));
         }
     }
 }
 
-/// The HTTP/1 connection a stream is done with. C closes it, or puts it among the idle
-/// ones, when it frees the stream (`stream_free`), behind the line of the access log.
+/// An HTTP/1 connection to a server which its stream is done with and which is to be closed. C
+/// does that when it frees the stream (`stream_free`), behind the line of the access log.
 pub(crate) enum Parting {
     /// What was still in the future of a stream which was ended from outside.
-    Ended(hap_net::Held),
-    Kept(Detaching),
-}
-
-/// The connection of an exchange which is over.
-pub(crate) struct Detaching {
-    _counted: H1Stream,
-    transport: Transport,
-    lease: Box<Lease>,
-    trace: Option<Arc<h1t::Side>>,
-    keep: bool,
+    Ended(#[expect(dead_code, reason = "held to be dropped")] hap_net::Held),
+    Closed(
+        #[expect(dead_code, reason = "held to be dropped")] H1Stream,
+        #[expect(dead_code, reason = "held to be dropped")] Transport,
+        #[expect(dead_code, reason = "held to be dropped")] Box<Lease>,
+    ),
 }
 
 impl Parting {
-    pub(crate) fn new(
-        counted: H1Stream,
-        reader: Reader<ReadHalf<Transport>>,
-        writer: WriteHalf<Transport>,
-        lease: Box<Lease>,
-        keep: bool,
-    ) -> Box<Parting> {
-        Box::new(Parting::Kept(Detaching {
-            _counted: counted,
-            trace: reader.trace.clone(),
-            transport: reader.into_inner().unsplit(writer),
-            lease,
-            keep,
-        }))
-    }
-
-    pub(crate) fn release(self, stream: &mut Stream<'_>) {
-        match self {
-            Parting::Ended(held) => drop(held),
-            Parting::Kept(connection) => connection.release(stream),
-        }
-    }
-}
-
-impl Detaching {
-    pub(crate) fn release(mut self, stream: &mut Stream<'_>) {
-        if let Some(side) = &self.trace {
-            h1t::detached(side, self.keep);
-        }
-        if !self.keep {
-            return;
-        }
-        if stream.server_private {
-            self.lease.set_private();
-        }
-        let most = stream.shared.proxies[stream.session.frontend]
-            .connections
-            .session_server_connections;
-        reuse::release(
-            &stream.shared,
-            &mut stream.session.private,
-            stream.session.thread,
-            most,
-            self.transport,
-            self.lease,
-        );
+    pub(crate) fn new(counted: H1Stream, transport: Transport, lease: Box<Lease>) -> Box<Parting> {
+        Box::new(Parting::Closed(counted, transport, lease))
     }
 }
 

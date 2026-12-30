@@ -1113,7 +1113,7 @@ pub(crate) async fn run(
         crate::stream::ends::conclude(&mut stream, true, true);
         log::stream_ended(&mut stream);
         stream.count_stream(false);
-        stream.release_server_connection();
+        stream.close_server_connection();
         if let Some(pipe) = &mut stream.pipe {
             pipe.release_server();
         }

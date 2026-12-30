@@ -406,7 +406,7 @@ pub(super) fn forward<C: Client>(
                 server.close(stream, reset).await;
             }
             // The next attempt comes behind it.
-            stream.release_server_connection();
+            stream.close_server_connection();
             if let Some(kept) = replay {
                 stream.request.clone_from(&kept.request);
             }

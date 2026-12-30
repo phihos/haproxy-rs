@@ -968,13 +968,13 @@ impl Private {
         most: i32,
         transport: Transport,
         mut lease: Box<Lease>,
-    ) {
+    ) -> Refused {
         let mut owned = self.make().borrow_mut();
         owned.shared = Some(shared.clone());
         owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];
         if owned.connections.len() as i64 >= i64::from(most) || server.settings().maint {
-            return;
+            return Some((transport, lease));
         }
         let place = lease.place;
         let order = lease.order;
@@ -990,6 +990,7 @@ impl Private {
             id,
             order,
         });
+        None
     }
 }
 
@@ -1011,14 +1012,17 @@ impl Drop for Owned {
     }
 }
 
+/// A connection which was not kept and is the caller's to close, when C would.
+pub type Refused = Option<(Transport, Box<Lease>)>;
+
 /// Keeps a connection whose exchange is over for any session, if its server
-/// wants it; else it is closed (`srv_add_to_idle_list`).
+/// wants it; else it is the caller's to close (`srv_add_to_idle_list`).
 pub fn keep(
     shared: &Arc<Shared>,
     thread: ThreadInfo,
     transport: Transport,
     lease: impl Into<Box<Lease>>,
-) {
+) -> Refused {
     let mut lease = lease.into();
     // A connection which has carried an exchange before goes among the safe.
     let safe = lease.served;
@@ -1029,7 +1033,9 @@ pub fn keep(
         lease.fd = transport.as_raw_fd();
         let id = add(shared, thread, kind, &mut lease, Claimer::Kept(ticket));
         Ticket::hold(holding, transport, lease, id);
+        return None;
     }
+    Some((transport, lease))
 }
 
 /// Lists a connection of a multiplexer which has no stream left, if its server

@@ -189,10 +189,10 @@ pub fn release(
     most: i32,
     transport: Transport,
     lease: Box<Lease>,
-) {
+) -> idle::Refused {
     if lease.private {
-        private.keep(shared, thread, most, transport, lease);
+        private.keep(shared, thread, most, transport, lease)
     } else {
-        idle::keep(shared, thread, transport, lease);
+        idle::keep(shared, thread, transport, lease)
     }
 }

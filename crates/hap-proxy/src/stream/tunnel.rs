@@ -916,7 +916,8 @@ pub(super) async fn run(
         Err(Broken::Idle) => stream.end(b"cD"),
     }
     if let Server::H1(reader, _, writer, _, (counted, lease)) = server {
-        stream.parting = Some(Parting::new(counted, reader, writer, lease, false));
+        let transport = reader.into_inner().unsplit(writer);
+        stream.parting = Some(Parting::new(counted, transport, lease));
     }
     Outcome::Close
 }
