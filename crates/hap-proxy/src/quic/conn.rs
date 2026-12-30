@@ -1044,9 +1044,14 @@ impl Task {
             // which a peer with one packet to acknowledge delays.
             if quic.phase() == Phase::Open
                 && let Some(app) = conn.app.as_mut()
-                && let Err(code) = app.process(quic.streams())
             {
-                conn.closing.get_or_insert(code);
+                match app.process(quic.streams()) {
+                    Ok(true) => self.active = self.heard,
+                    Ok(false) => {}
+                    Err(code) => {
+                        conn.closing.get_or_insert(code);
+                    }
+                }
             }
         }
         if let Some(code) = conn.closing.take() {
