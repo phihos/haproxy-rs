@@ -95,7 +95,11 @@ impl<F> SentPackets<F> {
 
     /// Drops the empty places at the front.
     fn trim(&mut self) {
-        while self.places.front().is_some_and(|(_, place)| place.is_none()) {
+        while self
+            .places
+            .front()
+            .is_some_and(|(_, place)| place.is_none())
+        {
             self.places.pop_front();
         }
         if self.places.is_empty() && self.places.capacity() > KEPT {
@@ -134,7 +138,9 @@ mod tests {
                     queue.take_range(from..=to, &mut taken);
                     let expected: Vec<u64> = tree.range(from..=to).map(|(&pn, ())| pn).collect();
                     assert!(taken.iter().map(|p| p.pn).eq(expected.iter().copied()));
-                    expected.iter().for_each(|pn| drop(tree.remove(pn)));
+                    for pn in &expected {
+                        tree.remove(pn);
+                    }
                 }
                 _ => {
                     let popped = queue.pop_first().map(|p| p.pn);
