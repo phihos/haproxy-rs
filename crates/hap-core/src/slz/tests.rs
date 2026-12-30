@@ -1,3 +1,4 @@
+use super::matcher::common_prefix;
 use super::*;
 use crate::hash;
 
@@ -190,5 +191,18 @@ fn any_order_of_calls() {
             }
             stream.flush(&mut out);
         }
+    }
+}
+
+#[test]
+fn common_prefix_ends_at_the_first_difference() {
+    let a: Vec<u8> = (0..300u32).map(|i| i as u8).collect();
+    for len in [0, 1, 7, 8, 9, 39, 40, 41, 72, 254, 300] {
+        for differs in 0..len {
+            let mut b = a[..len].to_vec();
+            b[differs] ^= 1;
+            assert_eq!(common_prefix(&a[..len], &b), differs, "{len}");
+        }
+        assert_eq!(common_prefix(&a[..len], &a[..len]), len);
     }
 }

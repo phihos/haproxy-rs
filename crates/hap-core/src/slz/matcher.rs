@@ -27,16 +27,28 @@ pub(super) fn hash<const BITS: u32>(word: u32) -> usize {
 #[inline]
 pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     debug_assert_eq!(a.len(), b.len());
-    let (words_a, tail_a) = a.as_chunks::<8>();
-    let (words_b, tail_b) = b.as_chunks::<8>();
+    // Past the first word, which ends most matches, a long one is walked a vector at a time.
+    let mut at = 0;
+    if let (Some(x), Some(y)) = (a.first_chunk::<8>(), b.first_chunk::<8>()) {
+        let diff = u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y);
+        if diff != 0 {
+            return (diff.trailing_zeros() / 8) as usize;
+        }
+        let (blocks_a, _) = a[8..].as_chunks::<32>();
+        let (blocks_b, _) = b[8..].as_chunks::<32>();
+        let same = blocks_a.iter().zip(blocks_b).take_while(|(x, y)| x == y);
+        at = 8 + same.count() * 32;
+    }
+    let (words_a, tail_a) = a[at..].as_chunks::<8>();
+    let (words_b, tail_b) = b[at..].as_chunks::<8>();
     for (i, (x, y)) in words_a.iter().zip(words_b).enumerate() {
         let diff = u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y);
         if diff != 0 {
-            return i * 8 + (diff.trailing_zeros() / 8) as usize;
+            return at + i * 8 + (diff.trailing_zeros() / 8) as usize;
         }
     }
     let same = tail_a.iter().zip(tail_b).take_while(|(x, y)| x == y);
-    words_a.len() * 8 + same.count()
+    at + words_a.len() * 8 + same.count()
 }
 
 /// The number of equal bytes at the end of two slices, up to `max`, which
