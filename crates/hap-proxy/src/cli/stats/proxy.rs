@@ -1404,50 +1404,98 @@ pub(crate) fn prologue(chunk: &mut Chunk, format: Format) {
     }
 }
 
-pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
-    let size = shared.global.tune.bufsize as usize;
-    let mut chunk = Chunk::new(size);
-    prologue(&mut chunk, form.format);
-    let mut out = std::mem::take(&mut chunk.data);
-    let mut writing = Writing::default();
-    for (at, proxy) in shared.proxies.live() {
-        if proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT) {
-            continue;
+/// `show stat` of the proxies, a buffer of lines at a time, so that others get
+/// their turn between (`stats_dump_stat_to_buffer`). Each line says what there
+/// is when its turn comes.
+pub(super) struct Rows {
+    selection: Selection,
+    form: Form,
+    chunk: Chunk,
+    writing: Writing,
+    started: bool,
+    /// The number of the proxy it is at, and the cursor of [`next_line`] in
+    /// it: `None` if it has not begun.
+    at: usize,
+    cursor: Option<usize>,
+}
+
+impl Rows {
+    pub(super) fn new(shared: &Shared, selection: Selection, form: Form) -> Rows {
+        Rows {
+            selection,
+            form,
+            chunk: Chunk::new(shared.global.tune.bufsize as usize),
+            writing: Writing::default(),
+            started: false,
+            at: 0,
+            cursor: None,
         }
-        chunk.data.clear();
-        let other = selection
-            .bound
-            .is_some_and(|(id, _, _)| id != -1 && proxy.uuid as i32 != id);
-        if other {
-            continue;
+    }
+
+    /// Appends the next part; false once there is no more.
+    pub(super) fn part(&mut self, shared: &Shared, out: &mut Vec<u8>) -> bool {
+        let size = shared.global.tune.bufsize as usize;
+        if !std::mem::replace(&mut self.started, true) {
+            prologue(&mut self.chunk, self.form.format);
+            out.append(&mut self.chunk.data);
         }
-        let mut cursor = 0;
-        loop {
-            let mut after = cursor;
-            let Some(line) = next_line(shared, at, selection, &mut after) else {
-                break;
+        while out.len() < size {
+            if self.at >= shared.proxies.len() {
+                if self.form.format == Format::Json {
+                    self.chunk.append(b"]\n");
+                    out.append(&mut self.chunk.data);
+                }
+                return false;
+            }
+            // One which is deleted meanwhile is left, however far it got.
+            let proxy = &shared.proxies[self.at];
+            let shown = !(shared.proxies.is_removed(self.at)
+                || proxy.disabled
+                || proxy.uuid == 0
+                || proxy.caps.contains(Caps::INT));
+            if !shown {
+                self.cursor = None;
+                self.at += 1;
+                continue;
+            }
+            let cursor = match self.cursor {
+                Some(cursor) => cursor,
+                None => {
+                    self.chunk.data.clear();
+                    let other = self
+                        .selection
+                        .bound
+                        .is_some_and(|(id, _, _)| id != -1 && proxy.uuid as i32 != id);
+                    if other {
+                        self.at += 1;
+                        continue;
+                    }
+                    0
+                }
             };
+            let mut after = cursor;
+            let Some(line) = next_line(shared, self.at, &self.selection, &mut after) else {
+                self.cursor = None;
+                self.at += 1;
+                continue;
+            };
+            self.cursor = Some(after);
             if write_line(
-                &mut chunk,
+                &mut self.chunk,
                 &line,
-                form.format,
-                form.descriptions,
-                &mut writing,
+                self.form.format,
+                self.form.descriptions,
+                &mut self.writing,
             ) {
-                out.append(&mut chunk.data);
-                writing.listed = true;
-                if writing.field != 0 {
-                    continue;
+                out.append(&mut self.chunk.data);
+                self.writing.listed = true;
+                if self.writing.field != 0 {
+                    self.cursor = Some(cursor);
                 }
             }
-            cursor = after;
         }
+        true
     }
-    if form.format == Format::Json {
-        chunk.append(b"]\n");
-        out.append(&mut chunk.data);
-    }
-    out
 }
 
 /// The statistics of the name servers.

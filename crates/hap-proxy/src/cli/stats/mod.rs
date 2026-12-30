@@ -10,7 +10,7 @@ pub(crate) mod tasks;
 use hap_config::bind::AccessLevel;
 use hap_core::encode::{CsvLines, CsvQuote, csv_encode, html_encode};
 
-use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
+use super::command::{Answer, Args, Client, Command, Dump, Reply, Severity, error};
 use super::proxies::find;
 use super::servers::target;
 use crate::runtime::counters::Backend;
@@ -364,15 +364,18 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
             _ => {}
         }
     }
-    Ok(Reply::Output(if resolvers {
-        proxy::resolvers(shared, form)
-    } else {
-        proxy::dump(shared, &selection, form)
-    }))
+    if resolvers {
+        return Ok(Reply::Output(proxy::resolvers(shared, form)));
+    }
+    let shared = shared.clone();
+    let mut rows = proxy::Rows::new(&shared, selection, form);
+    Ok(Reply::Dump(Dump::new(move |out| rows.part(&shared, out))))
 }
 
 fn dump_stats_file(client: &mut Client, _: &Args<'_>) -> Answer {
-    Ok(Reply::Output(crate::stats_file::dump(&client.shared)))
+    let shared = client.shared.clone();
+    let mut file = crate::stats_file::File::new();
+    Ok(Reply::Dump(Dump::new(move |out| file.part(&shared, out))))
 }
 
 /// `show schema json`

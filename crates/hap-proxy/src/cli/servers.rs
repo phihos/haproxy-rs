@@ -14,7 +14,7 @@ use hap_core::addr::{Address, IpFamily, parse_ip};
 use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
 
-use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
+use super::command::{Answer, Args, Client, Command, Dump, Reply, Severity, error};
 use super::persistence::warn_of_equal_cookies;
 use super::proxies::find;
 use crate::checks;
@@ -224,157 +224,155 @@ fn dumped(address: Option<&Address>) -> String {
     }
 }
 
-/// The lines of `show servers state` for the servers of one backend.
-fn state_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
+/// The line of `show servers state` for one server.
+fn state_line(shared: &Shared, (at, number): (usize, usize), key: u32, out: &mut Vec<u8>) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
-    for (number, server) in proxy.servers.live() {
-        let run = &state.servers[number];
-        let settings = run.settings();
-        let check = run.health.snapshot();
-        let operational = match settings.operational {
-            Operational::Stopped => 0,
-            Operational::Running if settings.warming.is_some() => 1,
-            Operational::Running => 2,
-            Operational::Stopping => 3,
-        };
-        // `SRV_ADMF_*`
-        let admin = [
-            (settings.forced_maint, 0x01),
-            (settings.inherited_maint, 0x02),
-            // `SRV_ADMF_CMAINT`, which no command takes away.
-            (server.settings.disabled && !server.file.is_empty(), 0x04),
-            (settings.forced_drain, 0x08),
-            (settings.inherited_drain, 0x10),
-            (settings.resolve_maint, 0x20),
-            (settings.renamed_told, 0x40),
-        ]
-        .into_iter()
-        .filter(|&(set, _)| set)
-        .fold(0, |all, (_, bit)| all | bit);
-        // `CHK_ST_*`
-        let check_state = [
-            (check.in_progress, 0x01),
-            (check.configured, 0x02),
-            (check.enabled, 0x04),
-            (check.paused, 0x08),
-        ]
-        .into_iter()
-        .filter(|&(set, _)| set)
-        .fold(0, |all, (_, bit)| all | bit);
-        let agent = run.agent.snapshot();
-        // Its `CHK_ST_AGENT` is among what is written.
-        let agent_state = [
-            (agent.in_progress, 0x01),
-            (agent.configured, 0x02 | 0x10),
-            (agent.enabled, 0x04),
-        ]
-        .into_iter()
-        .filter(|&(set, _)| set)
-        .fold(0, |all, (_, bit)| all | bit);
-        let since = run.counters.lock().last_change;
-        let configured = server.settings.check.address.as_ref().map(|a| &a.address);
-        // The name of an `SRV` record is not the server's host name.
-        let record = server
-            .address
-            .fqdn
+    let server = &proxy.servers[number];
+    let run = &state.servers[number];
+    let settings = run.settings();
+    let check = run.health.snapshot();
+    let operational = match settings.operational {
+        Operational::Stopped => 0,
+        Operational::Running if settings.warming.is_some() => 1,
+        Operational::Running => 2,
+        Operational::Stopping => 3,
+    };
+    // `SRV_ADMF_*`
+    let admin = [
+        (settings.forced_maint, 0x01),
+        (settings.inherited_maint, 0x02),
+        // `SRV_ADMF_CMAINT`, which no command takes away.
+        (server.settings.disabled && !server.file.is_empty(), 0x04),
+        (settings.forced_drain, 0x08),
+        (settings.inherited_drain, 0x10),
+        (settings.resolve_maint, 0x20),
+        (settings.renamed_told, 0x40),
+    ]
+    .into_iter()
+    .filter(|&(set, _)| set)
+    .fold(0, |all, (_, bit)| all | bit);
+    // `CHK_ST_*`
+    let check_state = [
+        (check.in_progress, 0x01),
+        (check.configured, 0x02),
+        (check.enabled, 0x04),
+        (check.paused, 0x08),
+    ]
+    .into_iter()
+    .filter(|&(set, _)| set)
+    .fold(0, |all, (_, bit)| all | bit);
+    let agent = run.agent.snapshot();
+    // Its `CHK_ST_AGENT` is among what is written.
+    let agent_state = [
+        (agent.in_progress, 0x01),
+        (agent.configured, 0x02 | 0x10),
+        (agent.enabled, 0x04),
+    ]
+    .into_iter()
+    .filter(|&(set, _)| set)
+    .fold(0, |all, (_, bit)| all | bit);
+    let since = run.counters.lock().last_change;
+    let configured = server.settings.check.address.as_ref().map(|a| &a.address);
+    // The name of an `SRV` record is not the server's host name.
+    let record = server
+        .address
+        .fqdn
+        .as_deref()
+        .filter(|n| n.starts_with(b"_"));
+    let hostname = shared
+        .resolvers
+        .hostname((at, number))
+        .unwrap_or_else(|| server.address.fqdn.clone().filter(|_| record.is_none()));
+    let service = shared
+        .resolvers
+        .service((at, number))
+        // C: finalize takes the record from a server without a
+        // `resolvers` section, one added at run time keeps it.
+        .or(record.filter(|_| run.is_dynamic()));
+    let line = msg!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+        proxy.uuid,
+        hash_word(key, &proxy.name, "", ""),
+        server.id,
+        hash_word(key, &server.name, "", ""),
+        hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
+        operational,
+        admin,
+        settings.weight,
+        server.settings.weight,
+        // C prints the difference as `long`, negative for a time
+        // of change which is to come.
+        epoch_seconds().wrapping_sub(since) as i64,
+        check.status.number(),
+        check.result,
+        check.health,
+        check_state,
+        agent_state,
+        u8::from(proxy.forced_uuid),
+        u8::from(server.forced_id),
+        hostname
             .as_deref()
-            .filter(|n| n.starts_with(b"_"));
-        let hostname = shared
-            .resolvers
-            .hostname((at, number))
-            .unwrap_or_else(|| server.address.fqdn.clone().filter(|_| record.is_none()));
-        let service = shared
-            .resolvers
-            .service((at, number))
-            // C: finalize takes the record from a server without a
-            // `resolvers` section, one added at run time keeps it.
-            .or(record.filter(|_| run.is_dynamic()));
-        let line = msg!(
-            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
-            proxy.uuid,
-            hash_word(key, &proxy.name, "", ""),
-            server.id,
-            hash_word(key, &server.name, "", ""),
-            hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
-            operational,
-            admin,
-            settings.weight,
-            server.settings.weight,
-            // C prints the difference as `long`, negative for a time
-            // of change which is to come.
-            epoch_seconds().wrapping_sub(since) as i64,
-            check.status.number(),
-            check.result,
-            check.health,
-            check_state,
-            agent_state,
-            u8::from(proxy.forced_uuid),
-            u8::from(server.forced_id),
-            hostname
-                .as_deref()
-                .map_or_else(|| b"-".to_vec(), |name| hash_word(key, name, "", "")),
-            settings.port,
-            service.unwrap_or(&b"-"[..]),
-            run.told_ssl(),
-            check.port,
-            dumped(configured),
-            dumped(
-                agent
-                    .address
-                    .map(|ip| match ip {
-                        IpAddr::V4(ip) => Address::V4(ip),
-                        IpAddr::V6(ip) => Address::V6(ip),
-                    })
-                    .as_ref()
-            ),
-            agent.port,
-        );
-        out.extend(line);
-    }
+            .map_or_else(|| b"-".to_vec(), |name| hash_word(key, name, "", "")),
+        settings.port,
+        service.unwrap_or(&b"-"[..]),
+        run.told_ssl(),
+        check.port,
+        dumped(configured),
+        dumped(
+            agent
+                .address
+                .map(|ip| match ip {
+                    IpAddr::V4(ip) => Address::V4(ip),
+                    IpAddr::V6(ip) => Address::V6(ip),
+                })
+                .as_ref()
+        ),
+        agent.port,
+    );
+    out.extend(line);
 }
 
-/// The lines of `show servers conn` for the servers of one backend.
-fn conn_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
+/// The line of `show servers conn` for one server.
+fn conn_line(shared: &Shared, (at, number): (usize, usize), key: u32, out: &mut Vec<u8>) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
-    for (number, server) in proxy.servers.live() {
-        let run = &state.servers[number];
-        let settings = run.settings();
-        let counts = run.idle.counts();
-        let line = msg!(
-            "{}/{} {}/{} {} {} - {} {} {} {} {} {} {} {} {} {}",
-            hash_word(key, &proxy.name, "", ""),
-            hash_word(key, &server.name, "", ""),
-            proxy.uuid,
-            server.id,
-            hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
-            settings.port,
-            server.settings.pool_purge_delay,
-            state.balancer.load().served(number),
-            counts.used,
-            counts.max_used,
-            counts.need,
-            counts.private,
-            counts.idle,
-            counts.safe,
-            server.settings.pool_max_conn,
-            counts.shared(),
-        );
-        out.extend(line);
-        // A server which keeps no connections has no counts of them.
-        if server.settings.pool_max_conn != 0 {
-            for count in run.idle.idle_by_thread(shared.threads as usize) {
-                out.extend_from_slice(format!(" {count}").as_bytes());
-            }
+    let server = &proxy.servers[number];
+    let run = &state.servers[number];
+    let settings = run.settings();
+    let counts = run.idle.counts();
+    let line = msg!(
+        "{}/{} {}/{} {} {} - {} {} {} {} {} {} {} {} {} {}",
+        hash_word(key, &proxy.name, "", ""),
+        hash_word(key, &server.name, "", ""),
+        proxy.uuid,
+        server.id,
+        hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
+        settings.port,
+        server.settings.pool_purge_delay,
+        state.balancer.load().served(number),
+        counts.used,
+        counts.max_used,
+        counts.need,
+        counts.private,
+        counts.idle,
+        counts.safe,
+        server.settings.pool_max_conn,
+        counts.shared(),
+    );
+    out.extend(line);
+    // A server which keeps no connections has no counts of them.
+    if server.settings.pool_max_conn != 0 {
+        for count in run.idle.idle_by_thread(shared.threads as usize) {
+            out.extend_from_slice(format!(" {count}").as_bytes());
         }
-        out.push(b'\n');
     }
+    out.push(b'\n');
 }
 
 fn show_state(client: &mut Client, args: &Args<'_>) -> Answer {
     let header = STATE_HEADER.as_bytes().to_vec();
-    show_servers(client, args, header, state_lines)
+    show_servers(client, args, header, state_line)
 }
 
 fn show_conn(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -383,29 +381,48 @@ fn show_conn(client: &mut Client, args: &Args<'_>) -> Answer {
          idle_sess unsafe_nb safe_nb idle_lim idle_cur idle_per_thr[{}]\n",
         client.shared.threads
     );
-    show_servers(client, args, header.into_bytes(), conn_lines)
+    show_servers(client, args, header.into_bytes(), conn_line)
 }
 
-/// `show servers state` and `conn`: the servers of the backend named, or of all.
+/// `show servers state` and `conn`: the servers of the backend named, or of
+/// all, a buffer of lines at a time (`cli_io_handler_servers_state`).
 fn show_servers(
     client: &Client,
     args: &Args<'_>,
-    mut out: Vec<u8>,
-    lines: fn(&Shared, usize, u32, &mut Vec<u8>),
+    header: Vec<u8>,
+    line: fn(&Shared, (usize, usize), u32, &mut Vec<u8>),
 ) -> Answer {
-    let shared = &client.shared;
+    let shared = client.shared.clone();
     let name = args.get(3);
     let only = if name.is_empty() {
         None
     } else {
-        Some(find(shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?)
+        Some(find(&shared, name, Caps::BE).ok_or_else(|| error("Can't find backend.\n"))?)
     };
-    for (at, proxy) in shared.proxies.live() {
-        if proxy.caps.contains(Caps::BE) && only.is_none_or(|only| only == at) {
-            lines(shared, at, client.anon_key, &mut out);
+    let key = client.anon_key;
+    let mut header = Some(header);
+    // The proxy and the number of the server which comes next.
+    let (mut at, mut next) = (only.unwrap_or(0), 0);
+    Ok(Reply::Dump(Dump::new(move |out| {
+        out.extend(header.take().unwrap_or_default());
+        let size = shared.global.tune.bufsize as usize;
+        while out.len() < size {
+            if at >= shared.proxies.len() || only.is_some_and(|only| only != at) {
+                return false;
+            }
+            let proxy = &shared.proxies[at];
+            let wanted = proxy.caps.contains(Caps::BE) && !shared.proxies.is_removed(at);
+            let server = wanted.then(|| proxy.servers.live_from(next).next());
+            match server.flatten() {
+                Some((number, _)) => {
+                    line(&shared, (at, number), key, out);
+                    next = number + 1;
+                }
+                None => (at, next) = (at + 1, 0),
+            }
         }
-    }
-    Ok(Reply::Output(out))
+        true
+    })))
 }
 
 fn disable_health(client: &mut Client, args: &Args<'_>) -> Answer {

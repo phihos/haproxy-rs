@@ -46,42 +46,87 @@ fn listeners_of(shared: &Shared, proxy: usize) -> impl Iterator<Item = usize> {
 }
 
 /// The frontend side of every proxy, then the backend side.
-pub(crate) fn dump(shared: &Shared) -> Vec<u8> {
-    let now = shared.clock.now();
-    let shown = || {
-        let live = shared.proxies.live();
-        live.filter(|(_, p)| !p.disabled && p.uuid != 0)
-    };
-    let mut out = Vec::new();
-    header(&mut out, false);
-    for (at, proxy) in shown().filter(|(_, p)| p.caps.contains(Caps::FE)) {
-        if let Some(guid) = &proxy.guid {
-            let counters = *shared.states[at].front.lock();
-            line(&mut out, guid, |out| file_front(out, &counters, now));
-        }
-        for listener in listeners_of(shared, at) {
-            let listener = &shared.listeners[listener];
-            if let Some(guid) = &listener.guid {
-                let counters = *listener.counters.lock();
-                line(&mut out, guid, |out| file_front(out, &counters, now));
-            }
+pub(crate) struct File {
+    /// The backends' part has begun.
+    backends: bool,
+    /// The number of the proxy it is at.
+    at: usize,
+    /// The server which comes next, `None` before the proxy has begun.
+    server: Option<usize>,
+    started: bool,
+}
+
+impl File {
+    pub(crate) fn new() -> File {
+        File {
+            backends: false,
+            at: 0,
+            server: None,
+            started: false,
         }
     }
-    out.push(b'\n');
-    header(&mut out, true);
-    for (at, proxy) in shown().filter(|(_, p)| p.caps.contains(Caps::BE)) {
-        for (number, server) in proxy.servers.live() {
-            if let Some(guid) = &server.settings.guid {
-                let counters = *shared.states[at].servers[number].counters.lock();
-                line(&mut out, guid, |out| file_back(out, &counters, now));
+
+    /// Appends the next part, about a buffer of it, so that others get their
+    /// turn between; false once there is no more.
+    pub(crate) fn part(&mut self, shared: &Shared, out: &mut Vec<u8>) -> bool {
+        let now = shared.clock.now();
+        let size = shared.global.tune.bufsize as usize;
+        if !std::mem::replace(&mut self.started, true) {
+            header(out, false);
+        }
+        while out.len() < size {
+            if self.at >= shared.proxies.len() {
+                if self.backends {
+                    return false;
+                }
+                (self.backends, self.at, self.server) = (true, 0, None);
+                out.push(b'\n');
+                header(out, true);
+                continue;
             }
+            let at = self.at;
+            let proxy = &shared.proxies[at];
+            let side = if self.backends { Caps::BE } else { Caps::FE };
+            if shared.proxies.is_removed(at)
+                || proxy.disabled
+                || proxy.uuid == 0
+                || !proxy.caps.contains(side)
+            {
+                (self.at, self.server) = (at + 1, None);
+                continue;
+            }
+            if !self.backends {
+                if let Some(guid) = &proxy.guid {
+                    let counters = *shared.states[at].front.lock();
+                    line(out, guid, |out| file_front(out, &counters, now));
+                }
+                for listener in listeners_of(shared, at) {
+                    let listener = &shared.listeners[listener];
+                    if let Some(guid) = &listener.guid {
+                        let counters = *listener.counters.lock();
+                        line(out, guid, |out| file_front(out, &counters, now));
+                    }
+                }
+                self.at += 1;
+                continue;
+            }
+            let next = proxy.servers.live_from(self.server.unwrap_or(0)).next();
+            if let Some((number, server)) = next {
+                self.server = Some(number + 1);
+                if let Some(guid) = &server.settings.guid {
+                    let counters = *shared.states[at].servers[number].counters.lock();
+                    line(out, guid, |out| file_back(out, &counters, now));
+                }
+                continue;
+            }
+            if let Some(guid) = &proxy.guid {
+                let counters = *shared.states[at].back.lock();
+                line(out, guid, |out| file_back(out, &counters, now));
+            }
+            (self.at, self.server) = (at + 1, None);
         }
-        if let Some(guid) = &proxy.guid {
-            let counters = *shared.states[at].back.lock();
-            line(&mut out, guid, |out| file_back(out, &counters, now));
-        }
+        true
     }
-    out
 }
 
 /// What a GUID names.
