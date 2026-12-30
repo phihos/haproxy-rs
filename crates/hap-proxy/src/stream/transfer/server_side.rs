@@ -182,8 +182,10 @@ impl Server {
             if let Some(side) = &reader.trace {
                 h1t::detached(side, false);
             }
-            let reset = reset && !reader.ended;
+            let ended = reader.ended;
             let mut transport = reader.into_inner().unsplit(writer);
+            // Its end may have come behind the response (`term_events`).
+            let reset = reset && !ended && !transport.note_waiting_end();
             if reset {
                 transport.set_linger_risk(true);
             } else {

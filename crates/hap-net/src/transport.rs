@@ -466,6 +466,24 @@ impl Transport {
         }
     }
 
+    /// Before a close: takes note of an end of the peer which is there unread,
+    /// for those who ask the connection's [`Probe`], as C's read of a message
+    /// meets it. True if there is one. Nothing is asked where there is no
+    /// probe, or of TLS.
+    pub fn note_waiting_end(&mut self) -> bool {
+        // Behind a read which has failed there is no end to take note of.
+        let failed = |ending: &Arc<Ending>| ending.events.get().has(event::RCV_ERR);
+        if self.alive.as_ref().is_none_or(failed) || self.tls.is_some() {
+            return false;
+        }
+        let mut byte = [std::mem::MaybeUninit::uninit()];
+        let ended = matches!(self.socket().peek(&mut byte), Ok(0));
+        if ended {
+            self.note(event::SHUTR);
+        }
+        ended
+    }
+
     fn asked_quiet(&self) -> bool {
         let mut byte = [std::mem::MaybeUninit::uninit()];
         matches!(

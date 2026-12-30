@@ -33,7 +33,7 @@ pub(crate) struct Ends {
     /// server's side first then.
     pub(crate) response_apart: Option<bool>,
     /// The server connection was closed, not kept, although the response was
-    /// a rule's to end.
+    /// there or a rule's to end.
     pub(crate) server_dropped: bool,
     /// The request's body was refused by the parser.
     pub(crate) request_refused: bool,
@@ -372,11 +372,14 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     // The parser of the request's body refused it: nothing more is said to the
     // client's mux, and the server's side is given up.
     let refused_request = ends.request_refused && !outline.multiplexed;
+    // One which does not serve again behind a whole response says so as well,
+    // and what was read of its end until then is told.
+    let unkept = ends.server_dropped && (outline.response_rule || outline.termination == *b"--");
     let killed = connected
         && !shared
         && (glitched != Glitched::Tolerated
             || (outline.termination != *b"--" && !outline.response_rule)
-            || (outline.response_rule && ends.server_dropped)
+            || unkept
             || (outline.close_delimited && (server_eos || server_reset)));
     // Whether the client's side is shut before the server's.
     // A request refused on its stream of HTTP/2 while it was being sent: the
@@ -392,7 +395,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
                 .events
                 .starts_with(true, [event::SHUTR, event::RESET_RECEIVED])
         });
+    // The client took nothing of the response for its time, so its side is
+    // shut first.
+    let stalled_client = cause == b'c' && state == b'D' && outline.request_complete;
     let client_first = half_ended
+        || stalled_client
         || refused_stream
         || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
 
@@ -557,7 +564,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ends.server_mux.report(Place::Mux, true, seen);
         } else if connected
             && (server_eos || server_reset)
-            && (server_cut_it || outline.close_delimited)
+            && (server_cut_it || outline.close_delimited || unkept && !outline.response_rule)
         {
             // A tunnel has had the end of its response with the `101`.
             let truncated = server_cut_it && !ends.tunnelled;
@@ -670,13 +677,20 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         // Nothing keeps a connection whose client has ended and which only
         // has an error to take.
         let done = eos && outline.termination != *b"--";
-        (outline.closes || done) && cause != b'c' && !outline.multiplexed && !refused_request
+        // Before the response, the client still gets one of the proxy's own,
+        // and its connection goes after the log line.
+        (outline.closes || done)
+            && (cause != b'c' || state == b'D')
+            && !outline.multiplexed
+            && !refused_request
     };
     if closes {
         if !outline.tcp && outline.upgraded.is_none() {
             ends.client_mux.report(Place::Mux, false, event::SHUTW);
         }
+        // What the client has not taken goes with the reset, not with a shutdown.
         if let Some(probe) = socket
+            && !stalled_client
             && !reset
             && !client_socket.has(event::SND_ERR)
         {
@@ -729,6 +743,10 @@ fn upgraded_ends(
     };
     let multiplexed_server = server.is_some();
     conclude_tcp(ends, &outline, (eos, false), (server_eos, false), true);
+    if server_first && !eos {
+        unanswered_tunnel(ends);
+        return;
+    }
     // The client's own end was read after the shutdown, whether or not the
     // server's connection, which others may share, has ended.
     if server_first && eos {
@@ -748,6 +766,24 @@ fn upgraded_ends(
     if multiplexed_server {
         ends.server_mux = TermLog::default();
     }
+}
+
+/// A tunnel which the server has closed: the client is shut, and its answer is
+/// not there when the line is written.
+fn unanswered_tunnel(ends: &mut Ends) {
+    ends.stream = TermLog::default();
+    ends.stream.report(Place::Stream, true, event::SHUTR);
+    ends.stream.report(Place::Stream, false, event::SHUTW);
+    ends.client_mux = TermLog::default();
+    ends.client_mux.report(Place::Mux, false, event::SHUTW);
+    ends.client_endpoint = TermLog::default();
+    ends.client_endpoint
+        .report(Place::Endpoint, false, event::SHUTW);
+    ends.server_endpoint = TermLog::default();
+    ends.server_endpoint
+        .report(Place::Endpoint, true, event::SHUTR);
+    ends.server_endpoint
+        .report(Place::Endpoint, true, event::SHUTW);
 }
 
 /// A tunnel whose client ended and whose server was not heard any more.
@@ -909,6 +945,19 @@ mod tests {
         let mut out = String::new();
         log.write_to(&mut out);
         out
+    }
+
+    #[test]
+    fn a_tunnel_the_server_closed_has_no_answer_of_the_client() {
+        let mut ends = Ends::default();
+        unanswered_tunnel(&mut ends);
+        let logs = [
+            ends.client_mux,
+            ends.client_endpoint,
+            ends.stream,
+            ends.server_endpoint,
+        ];
+        assert_eq!(logs.map(written), ["m1", "e1", "S2s1", "E2E1"]);
     }
 
     #[test]
