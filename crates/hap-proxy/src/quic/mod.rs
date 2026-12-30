@@ -51,6 +51,7 @@ use hap_sample::ConnInfo;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroI32;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -77,9 +78,9 @@ const DATAGRAM_LIMIT: usize = 2048;
 /// The datagrams which may wait for one connection. C shares a ring of
 /// `tune.bufsize` times a constant among all of a thread's connections.
 const INBOX: usize = 256;
-/// The datagrams read before the rest of the thread gets its turn
-/// (`tune.maxpollevents`).
-const BURST: usize = 200;
+/// The datagrams read from a connection's own socket before the rest of the
+/// thread gets its turn. C reads such a socket until it is empty.
+const OWN_BURST: usize = 200;
 
 /// A datagram on its way to its connection.
 #[derive(Debug)]
@@ -248,6 +249,15 @@ struct Listener {
     address: Option<IpAddr>,
 }
 
+/// The datagrams of the listeners which are read or taken in before the rest of
+/// the thread gets its turn: `tune.maxpollevents`, 200 unless it is above zero.
+/// C: quic_lstnr_sock_fd_iocb, quic_lstnr_dghdlr
+fn burst(max_poll_events: Option<NonZeroI32>) -> usize {
+    max_poll_events
+        .and_then(|n| usize::try_from(n.get()).ok())
+        .unwrap_or(200)
+}
+
 /// Reads the datagrams of `receiver` until the soft stop.
 pub(crate) async fn listen(
     shared: Arc<Shared>,
@@ -279,6 +289,7 @@ pub(crate) async fn listen(
         datagrams: RefCell::new(Some(datagrams.clone())),
     });
     let mut state = listener.shared.state.subscribe();
+    let burst = burst(listener.shared.global.no_effect.max_poll_events);
     let mut buffer = [0; DATAGRAM_LIMIT];
     loop {
         if *state.borrow_and_update() == State::Stopping {
@@ -296,7 +307,7 @@ pub(crate) async fn listen(
             }
             _ = state.changed() => continue,
         }
-        for _ in 0..BURST {
+        for _ in 0..burst {
             match datagrams.try_receive(&mut buffer) {
                 Ok(Some(got)) => {
                     let bytes = &buffer[..got.length];
@@ -588,4 +599,18 @@ pub(crate) fn figure<F>(recovery: &hap_quic::recovery::Recovery<F>, what: ConnIn
         _ => return None,
     };
     i64::try_from(value).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_datagrams_of_a_turn() {
+        let n = NonZeroI32::new;
+        assert_eq!(burst(None), 200);
+        assert_eq!(burst(n(-1)), 200);
+        assert_eq!(burst(n(1)), 1);
+        assert_eq!(burst(n(1_000_000)), 1_000_000);
+    }
 }

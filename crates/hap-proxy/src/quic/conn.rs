@@ -39,7 +39,9 @@ use super::show::{self, List, Membership, MuxView, View};
 use super::stats::{Account, Totals};
 use super::stream::{self, Sending};
 use super::streams::{self, App, Timeouts};
-use super::{BURST, DATAGRAM_LIMIT, Datagram, Listener, Listening, Wake, next_change, tx_memory};
+use super::{
+    DATAGRAM_LIMIT, Datagram, Listener, Listening, OWN_BURST, Wake, burst, next_change, tx_memory,
+};
 use crate::filters::load;
 use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
@@ -1292,7 +1294,7 @@ impl Task {
             return true;
         };
         let mut buffer = [0; DATAGRAM_LIMIT];
-        for _ in 0..BURST {
+        for _ in 0..OWN_BURST {
             match socket.try_receive(&mut buffer) {
                 Ok(Some(got)) => {
                     let to = got.to.or(self.new.destination.map(|a| a.ip()));
@@ -1322,7 +1324,7 @@ impl Task {
             return;
         };
         quic.receive(&first.bytes, first.from, time);
-        for _ in 1..BURST {
+        for _ in 1..burst(self.new.shared.global.no_effect.max_poll_events) {
             let Ok(datagram) = inbox.try_recv() else {
                 break;
             };

@@ -47,7 +47,7 @@ pub use stream::Handle;
 
 use super::conn::{now, transmit};
 use super::qmux::Wire;
-use super::{BURST, DATAGRAM_LIMIT, tx_memory};
+use super::{DATAGRAM_LIMIT, OWN_BURST, tx_memory};
 use crate::filters::load;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::Failure;
@@ -1193,7 +1193,7 @@ fn read(shared: &Shared, conn: &mut Conn, socket: &Datagrams) -> bool {
     };
     // The turn in which the server confirms the handshake is traced.
     let unconfirmed = conn.tracing.is_some() && quic.state() == Handshake::Complete;
-    for _ in 0..BURST {
+    for _ in 0..OWN_BURST {
         match socket.try_receive(&mut buffer) {
             Ok(Some(got)) => quic.receive(&buffer[..got.length], got.from, time),
             Err(error) if error.kind() == ErrorKind::ConnectionRefused => return false,
