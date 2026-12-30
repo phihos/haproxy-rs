@@ -115,7 +115,8 @@ impl Scratch {
 /// The content of the PARAMS record of the request whose head `message` has.
 pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unsendable> {
     let mut record = Record {
-        content: Vec::new(),
+        // Room for what a request mostly has, so that it grows once or not.
+        content: Vec::with_capacity(1024),
         // The header and one byte to spare in a buffer of at most one
         // record.
         limit: with
@@ -127,12 +128,13 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
     let mut line: Option<&RequestLine> = None;
     let mut host: &[u8] = b"";
     let (mut docroot, mut script_name, mut path_info, mut request_uri) = (None, None, None, None);
+    // One buffer for every header's name.
+    let mut prefixed = Vec::new();
     for block in message.blocks() {
         match block {
             Block::Request(request) => line = Some(request),
             Block::Header(field) => {
                 let (mut name, mut value) = (&field.name[..], &field.value[..]);
-                let prefixed;
                 if let Some(param) = name.strip_prefix(b":fcgi-") {
                     name = param;
                     match param {
@@ -188,7 +190,9 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
                     if with.server_name.is_some_and(|(header, _)| header == name) {
                         continue;
                     }
-                    prefixed = [b"http_", name].concat();
+                    prefixed.clear();
+                    prefixed.extend_from_slice(b"http_");
+                    prefixed.extend_from_slice(name);
                     name = &prefixed;
                 }
                 record.add(name, value)?;

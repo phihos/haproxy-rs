@@ -2,7 +2,8 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up fcgi
+(`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
     icount.py sum OUT N callees PATTERN [TOP]     what the functions which match spend it in, their callees included
@@ -77,6 +78,8 @@ def configure(d, mode, fe, be):
         params = "ssl crt %s/pem" % d
     fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, params, cap + body)
     bk = "" if ret else "backend be\n  server s1 127.0.0.1:%d %s\n" % (be, "proto h2" if mode == "h2up" else "")
+    if mode == "fcgi":
+        bk = "backend be\n  use-fcgi-app app\n  server s1 127.0.0.1:%d proto fcgi\nfcgi-app app\n  docroot /srv/www\n" % be
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
     return d + "/c.cfg"
 
@@ -143,6 +146,10 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
         if mode == "h2up":
             open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nfrontend o\n  bind 127.0.0.1:%d proto h2\n  http-request return status 200 content-type text/plain string %s\n" % (be, "x"*100))
             procs.append(subprocess.Popen([REF, "-f", d + "/o.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        elif mode == "fcgi":
+            source = os.path.join(HERE, "../../compare-fastcgi/scripts/fcgi_app.rs")
+            subprocess.run(["rustc", "-O", source, "-o", d + "/app"], check=True)
+            procs.append(subprocess.Popen([d + "/app", "%d=100" % be]))
         elif not mode.startswith("ret") and mode != "h2ret":
             procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
         cfg = configure(d, mode, fe, be)

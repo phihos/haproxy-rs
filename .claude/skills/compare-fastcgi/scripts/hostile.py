@@ -3,8 +3,10 @@
 # Clients of every kind (leaving, stalling, reading slowly, pipelining) against an
 # application which does one of the modes per request; prints descriptors and
 # VmRSS at the start, after a third and at the end. REF, OURS, WORK as run.py.
-# Modes: ok big never split shortlen longlen unknown midend stderr badend hugeend
+# Modes: reset ok big never split shortlen longlen unknown midend stderr badend hugeend
 # closehdr closebody proto hugehdr zeros garbage noread noread_later closeconn
+# Every tenth of the time: VmRSS, its anonymous part (the heap, what can be held) and its file part (code paged in as
+# paths first run), and descriptors. `long` runs one burst of all the time, to see whether the growth levels off.
 import sys,socket,struct,threading,time,random,subprocess,os,resource
 resource.setrlimit(resource.RLIMIT_AS,(3<<30,3<<30)); threading.stack_size(262144)
 D=os.environ.get('WORK','/tmp/compare-fastcgi')
@@ -12,6 +14,7 @@ os.makedirs(D,exist_ok=True)
 BIN={'ref':os.environ.get('REF','../upstream/ref')+'/haproxy','ours':os.environ.get('OURS','target/debug/haproxy')}
 which,secs,modes=sys.argv[1],float(sys.argv[2]),sys.argv[3].split(',')
 mpxs='mpxs' in sys.argv[4:]
+steady='long' in sys.argv[4:]
 def rec(t,i,c=b'',pad=0): return struct.pack('>BBHHBB',1,t,i,len(c),pad,0)+c+b'\0'*pad
 def read(c,n):
     b=b''
@@ -40,6 +43,7 @@ def answer(c,i,m,lock):
         elif m=='badend': s(rec(3,i,b'ab'))
         elif m=='hugeend': s(rec(3,i,b'z'*60000))
         elif m=='closehdr': s(rec(6,i,b'Content-Ty')); c.shutdown(socket.SHUT_RDWR)
+        elif m=='reset': s(rec(6,i,HDR+b'abc')); c.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0)); c.close()
         elif m=='closebody': s(rec(6,i,HDR+b'abc')); c.shutdown(socket.SHUT_RDWR)
         elif m=='proto': s(END(i,random.choice([1,2,3,9])))
         elif m=='hugehdr': s(rec(6,i,b'X: '+b'a'*30000+b'\r\n')+rec(6,i,b'Y: '+b'a'*30000+b'\r\n\r\n')+rec(6,i)+END(i))
@@ -100,8 +104,8 @@ hl=open(f'{D}/h-{which}.log','w')
 ha=subprocess.Popen([BIN[which],'-db','-f',f'{D}/h-{which}.cfg'],stdout=hl,stderr=hl)
 time.sleep(0.5)
 def stat():
-    r=[l for l in open(f'/proc/{ha.pid}/status') if l.startswith('VmRSS')][0].split()[1]
-    return int(r),len(os.listdir(f'/proc/{ha.pid}/fd'))
+    d={l.split(':')[0]:int(l.split()[1]) for l in open(f'/proc/{ha.pid}/status') if l.startswith(('VmRSS','RssAnon','RssFile'))}
+    return d.get('VmRSS',0),d.get('RssAnon',0),d.get('RssFile',0),len(os.listdir(f'/proc/{ha.pid}/fd'))
 codes={}
 stop=time.time()+secs
 def client():
@@ -137,8 +141,24 @@ def burst(n):
     for t in ts: t.join()
 # warm up, then measure
 s0=stat()
-half=time.time()+secs/3
-stop=half; burst(40); r1=stat(); stop=time.time()+secs*2/3; burst(40); time.sleep(5.5); r2=stat()
+began=time.time()
+def sample():
+    while ha.poll() is None:
+        time.sleep(max(secs/10,1))
+        if ha.poll() is None: print(which,int(time.time()-began),'s rss/anon/file/fds',stat(),flush=True)
+threading.Thread(target=sample,daemon=True).start()
+if steady:
+    stop=began+secs; burst(40); r1=stat()
+else:
+    stop=began+secs/3; burst(40); r1=stat(); stop=began+secs*2/3; burst(40)
+time.sleep(5.5); r2=stat()
 alive=ha.poll() is None
 print(which,modes,'mpxs' if mpxs else '','alive' if alive else 'DIED %s'%ha.poll(),'start',s0,'third',r1,'end',r2,{(k.decode() if isinstance(k,bytes) else k):v for k,v in sorted(codes.items(),key=str)})
+if os.environ.get('SMAPS'):
+    # Where the memory is: resident kB of each kind of mapping.
+    of={}
+    for line in open(f'/proc/{ha.pid}/smaps'):
+        if '-' in line.split()[0]: f=line.split(); name=f[5] if len(f)>5 else 'anon'; name=name if name[0]=='[' or name=='anon' else 'files'
+        elif line.startswith('Rss:'): of[name]=of.get(name,0)+int(line.split()[1])
+    print(which,'smaps',of)
 ha.kill(); ha.wait(); srv.close()

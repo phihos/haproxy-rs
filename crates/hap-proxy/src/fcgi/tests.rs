@@ -147,3 +147,12 @@ fn a_stdin_record_takes_what_the_buffer_has_left() {
     assert_eq!(stdin_take(16384, 15217, 788, false), 788);
     assert_eq!(stdin_take(16384, 15217, 16328, false), 16328);
 }
+
+#[test]
+fn the_date_of_a_response() {
+    assert_eq!(
+        &super::filter::date(784_111_777),
+        b"Sun, 06 Nov 1994 08:49:37 GMT"
+    );
+    assert_eq!(&super::filter::date(0), b"Thu, 01 Jan 1970 00:00:00 GMT");
+}

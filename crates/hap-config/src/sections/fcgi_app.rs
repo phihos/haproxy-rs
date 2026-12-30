@@ -530,7 +530,7 @@ fn use_fcgi_app(line: &mut Line) -> Outcome {
     let (file, number) = (line.context.file, line.context.line);
     filters.add_implicit(FilterClass::Fcgi, name, file, number);
     // For a proxy with `filter` lines, the filter itself.
-    let config = FilterConfig::Fcgi(Box::new(FcgiFilter::new(name)));
+    let config = FilterConfig::Fcgi(std::sync::Arc::new(FcgiFilter::new(name)));
     filters.push_implicit(config, file, number);
     Ok(())
 }
@@ -654,7 +654,7 @@ pub(crate) fn compile(
             }
         }
         if message.is_none() {
-            proxy.filters.all[at].config = FilterConfig::Fcgi(Box::new(compiled));
+            proxy.filters.all[at].config = FilterConfig::Fcgi(std::sync::Arc::new(compiled));
         }
     }
     messages

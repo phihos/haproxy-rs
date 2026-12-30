@@ -2,7 +2,6 @@
 //! take from it, and what a response needs before it goes to the client.
 //! C: fcgi-app.c: fcgi_flt_http_headers
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +9,7 @@ use hap_config::sections::fcgi_app::{CompiledRule, FcgiFilter, RuleKind};
 use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Direction, opt};
+use smallvec::SmallVec;
 
 use crate::filters::{Facts, Failed, Filter, Step};
 use crate::http_rules::{Target, remove_headers};
@@ -18,9 +18,9 @@ struct Rules {
     config: Arc<FcgiFilter>,
 }
 
-pub(crate) fn attach(config: &FcgiFilter) -> Box<dyn Filter> {
+pub(crate) fn attach(config: &Arc<FcgiFilter>) -> Box<dyn Filter> {
     Box::new(Rules {
-        config: Arc::new(config.clone()),
+        config: config.clone(),
     })
 }
 
@@ -29,38 +29,53 @@ pub(crate) fn attach(config: &FcgiFilter) -> Box<dyn Filter> {
 fn holding<'a>(
     rules: &'a [CompiledRule],
     target: &mut dyn Target,
-) -> BTreeMap<&'a [u8], &'a CompiledRule> {
-    let mut chosen = BTreeMap::new();
+) -> SmallVec<[(&'a [u8], &'a CompiledRule); 8]> {
+    let mut chosen: SmallVec<[(&[u8], &CompiledRule); 8]> = SmallVec::new();
     for rule in rules {
         let holds = rule
             .condition
             .as_ref()
             .is_none_or(|c| c.holds(opt::DIR_REQ | opt::FINAL, &mut *target) == Some(true));
         if holds {
-            chosen.insert(&rule.name[..], rule);
+            let name = &rule.name[..];
+            match chosen.binary_search_by_key(&name, |&(name, _)| name) {
+                Ok(at) => chosen[at] = (name, rule),
+                Err(at) => chosen.insert(at, (name, rule)),
+            }
         }
     }
     chosen
 }
 
-/// `Sun, 06 Nov 1994 08:49:37 GMT`
-fn date() -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, of a year of four digits.
+pub(super) fn date(seconds: i64) -> [u8; 29] {
+    const DAYS: [&[u8; 3]; 7] = [b"Sun", b"Mon", b"Tue", b"Wed", b"Thu", b"Fri", b"Sat"];
+    const MONTHS: [&[u8; 3]; 12] = [
+        b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov",
+        b"Dec",
     ];
+    let tm = hap_core::time::gmtime(seconds);
+    let mut text = *b"Ddd, 00 Mmm 0000 00:00:00 GMT";
+    text[..3].copy_from_slice(DAYS[tm.weekday as usize % 7]);
+    text[8..11].copy_from_slice(MONTHS[tm.month as usize % 12]);
+    let year = tm.year.rem_euclid(10_000) as u32;
+    for (at, value) in [
+        (5, tm.day),
+        (12, year / 100),
+        (14, year % 100),
+        (17, tm.hour),
+        (20, tm.minute),
+        (23, tm.second),
+    ] {
+        text[at] = b'0' + (value / 10 % 10) as u8;
+        text[at + 1] = b'0' + (value % 10) as u8;
+    }
+    text
+}
+
+fn now() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let tm = hap_core::time::gmtime(now.map_or(0, |d| d.as_secs() as i64));
-    format!(
-        "{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
-        DAYS[tm.weekday as usize % 7],
-        tm.day,
-        MONTHS[tm.month as usize % 12],
-        tm.year,
-        tm.hour,
-        tm.minute,
-        tm.second
-    )
+    now.map_or(0, |d| d.as_secs() as i64)
 }
 
 impl Rules {
@@ -97,7 +112,7 @@ impl Rules {
             .is_none()
         {
             // What there is no room for is left out.
-            let _ = message.add_header(b"date", date().as_bytes(), false);
+            let _ = message.add_header(b"date", &date(now()), false);
         }
         let Some(line) = message.status_line() else {
             return;

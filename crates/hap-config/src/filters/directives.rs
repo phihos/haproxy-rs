@@ -296,7 +296,7 @@ fn fcgi_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
         line.proxy.filters.remove(at);
     }
     let (file, number) = (line.context.file.to_vec(), line.context.line);
-    let config = FilterConfig::Fcgi(Box::new(FcgiFilter::new(app)));
+    let config = FilterConfig::Fcgi(std::sync::Arc::new(FcgiFilter::new(app)));
     line.proxy.filters.push(config, &file, number);
     match words.get(2) {
         Some(&extra) => Err(leftover(keyword, extra)),

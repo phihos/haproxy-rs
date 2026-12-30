@@ -328,7 +328,7 @@ fn fcgi(instance: &Instance) -> Result<FilterConfig, Vec<u8>> {
         return Err([&head[..], word, b"'"].concat());
     }
     let config = crate::sections::fcgi_app::FcgiFilter::new(&instance.id);
-    Ok(FilterConfig::Fcgi(Box::new(config)))
+    Ok(FilterConfig::Fcgi(std::sync::Arc::new(config)))
 }
 
 /// `filter-enable` and `filter-disable`, in the order written.

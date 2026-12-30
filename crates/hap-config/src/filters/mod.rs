@@ -168,7 +168,8 @@ pub enum FilterConfig {
     /// The `spoe` filter.
     Spoe(Arc<spoe::SpoeFilter>),
     /// The `fcgi-app` filter.
-    Fcgi(Box<crate::sections::fcgi_app::FcgiFilter>),
+    /// Shared with the streams, which each run the filter.
+    Fcgi(std::sync::Arc<crate::sections::fcgi_app::FcgiFilter>),
     /// A filter a script has registered.
     Lua(Box<lua::LuaFilter>),
 }
