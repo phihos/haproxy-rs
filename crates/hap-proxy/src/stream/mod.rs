@@ -53,7 +53,6 @@ mod upstream;
 pub(crate) use count::class;
 
 use crate::h1::Glitched;
-use hap_lua::api::StreamContext;
 use std::cell::Cell;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -227,7 +226,7 @@ pub struct Stream<'a> {
     /// What `txn:done` of a `tcp-request` or `tcp-response` rule has to say: a response, or nothing.
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
-    lua: Option<Box<[StreamContext; 2]>>,
+    lua: Option<context::LuaKept>,
     /// See [`crate::http_rules::Target::lua_signal`].
     pub(crate) lua_signal: Option<Arc<crate::lua::Waker>>,
     /// What `set-retries` has set, in place of the backend's `retries`.
@@ -836,10 +835,8 @@ impl<'a> Stream<'a> {
                 log::stream_ended(&mut me);
             }
             me.count_stream(false);
-            let thread = me.session.thread.index;
-            if let Some(mut contexts) = me.lua.take() {
-                me.shared.lua.release(thread, &mut contexts);
-            }
+            // Before what is left of the request is read.
+            me.lua = None;
             if !me.unread {
                 return outcome;
             }

@@ -44,6 +44,21 @@ pub(crate) struct Entities {
     waiting: RefCell<Option<Entity>>,
 }
 
+/// What Lua holds for a stream, in the state of its thread and the common one.
+/// Given back when the stream goes, however it ends: a `mode tcp` stream and
+/// one which only ran rules have no place where they are wound up.
+pub(crate) struct LuaKept {
+    shared: Arc<Shared>,
+    thread: usize,
+    contexts: Box<[StreamContext; 2]>,
+}
+
+impl Drop for LuaKept {
+    fn drop(&mut self) {
+        self.shared.lua.release(self.thread, &mut self.contexts);
+    }
+}
+
 impl Entities {
     /// `entity` has ended what was being done.
     pub fn interrupted(&self, entity: Entity) {
@@ -972,7 +987,12 @@ impl Target for Stream<'_> {
     }
 
     fn lua_contexts(&mut self) -> &mut [StreamContext; 2] {
-        self.lua.get_or_insert_default()
+        let kept = self.lua.get_or_insert_with(|| LuaKept {
+            shared: self.shared.clone(),
+            thread: self.session.thread.index,
+            contexts: Box::default(),
+        });
+        &mut kept.contexts
     }
 
     fn lua_signal(&mut self) -> Arc<crate::lua::Waker> {
