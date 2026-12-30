@@ -919,6 +919,13 @@ pub fn leave_tcp_info_unasked() {
 
 thread_local! {
     static RESET_DROPPED: Cell<bool> = const { Cell::new(false) };
+    static LEAVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The thread is done, and what it still holds goes with it: no server is told,
+/// as C leaves the connections of a process which ends to the system.
+pub fn leave_unannounced() {
+    LEAVING.set(true);
 }
 
 /// While this lives, the connections its thread drops are reset: for what is
@@ -941,8 +948,10 @@ impl Drop for ResetDropped {
 
 impl Drop for Transport {
     fn drop(&mut self) {
-        // A server is told of the close, however its connection ends.
-        if !self.unannounced && self.tls.as_deref().is_some_and(Layer::is_client) {
+        // A server is told of the close, however its connection ends while the
+        // thread goes on.
+        if !self.unannounced && !LEAVING.get() && self.tls.as_deref().is_some_and(Layer::is_client)
+        {
             self.close_notify();
         }
         if self.linger_risk || RESET_DROPPED.get() {

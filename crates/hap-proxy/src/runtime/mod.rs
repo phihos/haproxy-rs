@@ -459,5 +459,7 @@ fn run_thread(
             released.await;
         }
     });
+    // Idle connections to servers go with the runtime.
+    hap_net::leave_unannounced();
     filters::trace::thread(proxies.proxies.live().map(|(_, p)| p), place.index, false);
 }

@@ -194,7 +194,7 @@ class Server:
                     for step in steps:
                         if isinstance(step, float): time.sleep(step)
                         elif isinstance(step, bytes): h2_reply(frame, sid, step)
-                        elif step == "shut": raise StopIteration
+                        elif step == "shut": return
         finally:
             seen.append("data %s" % size(data))
 
