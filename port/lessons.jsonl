@@ -309,3 +309,4 @@
 {"item": "long-answers-rest", "refusals": {}, "lesson": "Measure all commands first and touch only those which hold a thread longer than C does: ten of eighteen needed nothing."}
 {"item": "side-protocols-cost", "refusals": {}, "lesson": "A timer of no length waits for the next millisecond in tokio: poll once instead. Measuring protocols at size showed it; no comparison of behaviour could."}
 {"item": "samples-speed", "refusals": {}, "lesson": "Subtract what a plain request costs before comparing: only then the kinds which are really dearer than C stand out."}
+{"item": "external-checks-load", "refusals": {}, "lesson": "A result which depends on when a late thread looks is a fault of what made it late: find that, not the order of the two looks."}
