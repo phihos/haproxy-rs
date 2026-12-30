@@ -1,5 +1,5 @@
 title = "Ends of server connections: the state mode tcp logs, close_notify at a soft stop, term_events of the ends server_ends.py shows"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["server-nolinger"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/server/"]
