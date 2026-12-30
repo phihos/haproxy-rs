@@ -301,6 +301,17 @@ impl H2Request<'_> {
         }
     }
 
+    /// Whether all there is to take is what the last [`Self::take`] left of a
+    /// frame, with more to come. Asked once for each.
+    fn only_left_over(&self) -> bool {
+        let mut conn = self.link.borrow_mut();
+        conn.streams.get_mut(&self.sid).is_some_and(|stream| {
+            std::mem::take(&mut stream.left_over)
+                && stream.rx.data.len() == 1
+                && !stream.flags.end_received
+        })
+    }
+
     /// Moves what has arrived into `message`.
     fn take(&mut self, message: &mut Message) -> Taken {
         let mut conn = self.link.borrow_mut();
@@ -357,6 +368,7 @@ impl H2Request<'_> {
             conn.wake.notify_one();
         }
         let rest = !stream.rx.data.is_empty();
+        stream.left_over = moved != 0 && rest;
         // The trailers wait in the buffer for the data to be taken.
         if !rest && stream.unparsed && !stream.settled {
             stream.settled = true;
@@ -406,6 +418,12 @@ impl Request for H2Request<'_> {
     ) -> Result<(), RequestError> {
         if *self.complete && !*self.tunnel {
             return Ok(());
+        }
+        // C: h2_rcv_buf keeps the rest of a frame in the stream's buffer, where
+        // the demultiplexer, whose turn comes first, adds what it reads: it
+        // goes on with that, in one block.
+        if self.only_left_over() {
+            yield_now().await;
         }
         loop {
             match self.take(message) {

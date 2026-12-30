@@ -10,9 +10,12 @@ const LARGEST: usize = 64 * 1024;
 /// That of a read is `tune.bufsize`, which is taken anew for each look at a
 /// socket: it is kept up to more.
 const LARGEST_READ: usize = 1024 * 1024;
+/// That of the output of an HTTP/2 connection grows to some of its buffers
+/// while bodies go through.
+const LARGEST_OUTPUT: usize = 256 * 1024;
 
 thread_local! {
-    static SPARE: [RefCell<Vec<Vec<u8>>>; 2] = Default::default();
+    static SPARE: [RefCell<Vec<Vec<u8>>>; 3] = Default::default();
     /// The read buffer given back last: one is taken for each look at a socket
     /// and most come back at once, which has to cost next to nothing.
     static LAST: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
@@ -25,6 +28,8 @@ pub(crate) enum Use {
     Head,
     /// What is read from a connection.
     Read,
+    /// What an HTTP/2 connection is about to write.
+    Output,
 }
 
 /// An empty buffer, with the room an earlier one had if there is one.
@@ -49,6 +54,7 @@ pub(crate) fn give(kind: Use, mut buffer: Vec<u8>) {
     let largest = match kind {
         Use::Head => LARGEST,
         Use::Read => LARGEST_READ,
+        Use::Output => LARGEST_OUTPUT,
     };
     if buffer.capacity() == 0 || buffer.capacity() > largest {
         return;

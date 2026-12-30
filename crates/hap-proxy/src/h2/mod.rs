@@ -41,9 +41,9 @@ use crate::trace::h2 as h2t;
 use crate::watchdog::watched_in_place;
 
 pub(crate) use backend::Ties;
-use conn::ErrorCode;
 pub(crate) use conn::State as StreamState;
 pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Turn};
+use conn::{ErrorCode, OUTPUT_KEPT, retire};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
 use stream::Sending;
@@ -231,9 +231,6 @@ pub(crate) async fn run(
         h2t::bare(&shared, &h2t::DISABLED_ON_FRONTENDS);
     }
 }
-
-/// The room for output which a connection keeps.
-const OUTPUT_KEPT: usize = 2048;
 
 /// [`watch::Receiver::changed`] as a future which gives the receiver back, so
 /// that one wait can last across the turns of a loop.
@@ -621,7 +618,7 @@ async fn serve(
                     let mut conn = link.borrow_mut();
                     conn.writing = output.len() - written;
                     if written == output.len() {
-                        output.clear();
+                        retire(&mut output);
                         written = 0;
                         // Nothing is left to look at the timer again for.
                         if std::mem::take(&mut farewell) && conn.attached == 0 {

@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
+use super::super::conn::{Config, Conn, ErrorCode, Link, Phase, retire};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::super::{ReadTurn, read_room};
@@ -988,7 +988,7 @@ fn wrote(link: &Link, n: usize, output: &mut Vec<u8>, written: &mut usize) {
     *written += n;
     conn.writing = output.len() - *written;
     if *written == output.len() {
-        output.clear();
+        retire(output);
         *written = 0;
     }
     conn.wake_sender();

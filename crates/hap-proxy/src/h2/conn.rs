@@ -22,6 +22,7 @@ use tokio::time::Instant;
 pub use hap_http::h2::ErrorCode;
 
 use crate::filters::load;
+use crate::h1::spare;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::trace::h2 as h2t;
@@ -31,6 +32,19 @@ const WINDOW_INCREMENT: u32 = (1 << 31) - 1 - 65535;
 
 /// Buffers of output which may wait for the client, `H2C_MBUF_CNT`.
 const OUTPUT_BUFFERS: usize = 32;
+
+/// The room for output which a connection keeps.
+pub(super) const OUTPUT_KEPT: usize = 2048;
+
+/// Empties `output`, all of which is written: a large one is the next user's,
+/// so that a connection with nothing to say holds little. C: the pool of buffers
+pub(super) fn retire(output: &mut Vec<u8>) {
+    if output.capacity() > OUTPUT_KEPT {
+        spare::give(spare::Use::Output, std::mem::take(output));
+    } else {
+        output.clear();
+    }
+}
 
 /// What `tune.h2.*` and the size of buffers make of a frontend connection.
 #[derive(Debug, Clone, Copy)]
@@ -242,6 +256,8 @@ pub struct H2s {
     /// The client has reset it with more queued than the stream could take:
     /// no more than one buffer of that goes on.
     pub overtaken: bool,
+    /// What the stream was given did not end where what had arrived did.
+    pub left_over: bool,
     /// The client can no longer be heard from: it reset the stream, the
     /// connection failed or closed.
     pub gone: bool,
@@ -589,8 +605,16 @@ impl Conn {
     /// Notes that `length` bytes are about to be added to the output.
     pub fn filling(&mut self, length: usize) {
         // Room at once for what several streams are about to say, instead of growing by doubling. Not past what
-        // an idle connection keeps.
-        if self.out.capacity() == 0 {
+        // an idle connection keeps. A large output is one which was written before (see [`retire`]):
+        // a transfer does not allocate and grow one for each write.
+        let capacity = self.out.capacity();
+        let large = length > OUTPUT_KEPT && capacity <= OUTPUT_KEPT;
+        if capacity < self.out.len() + length && large {
+            let mut spare = spare::take(spare::Use::Output);
+            spare.extend_from_slice(&self.out);
+            self.out = spare;
+        }
+        if self.out.capacity() == 0 || large {
             self.out
                 .reserve(length.saturating_mul((self.attached as usize).clamp(1, 12)));
         }
