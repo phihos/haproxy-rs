@@ -383,17 +383,24 @@ impl Heap {
     }
 
     pub fn raw_get(&self, t: TableRef, key: Value) -> Value {
-        let key = self.key(key);
-        self.table(t).map_or(Value::Nil, |t| t.get(key))
+        let Some(table) = self.table(t) else {
+            return Value::Nil;
+        };
+        let key = match key {
+            Value::Str(s) if s.is_long() => self.key(key),
+            _ => key,
+        };
+        table.get(key)
     }
 
     /// `t[key] = value` without metamethods. Fails with the table unchanged when its growth does not fit.
+    #[inline]
     pub fn raw_set(&mut self, t: TableRef, key: Value, value: Value) -> Result<(), KeyError> {
         let room = self.room();
-        let key = if value.is_nil() {
-            self.key(key)
-        } else {
-            self.stored_key(key)
+        let key = match key {
+            Value::Str(s) if s.is_long() && value.is_nil() => self.key(key),
+            Value::Str(s) if s.is_long() => self.stored_key(key),
+            _ => key,
         };
         self.update_table(t, |t| t.set(key, value, room))
             .unwrap_or(Ok(()))

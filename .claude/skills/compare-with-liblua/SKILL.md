@@ -30,6 +30,15 @@ All modes at once, two at a time: `printf '%s\n' mutate expr program pattern for
 python3 -B $S/fuzz.py {} 2000 SEED` takes about five minutes on a `--profile quick` `lua-run` (`LUA_RUN=`); 500 cases a
 mode are enough for the build which collects at every instruction.
 
+## Hooks
+
+C tells a script's hook of the instructions it fetches, and its compiler and interpreter fetch other ones than
+ours: `vm/hooks.rs` follows it (`untraced`, the second instruction of arithmetic which calls a metamethod,
+`oldpc` after any return). Still not followed, and so kept out of the fuzzer's counted programs (`COUNTED`): C
+loads into a register, as an instruction of its own, a constant which its `<`/`<=` cannot hold (not an integer
+of 8 bits) and a constant left of `-`, `/` and the like, where ours takes it as an operand. To find such a case,
+give the hook count 1 and log `debug.getinfo(2,"l").currentline` for each statement in turn.
+
 ## Cases that reach the outside
 
 Recorded scripts run against the real file system, in every gate. A case removes only what it created itself (under an
@@ -181,6 +190,11 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 
 ## Speed
 
+- `speed.py` differences of 5% can be a lost inlining: build the old tree (`git archive <commit> | tar x -C DIR`,
+  its own `CARGO_TARGET_DIR`, symbols, 5 minutes, in the background) and compare instructions per function.
+- Strings over 40 bytes are not interned: handles of equal ones differ (`StrRef::is_long`). Compare with
+  `Heap::same_string`, look keys up through `Heap::key`, store them through `Heap::stored_key`. Never hash them
+  on creation: a loop of `s = s .. x` then takes 15 times liblua's time.
 - C runs every script with a count hook, which makes its interpreter trap each instruction: compare against
   `scripts/hooked.py`, not against a plain `lua_pcall`, with `cargo build --profile quick -p hap-lua --example
   lua-run` on our side.
