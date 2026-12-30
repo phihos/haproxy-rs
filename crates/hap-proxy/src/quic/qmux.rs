@@ -36,7 +36,7 @@ use super::conn::{self, Conn, Link};
 use super::stream;
 use super::streams::{App, Head};
 use crate::h2::within;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, at_once, discard_arrived};
 use crate::server::millis;
 use crate::session::{ClientMux, Session};
 use crate::watchdog::watched;
@@ -560,18 +560,12 @@ pub(crate) async fn serve(
     }
     if let End::Close = end {
         let rest = task.out.get(task.written..).unwrap_or_default();
-        drop(timeout(Duration::ZERO, transport.write_all(rest)).await);
+        drop(at_once(transport.write_all(rest)).await);
     }
     let _ = transport.shutdown().await;
     // What the client has sent already is taken, so that closing does not
     // reset what it has not read yet.
-    let mut scratch = [0; 4096];
-    for _ in 0..16 {
-        match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
-            Ok(Ok(n)) if n > 0 => {}
-            _ => break,
-        }
-    }
+    discard_arrived(&mut transport, &mut [0; 4096], 16);
 }
 
 fn timeout_client(shared: &Shared, proxy: usize) -> Duration {

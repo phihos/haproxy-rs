@@ -17,12 +17,13 @@ use hap_quic::qmux::local_parameters;
 use hap_quic::streams::{Mux, Settings as MuxSettings};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 
 use super::{Conn, Link, Place, forget, new_conn, sleep_to, start_h3};
 use crate::filters::load;
 use crate::quic::qmux::{self, BATCH, Wire};
 use crate::runtime::Shared;
+use crate::runtime::at_once;
 use crate::server::Failure;
 use crate::server::idle::{Claim, Lease};
 use crate::server::millis;
@@ -345,7 +346,7 @@ async fn run(
     }
     if !broken {
         let rest = out.records.get(out.written..).unwrap_or_default();
-        drop(timeout(Duration::ZERO, transport.write_all(rest)).await);
+        drop(at_once(transport.write_all(rest)).await);
     }
     // C resets a connection which it closes, unless the server has closed its
     // side first.
