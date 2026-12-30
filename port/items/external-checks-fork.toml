@@ -1,5 +1,5 @@
 title = "External checks: start a process without waiting for its program"
-status = "ready"
+status = "active"
 priority = 13
 depends_on = ["external-checks-load"]
 touches = ["crates/hap-proxy/src/checks/", "crates/haproxy/src/process"]
