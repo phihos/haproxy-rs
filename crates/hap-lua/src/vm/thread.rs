@@ -132,6 +132,9 @@ pub(crate) struct Thread {
     pub finalizers: usize,
     /// Where the live stack ends for the next collection, when an instruction knows better than `live_top`.
     pub collect_top: Option<usize>,
+    /// The instructions between two calls of the host's hook, which a coroutine gets from the one that
+    /// made it; 0 without a hook.
+    pub hook_count: u32,
     /// The thread cannot yield at all (the main thread, and calls made by the host).
     pub main: bool,
 }
@@ -152,6 +155,7 @@ impl Default for Thread {
             resumer: None,
             finalizers: 0,
             collect_top: None,
+            hook_count: 0,
             main: false,
         }
     }

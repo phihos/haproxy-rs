@@ -1,5 +1,4 @@
-//! The debug library (`ldblib.c`), without `sethook` and `gethook`: the virtual machine has no hooks a script could
-//! set.
+//! The debug library (`ldblib.c`), without `sethook`: the virtual machine has no hooks a script could set.
 
 use super::{LibFn, register};
 use crate::compiler::chunk_id;
@@ -583,8 +582,24 @@ fn report(lua: &mut Lua, error: Value) {
     warn_console(lua, &text);
 }
 
+/// The only hook a coroutine can have is the host's, which to a script is an external one.
+fn gethook(lua: &mut Lua) -> Outcome {
+    let (thread, _) = thread_argument(lua);
+    let count = frames_of(lua, thread).map_or(0, |t| t.hook_count);
+    if count == 0 {
+        return give(lua, Value::Nil);
+    }
+    let name = lua.intern_collecting(b"external hook")?;
+    lua.push(name)?;
+    let mask = lua.intern_collecting(b"")?;
+    lua.push(mask)?;
+    lua.push(Value::Int(i64::from(count)))?;
+    Ok(Action::Return(3))
+}
+
 pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
-    let functions: [(&str, LibFn); 15] = [
+    let functions: [(&str, LibFn); 16] = [
+        ("gethook", gethook),
         ("debug", console),
         ("getuservalue", getuservalue),
         ("getinfo", getinfo),

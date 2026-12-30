@@ -38,6 +38,9 @@ pub type Look = Box<dyn FnOnce(&Lua, ThreadRef) + Send>;
 type HookFn = Box<dyn FnMut(bool) -> Hook + Send>;
 type PrintFn = Box<dyn FnMut(&[u8]) + Send>;
 
+/// How many returned values a coroutine keeps under the function it runs next.
+const MAX_LEFT: usize = 256;
+
 /// The outcome of [`Lua::resume`].
 #[derive(Debug, PartialEq)]
 pub enum Resume {
@@ -54,6 +57,13 @@ pub enum Resume {
 /// A value the host keeps alive, from [`Lua::create_ref`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ref(usize);
+
+impl Ref {
+    /// A second name for the reference, which is released once.
+    pub(crate) fn copy(other: &Ref) -> Ref {
+        Ref(other.0)
+    }
+}
 
 macro_rules! metamethods {
     ($($variant:ident => $name:literal),*) => {
@@ -223,6 +233,13 @@ impl Lua {
         self.hook = Some((count, Box::new(hook)));
         self.countdown = count;
         self.soon = None;
+    }
+
+    /// Notes that the hook is installed on `thread`, which a script can ask about.
+    pub fn mark_hooked(&mut self, thread: ThreadRef, count: u64) {
+        if let Some(thread) = self.heap.threads.get_mut(thread.index()) {
+            thread.hook_count = u32::try_from(count).unwrap_or(u32::MAX);
+        }
     }
 
     /// Lets the hook make the running coroutine yield before its next instruction which can
@@ -703,7 +720,10 @@ impl Lua {
 
     /// A coroutine that will run `function`.
     pub fn create_thread(&mut self, function: Value) -> Result<ThreadRef, LuaError> {
-        let mut thread = Thread::default();
+        let mut thread = Thread {
+            hook_count: self.thread.hook_count,
+            ..Thread::default()
+        };
         thread.stack.push(function);
         thread.top = 1;
         self.make_room(thread.size_bytes(), &[function])?;
@@ -716,8 +736,9 @@ impl Lua {
     }
 
     /// Makes a coroutine whose function has returned ready to run `function`, with the stack it has
-    /// grown, as `lua_resume` takes up a thread again. False if it has not ended that way.
-    pub fn rearm_thread(&mut self, thread: ThreadRef, function: Value) -> bool {
+    /// grown, as `lua_resume` takes up a thread again. With `keep_values` what the functions before have
+    /// returned stays below. False if it has not ended that way.
+    pub fn rearm_thread(&mut self, thread: ThreadRef, function: Value, keep_values: bool) -> bool {
         let Some(thread) = self.heap.threads.get_mut(thread.index()) else {
             return false;
         };
@@ -729,11 +750,50 @@ impl Lua {
         if !ended {
             return false;
         }
-        thread.stack.fill(Value::Nil);
-        thread.stack[0] = function;
-        thread.top = 1;
+        let mut kept = if keep_values { thread.top } else { 0 };
+        // A loop of rules must not pile them up without end.
+        if kept > MAX_LEFT {
+            thread.stack.copy_within(kept - MAX_LEFT..kept, 0);
+            kept = MAX_LEFT;
+        }
+        if kept == thread.stack.len() {
+            thread.stack.push(Value::Nil);
+        }
+        thread.stack[kept..].fill(Value::Nil);
+        thread.stack[kept] = function;
+        thread.top = kept + 1;
         thread.state = ThreadState::Start;
         true
+    }
+
+    /// Puts `value` below the function a new coroutine is about to run, as if an earlier one had returned it.
+    pub fn leave_below(&mut self, thread: ThreadRef, value: Value) {
+        if let Some(thread) = self.heap.threads.get_mut(thread.index())
+            && matches!(thread.state, ThreadState::Start)
+        {
+            thread.stack.insert(0, value);
+            thread.top += 1;
+        }
+    }
+
+    /// Whether the coroutine is suspended in a function, to be resumed.
+    pub fn thread_waits(&self, thread: ThreadRef) -> bool {
+        self.state_of(thread)
+            .is_some_and(|t| matches!(t.state, ThreadState::Suspended | ThreadState::Preempted))
+    }
+
+    /// The value on top of the stack of a coroutine which has ended.
+    pub fn top_value(&self, thread: ThreadRef) -> Option<Value> {
+        let thread = self.state_of(thread)?;
+        thread.stack[..thread.top].last().copied()
+    }
+
+    /// Takes that value off the stack.
+    pub fn pop_value(&mut self, thread: ThreadRef) -> Option<Value> {
+        let thread = self.heap.threads.get_mut(thread.index())?;
+        let value = thread.stack[..thread.top].last().copied()?;
+        thread.top -= 1;
+        Some(value)
     }
 
     /// The running coroutine.

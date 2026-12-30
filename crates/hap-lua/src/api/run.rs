@@ -77,15 +77,14 @@ pub struct StreamContext {
 /// What a function leaves of a [`StreamContext`] for the next one.
 #[derive(Debug, Default)]
 struct Kept {
-    /// The last value a function returned: C leaves it on the stack of the stream's coroutine, where a later
-    /// function which returns nothing finds it.
-    returned: Option<i64>,
+    /// What `done()` left on the coroutine C made in place of the one which called it.
+    done: Option<i64>,
     /// The coroutine of a filter's callbacks in this direction, which C makes once and runs one
     /// callback after the other on.
     coroutine: Option<(ThreadRef, Ref)>,
-    /// That of the fetches and converters, which C runs on the stream's
-    /// coroutine too: one for all the calls of a stream.
-    keyword: Option<(ThreadRef, Ref)>,
+    /// The stream's coroutine, on which C runs its actions, fetches and converters one after the other.
+    /// What they return stays on its stack, where a later one which returns nothing finds it.
+    own: Option<(ThreadRef, Ref)>,
 }
 
 impl StreamContext {
@@ -96,7 +95,7 @@ impl StreamContext {
             || self
                 .kept
                 .as_ref()
-                .is_some_and(|kept| kept.coroutine.is_some() || kept.keyword.is_some())
+                .is_some_and(|kept| kept.coroutine.is_some() || kept.own.is_some())
     }
 }
 
@@ -121,6 +120,8 @@ pub struct Coroutine {
     calls: Vec<Cancel>,
     /// A command of the command line, whose stream has no context of this state: `set_priv` keeps nothing.
     command: bool,
+    /// It is the stream's: the context holds it, not this call.
+    own: bool,
 }
 
 /// The `tune.lua.*-timeout` which holds for a coroutine.
@@ -144,6 +145,7 @@ impl Coroutine {
             state,
             calls: Vec::new(),
             command: false,
+            own: false,
         }
     }
 
@@ -308,12 +310,14 @@ fn integer(state: &State, value: Value) -> i64 {
 }
 
 impl State {
-    /// A coroutine which will run the action `name` of `kind`; `None` if this state has no such action.
+    /// The call of the action `name` of `kind` on the coroutine of the stream; `None` if this state has no
+    /// such action.
     pub fn start(
         &mut self,
         kind: RuleKind,
         name: &[u8],
         call: Call,
+        context: &mut StreamContext,
     ) -> Option<Result<Coroutine, Outcome>> {
         let function = {
             let data = lock(&self.data);
@@ -327,7 +331,46 @@ impl State {
             kind,
             RuleKind::TcpResponse | RuleKind::HttpResponse | RuleKind::HttpAfterResponse
         );
-        Some(self.coroutine(function, call, response, Limit::Session))
+        Some(self.with_memory(|state| {
+            let (thread, anchor, waits) = state.own_thread(function, context)?;
+            Ok(Coroutine {
+                thread,
+                anchor,
+                pending: (!waits).then_some(call),
+                response,
+                spent: 0,
+                limit: Limit::Session,
+                given: Vec::new(),
+                state: state.id,
+                calls: Vec::new(),
+                command: false,
+                own: true,
+            })
+        }))
+    }
+
+    /// The stream's coroutine, about to run `function`; true if a function
+    /// still waits on it, which C then resumes in the new one's place
+    /// (`HLUA_IS_RUNNING`).
+    fn own_thread(
+        &mut self,
+        function: Value,
+        context: &mut StreamContext,
+    ) -> Result<(ThreadRef, Ref, bool), Outcome> {
+        let kept = context.kept.get_or_insert_default();
+        let own = match kept.own.take() {
+            Some((thread, anchor)) if self.lua.thread_waits(thread) => (thread, anchor, true),
+            own => {
+                let done = kept.done.take();
+                let (thread, anchor) = self.thread_for(function, own, true)?;
+                if let Some(done) = done {
+                    self.lua.leave_below(thread, Value::Int(done));
+                }
+                (thread, anchor, false)
+            }
+        };
+        kept.own = Some((own.0, Ref::copy(&own.1)));
+        Ok(own)
     }
 
     /// A coroutine which will run the service `name`; `None` if this state has no such service.
@@ -395,6 +438,7 @@ impl State {
                 state: state.id,
                 calls: Vec::new(),
                 command: false,
+                own: false,
             })
         })
     }
@@ -500,10 +544,11 @@ impl State {
         &mut self,
         function: Value,
         kept: Option<(ThreadRef, Ref)>,
+        keep_values: bool,
     ) -> Result<(ThreadRef, Ref), Outcome> {
         let out_of_memory = |_| Outcome::OutOfMemory;
         match kept {
-            Some((thread, anchor)) if self.lua.rearm_thread(thread, function) => {
+            Some((thread, anchor)) if self.lua.rearm_thread(thread, function, keep_values) => {
                 Ok((thread, anchor))
             }
             kept => {
@@ -527,7 +572,7 @@ impl State {
         keep: bool,
     ) -> Result<Ran, Outcome> {
         let kept = context.kept.as_mut().and_then(|kept| kept.coroutine.take());
-        let (thread, anchor) = self.thread_for(function, kept)?;
+        let (thread, anchor) = self.thread_for(function, kept, false)?;
         let mut coroutine = Coroutine {
             thread,
             anchor,
@@ -539,6 +584,7 @@ impl State {
             state: self.id,
             calls: Vec::new(),
             command: false,
+            own: false,
         };
         self.registered = [None; 2];
         let (end, wake) = self.drive(&mut coroutine, args, context, host, false);
@@ -641,36 +687,38 @@ impl State {
             }
         };
         let (end, wake) = self.drive(coroutine, args, context, host, may_yield);
-        let outcome = match end {
+        match end {
             End::Returned(value) => {
-                let action = match value {
-                    Some(value) => {
-                        let action = integer(self, value);
-                        context.kept.get_or_insert_default().returned = Some(action);
-                        action
-                    }
-                    None => context
-                        .kept
-                        .as_ref()
-                        .and_then(|kept| kept.returned)
-                        .unwrap_or(act::CONTINUE),
+                // What an action returns is looked at and left on the stack.
+                let value = match coroutine.own {
+                    true => self.lua.top_value(coroutine.thread),
+                    false => value,
                 };
+                let action = value.map_or(act::CONTINUE, |value| integer(self, value));
                 Outcome::Done { action, wake }
             }
             End::Exit(value) => {
                 let action = integer(self, value);
-                context.kept.get_or_insert_default().returned = Some(action);
+                if coroutine.own {
+                    context.kept.get_or_insert_default().done = Some(action);
+                }
                 Outcome::Done { action, wake }
             }
             End::Again(wake) => Outcome::Again(wake),
-            End::Failed(outcome) => outcome,
-        };
-        if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_))
-            && let Some(kept) = &mut context.kept
-        {
-            kept.returned = None;
+            End::Failed(outcome) => {
+                if coroutine.own {
+                    self.forget_own(context);
+                }
+                outcome
+            }
         }
-        outcome
+    }
+
+    /// C makes a new coroutine for a stream whose function has failed (`hlua_ctx_renew`).
+    fn forget_own(&mut self, context: &mut StreamContext) {
+        if let Some((_, anchor)) = context.kept.as_mut().and_then(|kept| kept.own.take()) {
+            self.lua.release(anchor);
+        }
     }
 
     /// Resumes the coroutine until it stops; also gives what `act.wake_time` and its like asked for.
@@ -707,6 +755,7 @@ impl State {
         let end = loop {
             self.lua
                 .set_hook(count, hook(self.platform.clone(), timers));
+            self.lua.mark_hooked(coroutine.thread, count);
             if let Some(running) = &mut lock(&self.data).running {
                 running.immediate = false;
                 running.on_write = false;
@@ -796,8 +845,7 @@ impl State {
     ) -> Option<Result<Option<Data>, Outcome>> {
         let function = self.keyword(kind, name)?;
         Some(self.with_memory(|state| {
-            let kept = context.kept.as_mut().and_then(|kept| kept.keyword.take());
-            let (thread, anchor) = state.thread_for(function, kept)?;
+            let (thread, anchor, waits) = state.own_thread(function, context)?;
             let mut coroutine = Coroutine {
                 thread,
                 anchor,
@@ -809,8 +857,10 @@ impl State {
                 state: state.id,
                 calls: Vec::new(),
                 command: false,
+                own: true,
             };
             let values = match (kind, input, state.class_values()) {
+                _ if waits => Ok(Vec::new()),
                 (KeywordKind::Fetch, _, Some(classes)) => {
                     let stream = txn::Stream {
                         http,
@@ -829,18 +879,20 @@ impl State {
             };
             let result = match values {
                 Ok(values) => match state.drive(&mut coroutine, values, context, host, false).0 {
-                    End::Returned(value) => {
+                    // C takes the top of the stack off and makes the sample of it.
+                    End::Returned(_) => {
+                        let value = state.lua.pop_value(coroutine.thread);
                         Ok(value.map(|value| samples::data_of(&state.lua, value)))
                     }
                     End::Exit(value) => Ok(Some(samples::data_of(&state.lua, value))),
                     End::Again(_) => Err(Outcome::NotAllowed),
-                    End::Failed(outcome) => Err(outcome),
+                    End::Failed(outcome) => {
+                        state.forget_own(context);
+                        Err(outcome)
+                    }
                 },
                 Err(_) => Err(Outcome::OutOfMemory),
             };
-            // One which has not ended goes at the next call.
-            context.kept.get_or_insert_default().keyword =
-                Some((coroutine.thread, coroutine.anchor));
             result
         }))
     }
@@ -879,7 +931,9 @@ impl State {
 
     /// Forgets a call, ended or not.
     pub fn finish(&mut self, coroutine: Coroutine) {
-        self.with_memory(|state| state.lua.release(coroutine.anchor));
+        if !coroutine.own {
+            self.with_memory(|state| state.lua.release(coroutine.anchor));
+        }
     }
 
     /// Forgets what a stream kept.
@@ -889,7 +943,7 @@ impl State {
         }
         self.with_memory(|state| {
             if let Some(kept) = context.kept {
-                for (_, anchor) in [kept.coroutine, kept.keyword].into_iter().flatten() {
+                for (_, anchor) in [kept.coroutine, kept.own].into_iter().flatten() {
                     state.lua.release(anchor);
                 }
             }

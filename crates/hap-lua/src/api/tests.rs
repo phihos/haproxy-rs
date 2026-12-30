@@ -287,11 +287,11 @@ fn finish(states: States, may_yield: bool) -> (Vec<Outcome>, Stream) {
         http: true,
         service: None,
     };
+    let mut context = StreamContext::default();
     let mut coroutine = state
-        .start(RuleKind::HttpRequest, b"a", call)
+        .start(RuleKind::HttpRequest, b"a", call, &mut context)
         .expect("registered")
         .expect("memory");
-    let mut context = StreamContext::default();
     let mut outcomes = Vec::new();
     loop {
         let outcome = state.resume(&mut coroutine, &mut context, &mut stream, may_yield);
@@ -545,6 +545,54 @@ fn registered_keywords_run_without_waiting() {
 }
 
 #[test]
+fn a_stream_has_one_coroutine_whose_values_stay() {
+    let script = "
+        local co
+        core.register_action('a', {'http-req'}, function(txn)
+            co = coroutine.running()
+            core.Info(table.concat({debug.gethook()}, ',', 1, 1) .. select('#', debug.gethook()))
+            return 0, 'left'
+        end)
+        core.register_fetches('same', function(txn) return tostring(coroutine.running() == co) end)
+        core.register_fetches('nothing', function(txn) end)
+    ";
+    let (loaded, mut stream, _) = load(script, Settings::default());
+    let states = loaded.expect("loaded");
+    let mut states = states.post_init(1, &mut stream).expect("post init");
+    let state = &mut states[0];
+    let mut context = StreamContext::default();
+    let call = Call {
+        args: Vec::new(),
+        http: true,
+        service: None,
+    };
+    let mut coroutine = state
+        .start(RuleKind::HttpRequest, b"a", call, &mut context)
+        .expect("registered")
+        .expect("memory");
+    state.resume(&mut coroutine, &mut context, &mut stream, true);
+    state.finish(coroutine);
+    assert_eq!(stream.logs, ["false 6 external hook3"]);
+    let mut fetch = |name: &str| {
+        let kind = KeywordKind::Fetch;
+        let ran = state.call_keyword(
+            (kind, name.as_bytes()),
+            None,
+            &[],
+            (true, false),
+            &mut context,
+            &mut stream,
+        );
+        ran.expect("registered").expect("ran")
+    };
+    let text = |t: &str| Some(Data::Str(t.into()));
+    assert_eq!(fetch("same"), text("true"));
+    assert_eq!(fetch("nothing"), text("left"));
+    assert_eq!(fetch("nothing"), Some(Data::Sint(0)));
+    assert_eq!(fetch("nothing"), None);
+}
+
+#[test]
 fn channels_show_and_change_the_input_and_wait_for_more() {
     let script = action(
         "local r = txn.req
@@ -567,7 +615,7 @@ fn channels_show_and_change_the_input_and_wait_for_more() {
     };
     let mut context = StreamContext::default();
     let mut coroutine = states[0]
-        .start(RuleKind::HttpRequest, b"a", call)
+        .start(RuleKind::HttpRequest, b"a", call, &mut context)
         .expect("registered")
         .expect("started");
     let outcome = states[0].resume(&mut coroutine, &mut context, &mut stream, true);
