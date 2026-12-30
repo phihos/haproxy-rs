@@ -173,13 +173,13 @@ impl Server {
             } else {
                 let _ = transport.shutdown().await;
             }
-            stream.parting = Some(Box::new(Parting {
+            stream.parting = Some(Box::new(Parting::Kept(Detaching {
                 _counted: counted,
                 transport,
                 lease,
                 trace,
                 keep: false,
-            }));
+            })));
         }
     }
 
@@ -204,7 +204,14 @@ impl Server {
 
 /// The HTTP/1 connection a stream is done with. C closes it, or puts it among the idle
 /// ones, when it frees the stream (`stream_free`), behind the line of the access log.
-pub(crate) struct Parting {
+pub(crate) enum Parting {
+    /// What was still in the future of a stream which was ended from outside.
+    Ended(hap_net::Held),
+    Kept(Detaching),
+}
+
+/// The connection of an exchange which is over.
+pub(crate) struct Detaching {
     _counted: H1Stream,
     transport: Transport,
     lease: Box<Lease>,
@@ -220,15 +227,24 @@ impl Parting {
         lease: Box<Lease>,
         keep: bool,
     ) -> Box<Parting> {
-        Box::new(Parting {
+        Box::new(Parting::Kept(Detaching {
             _counted: counted,
             trace: reader.trace.clone(),
             transport: reader.into_inner().unsplit(writer),
             lease,
             keep,
-        })
+        }))
     }
 
+    pub(crate) fn release(self, stream: &mut Stream<'_>) {
+        match self {
+            Parting::Ended(held) => drop(held),
+            Parting::Kept(connection) => connection.release(stream),
+        }
+    }
+}
+
+impl Detaching {
     pub(crate) fn release(mut self, stream: &mut Stream<'_>) {
         if let Some(side) = &self.trace {
             h1t::detached(side, self.keep);

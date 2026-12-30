@@ -784,6 +784,8 @@ impl<'a> Stream<'a> {
             // A server's connection which goes with a stream that is ended is
             // reset (`SC_FL_NOLINGER`).
             let mut reset = None;
+            // Its close comes behind the line of the log all the same.
+            let mut held = None;
             let ran = {
                 let mut served = std::pin::pin!(phases::run(&mut me, client));
                 let told = std::pin::pin!(async {
@@ -795,10 +797,16 @@ impl<'a> Stream<'a> {
                 let ran = counted(&kill, told).await;
                 if ran.is_err() {
                     reset = Some(hap_net::ResetDropped::new());
+                    held = Some(hap_net::HoldDropped::new());
                 }
                 ran
             };
             drop(reset);
+            if let Some(held) = held {
+                let held = held.take();
+                me.parting
+                    .get_or_insert_with(|| Box::new(transfer::Parting::Ended(held)));
+            }
             let outcome = match ran {
                 Ok(outcome) => outcome,
                 Err(cause) => {

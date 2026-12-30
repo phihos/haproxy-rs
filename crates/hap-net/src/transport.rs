@@ -1,7 +1,7 @@
 //! An established stream connection. TLS sits between [`Transport`] and the
 //! socket ([`Transport::accept_tls`]), so users only see bytes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Read};
 use std::marker::PhantomData;
 use std::net::Shutdown;
@@ -938,6 +938,36 @@ pub fn leave_tcp_info_unasked() {
 thread_local! {
     static RESET_DROPPED: Cell<bool> = const { Cell::new(false) };
     static LEAVING: Cell<bool> = const { Cell::new(false) };
+    static HELD: RefCell<Option<Vec<Dropped>>> = const { RefCell::new(None) };
+}
+
+/// What of a dropped [`Transport`] keeps its connection open.
+type Dropped = (Arc<AsyncFd<Socket>>, Option<PortLease>);
+
+/// While this lives, the connections its thread drops stay open until what
+/// [`HoldDropped::take`] gives is dropped: for what has to be done between the end of
+/// their owner and their close.
+pub struct HoldDropped(PhantomData<*const ()>);
+
+/// The connections [`HoldDropped`] has kept open. Dropping it closes them.
+pub struct Held(#[expect(dead_code, reason = "held to be dropped")] Vec<Dropped>);
+
+impl HoldDropped {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> HoldDropped {
+        HELD.set(Some(Vec::new()));
+        HoldDropped(PhantomData)
+    }
+
+    pub fn take(self) -> Held {
+        Held(HELD.take().unwrap_or_default())
+    }
+}
+
+impl Drop for HoldDropped {
+    fn drop(&mut self) {
+        drop(HELD.take());
+    }
 }
 
 /// The thread is done, and what it still holds goes with it: no server is told,
@@ -982,5 +1012,10 @@ impl Drop for Transport {
             let asked = !TCP_INFO_UNASKED.load(Ordering::Relaxed);
             ending.keep(asked.then(|| self.options().tcp_info()).flatten());
         }
+        HELD.with_borrow_mut(|held| {
+            if let Some(held) = held {
+                held.push((self.io.clone(), self._port.take()));
+            }
+        });
     }
 }
