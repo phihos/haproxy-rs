@@ -64,6 +64,11 @@ After item samples-speed (instructions a request above `plain`, `--prof`, `--pro
 last): f-headers 68k, 51k, 49k; f-cookies 103k, 76k, 71k; c-string 89k, 59k, 63k; captures 24k, 16k, 14k; v-chain
 223k, 169k, 176k; c-ip 42k, 35k, 35k; c-regsub 251k, 152k, 154k; replace-header 112k, 103k, 91k; m-beg-100000 7.3k
 against 4.3k (the hash of the standard library). Times of one build differ by a third on a loaded machine.
+
+Item many-headers: hashing each prefix length is not what to replace. Alone in a loop over 100,000 keys of five lengths
+it took 110 ns a lookup, a longest-prefix search in a `BTreeMap` (no weaker against keys from requests) 200 to 240 ns,
+and with ten or 1,000 keys the hashes won by more.
+`plain-h100` after it: 75k instructions, the reference 77k (115k before), and about the reference's time above `plain`.
 """
 import argparse, base64, glob, hashlib, hmac, json, os, re, socket, statistics, subprocess, sys, tempfile, time
 
