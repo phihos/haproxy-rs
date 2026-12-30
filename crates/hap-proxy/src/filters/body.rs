@@ -187,7 +187,7 @@ mod tests {
             let mut body = body();
             let mut out = Message::new(100);
             assert!(body.forward(upto, 0, &mut out).is_ok());
-            assert!(!body.torn && body.len() == 0, "{upto}");
+            assert!(!body.torn && body.len() == body.lost, "{upto}");
             assert_eq!(sent(&out).len(), 3, "{upto}");
         }
     }
@@ -201,7 +201,7 @@ mod tests {
         assert!(torn.torn);
         // The rest of the field, passed later, mends it.
         assert!(torn.forward(2, 0, &mut Message::new(100)).is_ok());
-        assert!(!torn.torn && torn.len() == 0);
+        assert!(!torn.torn && torn.len() == torn.lost);
     }
 
     #[test]
@@ -230,7 +230,7 @@ mod tests {
         // A write which is as long as the fields takes them.
         let mut out = Message::new(1000);
         assert_eq!(body.forward(4, 0, &mut out), Ok(6));
-        assert_eq!(body.len(), 0);
+        assert_eq!(body.len(), body.lost);
     }
 
     #[test]

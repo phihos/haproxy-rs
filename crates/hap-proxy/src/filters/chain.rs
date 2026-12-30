@@ -889,10 +889,7 @@ impl Chain {
             && self.end_lost()
             && self.state.borrow().flows[1].sends.asked()
         {
-            let target = match &mut target {
-                Some(target) => Some(&mut **target),
-                None => None,
-            };
+            let target = target.as_deref_mut();
             self.payload(Direction::Request, &mut Message::new(0), target, false)?;
         }
         let list = self.data_filters(direction);
@@ -1036,6 +1033,9 @@ impl Chain {
         let moved = failed.is_none() && (upto > before || again);
         // The request's alone.
         body.unending &= direction == Direction::Request;
+        if !body.unending {
+            body.lost = 0;
+        }
         let complete = ends && !held_end && body.len() == 0 && failed.is_none() && !body.unending;
         let already = {
             let mut state = self.state.borrow_mut();
