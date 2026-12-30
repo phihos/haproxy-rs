@@ -1,0 +1,15 @@
+title = "Requests go out before responses in a turn, as in C: fewer wake-ups of the origin"
+status = "ready"
+priority = 9
+depends_on = ["request-batches", "request-state"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+vtc = []
+details = """
+request-batches found why the origin is woken nearly twice as often behind ours (saturate.py, 40, 100, 400 connections: C 0.065, 0.025, 0.017 a request, ours 0.091, 0.047, 0.017): in one turn C sends everything to servers, then everything to clients; ours sends in the order it read, so both alternate and the origin falls asleep between.
+Sends to the origin in a row with 40 and 100 connections: C 12.7 and 30, ours 4.8 and 8.4. The length of a turn (now 280 tasks, 200 events, as in C) does not change this.
+1. A trial, not committed: in `stream/transfer/response.rs`, `pass_on` calls `turns::after_the_others(waits)` twice, one more hop for responses. Sends in a row 16 and 38, wake-ups 0.060, 0.022, 0.011. CPU us a request without and with it, on a machine under load: 26.8 and 26.9, 27.0 and 26.9, 36.5 and 31.6: system time falls, the additional poll takes some of it back. Repeat it under quiet.sh with quick builds first, 12 rounds, `before` twice.
+2. Look for a way to the same order without another poll: which run queue does C put each on (task_wakeup of the stream against the tasklet of the connection)? E.g. the response's send waits in a list of the thread which runs at the end of the turn. Keep what gives CPU or latency; if neither moves beyond the spread, keep nothing and say so.
+3. The latency of a single request on an idle connection must not grow (one more hop costs it): performance.py and one connection in saturate.py, median and 99th percentile, and the order in log and close (close_order.py of compare-logs).
+4. Beside it: the burst of datagrams of a QUIC socket is a fixed 200 (`quic/mod.rs`); C takes `tune.maxpollevents` (quic_sock.c, `max_dgrams`).
+"""

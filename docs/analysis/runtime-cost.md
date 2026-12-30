@@ -169,3 +169,5 @@ A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 n
 30 December, `request-misses` (the optimised build 5b1a671, us of CPU a request, C and ours): 40 connections 16.7 and 20.1, 100 connections 16.7 and 18.7 to 19.3. A request touches 701 data lines and writes 509, in C 374 and 199. The origin is woken 0.135 times a request behind ours and 0.059 behind C. Another allocator and other pool sizes give nothing.
 
 30 December, `tables-spoe-rest` (instructions an entry of a table which a peer learns, before, after, C): 3815, 3126, 2675; storing the entry 1730, 1218, 865. Order and expiry are sorted chunks now: an append takes 15 ns, in a `BTreeMap` 100. Memory of 100,000 learnt entries 25.7 MB before, 22.4 after. SPOE with 1000 exchanges waiting: as many instructions as C, but twice the data write misses.
+
+30 December, `request-batches`: a turn of a thread is 280 tasks and 200 events now, as in C (tokio's 61 and 1024), which changes neither CPU nor latency beyond the spread. What wakes the origin more often behind ours is the order within a turn: with 100 connections C sends 30 requests in a row, then the responses, ours 8.
