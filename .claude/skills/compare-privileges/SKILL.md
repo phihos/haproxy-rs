@@ -52,3 +52,10 @@ it a stripped copy named `haproxy`.
   a reason.
 - The opportunistic chroot takes `/bin/sh` from an external check: `chroot /` in a case which runs one.
 
+
+## Reading what differs
+
+Every case agrees but `root-noprealloc`, whose `FDSize` is 1024 for ours: `grow_descriptor_table` gives the table its
+room before there are threads. Anything else is a fault of ours, however old: that a build from before differs in the
+same way only says that it is not new. A thread made with `std::thread` gets neither `NoNewPrivs` nor its processors
+unless it takes them itself (`on_thread_start`).
