@@ -95,3 +95,5 @@ latency got worse, and one request at a time did not show it. It writes at once 
 29 December, `request-memory-rest` and `spread-embryonic`: an active request 8.8 kB (C 5.0), one which waits for its connection 10.1 (from 12.6, C 9.2), an idle connection 1.7 (C 1.3). A function which is `async` holds its arguments twice, and so does one which takes a future by value and pins it: plain functions which return `async move`, and futures pinned where they are made. Four signals of an exchange share one waker.
 
 29 December, `log-cost`: a httplog line from 12.2k to 8.6k instructions (C 8.3k). Six of eight allocations a line are gone, the counters are read once a line, the header's date is made once a second. In CPU time little is gained (34.7 us a logged request, 35.9 to 37.3 before, C 24.6, quick builds): what is left is not the number of instructions.
+
+29 December, `bulk-rest`: an upload of an HTTP/2 client cost 2.1 ms a MB, now 1.43 (C 1.2). The reference sends parts of an unfinished request with MSG_MORE; ours did not, so the 48 bytes left of each frame were a segment of their own. Copies left in the other paths are worth 0.01 to 0.05 ms a MB.
