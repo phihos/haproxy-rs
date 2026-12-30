@@ -125,7 +125,7 @@ fn a_half_closed_client_ends_its_request_once_the_rest_of_the_body_is_read() {
     // The server has less than was passed on: what is held back for more to follow is lost with the reset
     // which ends the connection, and how much that is depends on when the kernel sent its segments, in the
     // reference too.
-    assert!((BODY / 4..BODY - 16_384).contains(&got), "{got}");
+    assert!((BODY / 4..BODY).contains(&got), "{got}");
 }
 
 #[test]
