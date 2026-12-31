@@ -95,6 +95,7 @@ impl Lua {
                 top,
                 varargs: 0,
                 hook_pc: 0,
+                hook_yielded: false,
             }),
             ret: func,
             then: Then::Direct { wanted: results },

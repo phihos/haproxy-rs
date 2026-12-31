@@ -82,6 +82,10 @@ pub(crate) struct LuaFrame {
     /// For `debug.sethook`: 0 before the frame has run, 1 once it has, then
     /// two more than the last instruction a `line` hook looked at.
     pub hook_pc: u32,
+    /// The host's hook yielded here (`CIST_HOOKYIELD`): the next time the count runs out while this
+    /// frame runs, the hook is not called. C sets the hook anew before a resume, so that it cannot tell
+    /// that this is another instruction than the one it yielded at.
+    pub hook_yielded: bool,
 }
 
 pub(crate) struct Protect {

@@ -62,6 +62,20 @@ impl Lua {
         }
     }
 
+    /// The count has run out in the frame at which the host's hook last yielded: it starts again, and
+    /// the hook is not called.
+    fn hook_yielded_here(&mut self) -> bool {
+        let here = self.lua_frame();
+        if !here.is_some_and(|frame| std::mem::take(&mut frame.hook_yielded)) {
+            return false;
+        }
+        self.countdown = match self.soon {
+            Some(_) => 1,
+            None => self.hook.as_ref().map_or(u64::MAX, |(count, _)| *count),
+        };
+        true
+    }
+
     pub(crate) fn skip_instruction(&mut self) {
         if let Some(f) = self.lua_frame() {
             f.pc += 1;
@@ -354,6 +368,7 @@ impl Lua {
                 top,
                 varargs: 0,
                 hook_pc: 0,
+                hook_yielded: false,
             }),
             ret: func,
             then: Then::Results { wanted },
@@ -558,7 +573,7 @@ impl Lua {
                 {
                     return step;
                 }
-                if self.countdown == 0 {
+                if self.countdown == 0 && !self.hook_yielded_here() {
                     let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
                     let hook = match self.soon {
                         // Not here: the count goes on until it can.
@@ -583,6 +598,9 @@ impl Lua {
                         Hook::Continue => {}
                         Hook::Yield => {
                             if yieldable {
+                                if let Some(frame) = self.lua_frame() {
+                                    frame.hook_yielded = true;
+                                }
                                 self.thread.state = ThreadState::Preempted;
                                 return Ok(Step::Exit(Resume::Preempted));
                             }

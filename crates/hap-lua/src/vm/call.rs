@@ -463,6 +463,7 @@ impl Lua {
                         top,
                         varargs,
                         hook_pc: 0,
+                        hook_yielded: false,
                     }),
                     ret,
                     then,
@@ -524,14 +525,26 @@ impl Lua {
         let n = self.thread.top - func;
         self.thread.stack.copy_within(func..func + n, frame.ret);
         self.thread.top = frame.ret + n;
-        self.call_frame(
+        let step = self.call_frame(
             frame.ret,
             frame.ret,
             frame.then,
             frame.c_call,
             frame.no_yield,
             true,
-        )
+        );
+        // C keeps the frame, and with it what the host's hook has marked.
+        if matches!(
+            frame.kind,
+            FrameKind::Lua(LuaFrame {
+                hook_yielded: true,
+                ..
+            })
+        ) && let Some(FrameKind::Lua(f)) = self.thread.frames.last_mut().map(|f| &mut f.kind)
+        {
+            f.hook_yielded = true;
+        }
+        step
     }
 
     /// [`Lua::bind_task`] for the frame `host`, above which a call runs.

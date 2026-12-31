@@ -418,4 +418,29 @@ mod tests {
             assert_eq!(before - lua.countdown, *expected, "{source}");
         }
     }
+
+    /// A slice runs one instruction less than the count; after a yield the first time the count
+    /// runs out passes, as haproxy with `tune.lua.forced-yield 20` does.
+    #[test]
+    fn the_slices_of_a_forced_yield_are_those_of_c() {
+        let source: String = (1..=200).map(|i| format!("p = {i}\n")).collect();
+        let mut lua = Lua::new();
+        lua.open_all().expect("libraries");
+        let function = lua.load(source.as_bytes(), b"=slices").unwrap();
+        let thread = lua.create_thread(function).unwrap();
+        lua.create_ref(Value::Thread(thread)).unwrap();
+        let mut reached = Vec::new();
+        loop {
+            lua.set_hook(20, |_| Hook::Yield);
+            let outcome = lua.resume(thread, &[]);
+            let globals = lua.globals();
+            let p = lua.get_field(globals, "p").unwrap();
+            if outcome != Resume::Preempted {
+                break;
+            }
+            reached.push(p);
+        }
+        let expected = [19, 58, 97, 136, 175].map(Value::Int);
+        assert_eq!(reached, expected);
+    }
 }
