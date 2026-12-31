@@ -1,5 +1,5 @@
 title = "Filters, the last differences: byte counts of odd shapes, sizes of chunks, GET through bwlim"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["filtered-bodies-end", "rules-cost"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/lua/host.rs"]
