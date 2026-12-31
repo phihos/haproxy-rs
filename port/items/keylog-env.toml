@@ -1,5 +1,5 @@
 title = "SSLKEYLOGFILE leaves the environment, as in C"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["smart-accept"]
 touches = ["crates/haproxy/src/"]
