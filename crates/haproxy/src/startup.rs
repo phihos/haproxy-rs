@@ -20,7 +20,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_net::OldSockets;
-use hap_proxy::{Owner, PostInitError, ProcessInfo, Setup, ThreadInfo};
+use hap_proxy::{PostInitError, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
@@ -360,6 +360,14 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     let startup_log = Arc::new(OnceLock::new());
     let shown_log = startup_log.clone();
     let planned = plan.declared();
+    let mut env = env.clone();
+    if global.stats.frontend {
+        let _ = env.set(b"HAPROXY_CLI", &plan.command_sockets(), true);
+        // What Lua sees from here on.
+        if lua.is_some() {
+            crate::lua::set_environment(&env);
+        }
+    }
     let child_boot = input.boot;
     let setup = Setup {
         netns,
@@ -643,19 +651,6 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     // signal driver of its event loop besides the three C counts, and a handful
     // for the process. The limit is raised by those.
     let extra = layout.len() + 8;
-    let mut env = env.clone();
-    let mut command_sockets: Vec<_> = bound
-        .iter()
-        .filter_map(|(owner, receiver, _)| match owner {
-            Owner::Cli { bind } => Some((*bind, receiver.as_ref()?)),
-            _ => None,
-        })
-        .collect();
-    command_sockets.sort_by_key(|&(bind, _)| bind);
-    if global.stats.frontend {
-        let names = listeners::environment_list(command_sockets.into_iter().map(|(_, r)| r));
-        let _ = env.set(b"HAPROXY_CLI", &names, true);
-    }
     let info = ProcessInfo {
         ulimit_n: u64::try_from(ulimit_n).unwrap_or(0),
         warnings: diag.warnings().saturating_sub(warned),

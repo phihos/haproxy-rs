@@ -205,6 +205,7 @@ fn start(
         };
     }
     diag.prefix = None;
+    drop_keylog_variable(&parser, env);
 
     if !options.master_cli.is_empty() && !options.master_worker {
         diag.alert("a master CLI socket was defined, but master-worker mode (-W) is not enabled.");
@@ -259,6 +260,8 @@ fn start(
         }
     }
 
+    // A worker has the environment of the start again.
+    drop_keylog_variable(&parser, env);
     diag.prefix = Some("config");
     let _ = env.set(b"HAPROXY_LOCALPEER", &parser.global.local_peer, true);
     let _ = env.set(b"HAPROXY_WORKER_ID", worker_id().as_bytes(), true);
@@ -282,6 +285,16 @@ fn start(
         &files,
         diag,
     )
+}
+
+/// C: main: once the global options are known, `SSLKEYLOGFILE` leaves the
+/// environment (OpenSSL's own key logging) unless
+/// `ssl-workaround-bogus-keylogfile` keeps it.
+fn drop_keylog_variable(parser: &Parser, env: &mut Environment) {
+    if !parser.global.ssl.bogus_keylogfile {
+        // The name is one `unsetenv()` takes.
+        let _ = env.unset(b"SSLKEYLOGFILE");
+    }
 }
 
 /// `trace_parse_cmds()`: the `-dt` arguments are read after the configuration,

@@ -4,6 +4,7 @@
 //! C: `bind_listeners()`, `protocol_bind_all()`.
 
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use hap_net::{
     listener_backlog, not_duplicated,
 };
 use hap_proxy::{Owner, Planned};
+use nix::sys::socket::{SockaddrStorage, getsockname};
 
 /// How often C tries again while old processes still hold addresses.
 const RETRIES: u32 = 200;
@@ -102,6 +104,27 @@ impl Plan {
             reverse: l.protocol == Protocol::Rhttp,
         });
         planned.collect()
+    }
+
+    /// What `HAPROXY_CLI` says of the `stats socket` lines. C tells it with the
+    /// checks after reading (`cli_socket_setenv`), so before anything is bound.
+    pub fn command_sockets(&self) -> Vec<u8> {
+        let mut all: Vec<(usize, &Listener)> = (self.0.iter())
+            .filter_map(|l| match l.owner {
+                Owner::Cli { bind } => Some((bind, l)),
+                _ => None,
+            })
+            .collect();
+        all.sort_by_key(|&(bind, l)| (bind, l.declared));
+        let endpoints: Vec<Endpoint> = all
+            .iter()
+            .map(|(_, l)| match l.endpoint.address {
+                // C has asked the socket for its address while reading.
+                Address::Fd(fd) => socket_endpoint(fd).unwrap_or_else(|| l.endpoint.clone()),
+                _ => l.endpoint.clone(),
+            })
+            .collect();
+        environment_list(&endpoints)
     }
 
     /// Leaves out the listeners of the frontends `stopped` names.
@@ -554,11 +577,34 @@ pub fn bind_master(
     Some(sockets.collect())
 }
 
-/// What `HAPROXY_CLI` and `HAPROXY_MASTER_CLI` say of the sockets `receivers`
+/// The address of the socket which `fd` is, as `getsockname()` has it.
+fn socket_endpoint(fd: i32) -> Option<Endpoint> {
+    let name = getsockname::<SockaddrStorage>(fd).ok()?;
+    let (address, port) = if let Some(ip) = name.as_sockaddr_in() {
+        (Address::V4(ip.ip()), ip.port())
+    } else if let Some(ip) = name.as_sockaddr_in6() {
+        (Address::V6(ip.ip()), ip.port())
+    } else {
+        let unix = name.as_unix_addr()?;
+        let address = match (unix.path(), unix.as_abstract()) {
+            (Some(path), _) => Address::Unix(path.as_os_str().as_bytes().to_vec()),
+            (None, Some(name)) => Address::Abns(name.to_vec()),
+            (None, None) => return None,
+        };
+        (address, 0)
+    };
+    Some(Endpoint {
+        address,
+        port,
+        mptcp: false,
+        datagram: false,
+    })
+}
+
+/// What `HAPROXY_CLI` and `HAPROXY_MASTER_CLI` say of the sockets at `endpoints`
 /// (`listeners_setenv`): the socket pairs are left out.
-pub fn environment_list<'a>(receivers: impl IntoIterator<Item = &'a Receiver>) -> Vec<u8> {
-    let names = receivers.into_iter().filter_map(|receiver| {
-        let endpoint = receiver.endpoint();
+pub fn environment_list<'a>(endpoints: impl IntoIterator<Item = &'a Endpoint>) -> Vec<u8> {
+    let names = endpoints.into_iter().filter_map(|endpoint| {
         let port = endpoint.port;
         match &endpoint.address {
             Address::V4(ip) => Some(format!("ipv4@{ip}:{port}").into_bytes()),

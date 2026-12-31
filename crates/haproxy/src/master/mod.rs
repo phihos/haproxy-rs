@@ -546,7 +546,7 @@ impl Master {
             ));
             return 1;
         }
-        let names = crate::listeners::environment_list(&listeners);
+        let names = crate::listeners::environment_list(listeners.iter().map(Receiver::endpoint));
         let _ = env.set(b"HAPROXY_MASTER_CLI", &names, true);
         if let Some(master) = start.procs.iter_mut().find(|p| !p.is_worker()) {
             // C forgets the failures as it enters its loop, also the one

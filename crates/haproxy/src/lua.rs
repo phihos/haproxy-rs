@@ -155,9 +155,19 @@ impl File for Pipe {
     }
 }
 
+/// `/bin/sh -c command` with the environment of the configuration, which a C
+/// script's `popen()` and `system()` pass on.
 fn shell(command: &[u8]) -> Command {
+    use std::ffi::OsStr;
     let mut shell = Command::new("/bin/sh");
-    shell.arg("-c").arg(std::ffi::OsStr::from_bytes(command));
+    shell.arg("-c").arg(OsStr::from_bytes(command));
+    let env = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(env) = env.as_ref() {
+        shell.env_clear().envs(
+            env.entries()
+                .map(|(n, v)| (OsStr::from_bytes(n), OsStr::from_bytes(v))),
+        );
+    }
     shell
 }
 
