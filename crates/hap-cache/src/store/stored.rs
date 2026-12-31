@@ -59,6 +59,12 @@ struct Held {
 }
 
 impl Held {
+    /// Keeps a whole piece for the next body which takes one.
+    fn keep(&mut self, mut piece: Vec<u8>) {
+        piece.clear();
+        self.spare.push(piece);
+    }
+
     /// Gives back to the system what bodies of other sizes now take.
     fn trim(&mut self, budget: usize) {
         while !self.spare.is_empty() && self.live + self.spare.len() * PIECE > budget {
@@ -193,7 +199,7 @@ impl Body {
                 && whole.capacity() == PIECE
             {
                 let mut held = pool.held.lock();
-                held.spare.push(whole);
+                held.keep(whole);
                 held.trim(pool.budget);
             }
         }
@@ -208,9 +214,7 @@ impl Drop for Body {
         held.live = held.live.saturating_sub(self.len);
         let pieces = std::iter::once(&mut self.first).chain(&mut self.more);
         for piece in pieces.filter(|piece| piece.capacity() == PIECE) {
-            let mut piece = std::mem::take(piece);
-            piece.clear();
-            held.spare.push(piece);
+            held.keep(std::mem::take(piece));
         }
         held.trim(pool.budget);
     }

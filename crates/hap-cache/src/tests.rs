@@ -246,13 +246,14 @@ fn a_body_in_pieces_reads_as_one() {
 #[test]
 fn whole_pieces_are_used_again() {
     let pool = crate::store::Pool::new(8 * 16 * 1024);
-    let data = vec![7u8; 50_000];
+    let data: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
     let filled = |length: usize| {
         let mut body = crate::store::Body::of(pool.clone());
         body.expect(length);
         data[..length].chunks(3000).for_each(|part| body.push(part));
         body.shrink();
-        assert_eq!(body.from(0).map(<[u8]>::len).sum::<usize>(), length);
+        let read: Vec<u8> = body.from(0).flatten().copied().collect();
+        assert_eq!(read, data[..length]);
         body
     };
     let first = filled(50_000);
@@ -263,8 +264,45 @@ fn whole_pieces_are_used_again() {
     // Three of the four, one of which is cut again.
     let second = filled(40_000);
     assert_eq!(pool.spare(), 2);
+    // Among them the one which was cut, whose bytes are gone.
+    drop((filled(20_000), filled(16 * 1024)));
     // What other bodies take is given up.
     let small: Vec<_> = (0..300).map(|_| filled(600)).collect();
     assert_eq!(pool.spare(), 0);
     drop((second, small));
+}
+
+/// Bodies of many lengths, in pieces of many sizes, told or not, out of one pool.
+#[test]
+fn bodies_from_a_pool_hold_what_was_put_in() {
+    let pool = crate::store::Pool::new(32 * 16 * 1024);
+    let mut held = std::collections::VecDeque::new();
+    let mut seed = 1u32;
+    let mut random = |most: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 8) as usize % most
+    };
+    for n in 0..400 {
+        let length = match random(4) {
+            0 => random(100),
+            1 => 16 * 1024 * (1 + random(3)) + random(3) - 1,
+            _ => random(70_000),
+        };
+        let data: Vec<u8> = (0..length).map(|i| (i + n) as u8).collect();
+        let mut body = crate::store::Body::of(pool.clone());
+        if random(2) == 0 {
+            body.expect(length);
+        }
+        let step = 1 + random(20_000);
+        data.chunks(step).for_each(|part| body.push(part));
+        body.shrink();
+        held.push_back((body, data));
+        while held.len() > 1 + random(12) {
+            held.pop_front();
+        }
+        for (body, data) in &held {
+            assert_eq!(body.len(), data.len());
+            assert!(body.from(0).flatten().eq(data.iter()), "case {n}");
+        }
+    }
 }
