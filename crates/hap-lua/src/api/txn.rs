@@ -192,7 +192,7 @@ fn check_txn(lua: &mut Lua, data: &Shared) -> Result<Stream, LuaError> {
 }
 
 /// Why a method cannot reach its stream: the txn outlived it.
-const NO_STREAM: &str = "txn object is used outside of its stream";
+pub(super) const NO_STREAM: &str = "txn object is used outside of its stream";
 
 /// `hlua_lua2smp`
 fn scalar(lua: &Lua, value: Value) -> Scalar {
@@ -237,13 +237,16 @@ fn set_var(lua: &mut Lua, data: &Shared) -> Outcome {
 
 /// `set_var` once the object is checked.
 pub(super) fn store_var(lua: &mut Lua) -> Outcome {
-    let name = lua.check_string(2)?;
-    let value = scalar(lua, lua.arg(3));
-    let ifexist = lua.top() == 4 && !matches!(lua.arg(4), Value::Nil | Value::Bool(false));
-    on_txn(move |lua, txn| {
-        let set = txn.set_var(&name, value, ifexist);
+    lua.check_text(2)?;
+    Ok(Action::Hosted(|lua, host| {
+        let value = scalar(lua, lua.arg(3));
+        let ifexist = lua.top() == 4 && !matches!(lua.arg(4), Value::Nil | Value::Bool(false));
+        let Some(txn) = host.txn() else {
+            return Err(lua.error_from_host(NO_STREAM));
+        };
+        let set = txn.set_var(lua.text(2), value, ifexist);
         give_bool(lua, set)
-    })
+    }))
 }
 
 fn unset_var(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -253,11 +256,14 @@ fn unset_var(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 pub(super) fn drop_var(lua: &mut Lua) -> Outcome {
-    let name = lua.check_string(2)?;
-    on_txn(move |lua, txn| {
-        let unset = txn.unset_var(&name);
+    lua.check_text(2)?;
+    Ok(Action::Hosted(|lua, host| {
+        let Some(txn) = host.txn() else {
+            return Err(lua.error_from_host(NO_STREAM));
+        };
+        let unset = txn.unset_var(lua.text(2));
         give_bool(lua, unset)
-    })
+    }))
 }
 
 fn get_var(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -267,11 +273,15 @@ fn get_var(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 pub(super) fn read_var(lua: &mut Lua) -> Outcome {
-    let name = lua.check_string(2)?;
-    on_txn(move |lua, txn| {
-        core::push_scalar(lua, txn.get_var(&name).unwrap_or(Scalar::Nil))?;
+    lua.check_text(2)?;
+    Ok(Action::Hosted(|lua, host| {
+        let Some(txn) = host.txn() else {
+            return Err(lua.error_from_host(NO_STREAM));
+        };
+        let value = txn.get_var(lua.text(2)).unwrap_or(Scalar::Nil);
+        core::push_scalar(lua, value)?;
         Ok(Action::Return(1))
-    })
+    }))
 }
 
 fn set_priv(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -572,59 +582,61 @@ fn set_body(lua: &mut Lua, _: &Shared) -> Outcome {
 }
 
 /// A line for the logs of the stream's backend.
-fn log_line(level: u8, message: Vec<u8>) -> Outcome {
-    Ok(Action::Host(Box::new(move |_, host| {
-        host.log(true, level, &core::printable(&message));
-        nothing()
-    })))
+fn log_line(host: &mut dyn super::Host, level: u8, message: &[u8]) -> Outcome {
+    host.log(true, level, &core::printable(message));
+    nothing()
 }
 
 fn deflog(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "deflog")?;
     check_txn(lua, data)?;
-    let message = c_string(lua, 2)?;
-    Ok(Action::Host(Box::new(move |_, host| {
+    lua.check_text(2)?;
+    Ok(Action::Hosted(|lua, host| {
         let level = host.txn().and_then(|txn| txn.default_log_level());
         // Nothing is said of a stream which `set-log-level silent` hushed.
-        if let Some(level) = level {
-            host.log(true, level, &core::printable(&message));
+        match level {
+            Some(level) => log_line(host, level, lua.text(2)),
+            None => nothing(),
         }
-        nothing()
-    })))
+    }))
 }
 
 fn txn_log(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 3, "log")?;
     check_txn(lua, data)?;
     let level = core::level(lua, 2)?;
-    let message = c_string(lua, 3)?;
-    let Ok(level @ 0..=7) = u8::try_from(level) else {
-        return Err(lua.arg_error(1, "Invalid loglevel."));
-    };
-    log_line(level, message)
+    lua.check_text(3)?;
+    if u8::try_from(level).is_ok_and(|level| level <= 7) {
+        return Ok(Action::Hosted(|lua, host| {
+            // The level has been checked.
+            let level = lua.check_integer(2)? as u8;
+            log_line(host, level, lua.text(3))
+        }));
+    }
+    Err(lua.arg_error(1, "Invalid loglevel."))
 }
 
-fn fixed_level(lua: &mut Lua, data: &Shared, name: &str, level: u8) -> Outcome {
+fn fixed_level<const LEVEL: u8>(lua: &mut Lua, data: &Shared, name: &str) -> Outcome {
     check_args(lua, 2, name)?;
     check_txn(lua, data)?;
-    let message = c_string(lua, 2)?;
-    log_line(level, message)
+    lua.check_text(2)?;
+    Ok(Action::Hosted(|lua, host| log_line(host, LEVEL, lua.text(2))))
 }
 
 fn debug(lua: &mut Lua, data: &Shared) -> Outcome {
-    fixed_level(lua, data, "Debug", 7)
+    fixed_level::<7>(lua, data, "Debug")
 }
 
 fn info(lua: &mut Lua, data: &Shared) -> Outcome {
-    fixed_level(lua, data, "Info", 6)
+    fixed_level::<6>(lua, data, "Info")
 }
 
 fn warning(lua: &mut Lua, data: &Shared) -> Outcome {
-    fixed_level(lua, data, "Warning", 4)
+    fixed_level::<4>(lua, data, "Warning")
 }
 
 fn alert(lua: &mut Lua, data: &Shared) -> Outcome {
-    fixed_level(lua, data, "Alert", 1)
+    fixed_level::<1>(lua, data, "Alert")
 }
 
 /// The integer of a method which sets something of the stream, as C's `int`.

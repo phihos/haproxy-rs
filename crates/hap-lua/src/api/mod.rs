@@ -54,6 +54,7 @@ pub use filter::{
     BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,
     MessageState,
 };
+pub(crate) use samples::KeywordCall;
 pub use httpclient::{HttpCall, HttpRefusal, HttpRequest, HttpState};
 pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
@@ -181,8 +182,8 @@ pub struct Reply {
 
 /// The proxy whose rules run a function.
 #[derive(Clone, Debug, Default)]
-pub struct OwnProxy {
-    pub name: Vec<u8>,
+pub struct OwnProxy<'a> {
+    pub name: &'a [u8],
     pub frontend: bool,
     pub backend: bool,
 }
@@ -259,7 +260,7 @@ pub trait Txn: Objects {
         None
     }
     /// The proxy of the rules.
-    fn proxy(&self) -> OwnProxy {
+    fn proxy(&self) -> OwnProxy<'_> {
         OwnProxy::default()
     }
     /// `own` is the channel a filter's callback was given, which shows what the filter has in front of it.

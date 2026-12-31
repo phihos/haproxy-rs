@@ -1,5 +1,6 @@
 //! The `core` and `act` tables, and what `coroutine` becomes in HAProxy.
 
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use super::{
@@ -71,20 +72,15 @@ fn body_only(lua: &mut Lua, data: &Shared, name: &str) -> Result<(), LuaError> {
     Err(lua.error_from_host(format!("{name}: not available outside of body context")))
 }
 
-fn log(level: i64, message: Vec<u8>, of_stream: bool) -> Outcome {
-    let level = level as u8;
-    Ok(Action::Host(Box::new(move |_, host| {
-        host.log(of_stream, level, &printable(&message));
-        nothing()
-    })))
-}
-
 /// What `hlua_sendlog` makes of a message.
-pub(super) fn printable(message: &[u8]) -> Vec<u8> {
-    c_bytes(message)
-        .iter()
-        .map(|&c| if (0x20..0x7f).contains(&c) { c } else { b'.' })
-        .collect()
+pub(super) fn printable(message: &[u8]) -> Cow<'_, [u8]> {
+    let message = c_bytes(message);
+    let plain = |c: &u8| (0x20..0x7f).contains(c);
+    if message.iter().all(plain) {
+        return Cow::Borrowed(message);
+    }
+    let mapped = message.iter().map(|c| if plain(c) { *c } else { b'.' });
+    Cow::Owned(mapped.collect())
 }
 
 pub(super) fn level(lua: &mut Lua, index: usize) -> Result<i64, LuaError> {
@@ -95,33 +91,41 @@ pub(super) fn level(lua: &mut Lua, index: usize) -> Result<i64, LuaError> {
 fn core_log(lua: &mut Lua, _: &Shared) -> Outcome {
     check_args(lua, 2, "log")?;
     let level = level(lua, 1)?;
-    let message = c_string(lua, 2)?;
+    lua.check_text(2)?;
     if !(0..LEVELS.len() as i64).contains(&level) {
         return Err(lua.arg_error(1, "Invalid loglevel."));
     }
-    log(level, message, false)
+    Ok(Action::Hosted(|lua, host| {
+        // The level has been checked.
+        let level = lua.check_integer(1)? as u8;
+        host.log(false, level, &printable(lua.text(2)));
+        nothing()
+    }))
 }
 
-fn fixed_level(lua: &mut Lua, name: &str, level: i64) -> Outcome {
+fn fixed_level<const LEVEL: u8>(lua: &mut Lua, name: &str) -> Outcome {
     check_args(lua, 1, name)?;
-    let message = c_string(lua, 1)?;
-    log(level, message, false)
+    lua.check_text(1)?;
+    Ok(Action::Hosted(|lua, host| {
+        host.log(false, LEVEL, &printable(lua.text(1)));
+        nothing()
+    }))
 }
 
 fn debug(lua: &mut Lua, _: &Shared) -> Outcome {
-    fixed_level(lua, "debug", 7)
+    fixed_level::<7>(lua, "debug")
 }
 
 fn info(lua: &mut Lua, _: &Shared) -> Outcome {
-    fixed_level(lua, "info", 6)
+    fixed_level::<6>(lua, "info")
 }
 
 fn warning(lua: &mut Lua, _: &Shared) -> Outcome {
-    fixed_level(lua, "warning", 4)
+    fixed_level::<4>(lua, "warning")
 }
 
 fn alert(lua: &mut Lua, _: &Shared) -> Outcome {
-    fixed_level(lua, "alert", 1)
+    fixed_level::<1>(lua, "alert")
 }
 
 /// Suspends until `deadline`, or returns when it has passed.
@@ -303,13 +307,13 @@ pub(super) fn not_served(what: &str) -> String {
 }
 
 fn now(_: &mut Lua, _: &Shared) -> Outcome {
-    Ok(Action::Host(Box::new(|lua, host| {
+    Ok(Action::Hosted(|lua, host| {
         let (seconds, micros) = host.now();
         let table = lua.create_table(0, 2)?;
         lua.set_field(table, "sec", Value::Int(seconds))?;
         lua.set_field(table, "usec", Value::Int(micros.into()))?;
         returns(lua, Value::Table(table))
-    })))
+    }))
 }
 
 fn tokenize(lua: &mut Lua, _: &Shared) -> Outcome {

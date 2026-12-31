@@ -101,6 +101,12 @@ pub enum Action {
     /// Ask the host of the running [`Lua::resume_hosted`] or [`Lua::call_hosted`] for something, then do what the
     /// function says. It works wherever a function may run: nothing is suspended.
     Host(HostCall),
+    /// [`Action::Host`] for a function which carries nothing over: its second half reads the arguments from the
+    /// stack again, so that nothing is copied or allocated.
+    Hosted(HostStep),
+    /// The same for a keyword of `f` or `c`, which the second half is told of.
+    #[doc(hidden)]
+    Keyword(crate::api::KeywordCall),
     /// Close the pending to-be-closed variables of a suspended or dead coroutine (`coroutine.close`).
     Close {
         thread: ThreadRef,
@@ -111,6 +117,9 @@ pub enum Action {
 /// The second half of a host function which needs the host's data.
 pub type HostCall =
     Box<dyn FnOnce(&mut Lua, &mut dyn Host) -> Result<Action, LuaError> + Send + 'static>;
+
+/// [`Action::Hosted`].
+pub type HostStep = fn(&mut Lua, &mut dyn Host) -> Result<Action, LuaError>;
 
 /// [`Action::Go`]'s step.
 pub struct GoStep(pub(crate) Stepped);
@@ -292,6 +301,8 @@ impl Lua {
                 // No function which `call_direct` runs is left to the loop.
                 Ok(Step::Run | Step::Back) => self.execute(&mut protos),
                 Ok(Step::Act(Action::Host(call))) => call(self, host).map(Step::Act),
+                Ok(Step::Act(Action::Hosted(call))) => call(self, host).map(Step::Act),
+                Ok(Step::Act(Action::Keyword(call))) => call.run(self, host).map(Step::Act),
                 Ok(Step::Act(action)) => self.act(action),
                 Ok(Step::Exit(outcome)) => return outcome,
                 Err(error) => self.throw(error),
@@ -586,7 +597,7 @@ impl Lua {
     fn act(&mut self, action: Action) -> Stepped {
         match action {
             // `run` hands these to the host before they get here.
-            Action::Host(_) => Err(self.error("no host")),
+            Action::Host(_) | Action::Hosted(_) | Action::Keyword(_) => Err(self.error("no host")),
             Action::Return(n) => self.finish(n),
             Action::Call {
                 args,

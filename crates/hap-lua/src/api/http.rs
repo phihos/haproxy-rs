@@ -3,8 +3,8 @@
 use hap_sample::regex::Regex;
 
 use super::core::{Method, Outcome, c_string, check_args};
-use super::txn::{check_stream, on_txn};
-use super::{Edit, Part, Shared};
+use super::txn::{NO_STREAM, check_stream, on_txn};
+use super::{Edit, Host, Part, Shared};
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
 use crate::vm::{Action, Lua};
@@ -105,14 +105,23 @@ fn add_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outco
 
 fn set_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {
     check(lua, data, Some((3, name)), response)?;
-    let header = string(lua, 2)?;
-    let added = header_to_add(lua);
-    on_txn(move |_, txn| {
-        txn.edit(response, Edit::DelHeaders(header));
-        let (header, value) = added?;
-        txn.edit(response, Edit::AddHeader(header, value));
-        Ok(Action::Return(0))
-    })
+    lua.check_text(2)?;
+    Ok(Action::Hosted(if response {
+        replace_header::<true>
+    } else {
+        replace_header::<false>
+    }))
+}
+
+/// The second half of `set_header`: the old lines go before the new value is looked at.
+fn replace_header<const RESPONSE: bool>(lua: &mut Lua, host: &mut dyn Host) -> Outcome {
+    let Some(txn) = host.txn() else {
+        return Err(lua.error_from_host(NO_STREAM));
+    };
+    txn.edit(RESPONSE, Edit::DelHeaders(lua.text(2).into()));
+    let (header, value) = header_to_add(lua)?;
+    txn.edit(RESPONSE, Edit::AddHeader(header, value));
+    Ok(Action::Return(0))
 }
 
 /// `rep_header` rewrites whole header lines, `rep_value` each value of the list.

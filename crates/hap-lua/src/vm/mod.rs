@@ -17,7 +17,7 @@ use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
 use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, Type, Value};
-pub use call::{Action, CallStatus, Continuation, HostCall, ProtectedBy};
+pub use call::{Action, CallStatus, Continuation, HostCall, HostStep, ProtectedBy};
 pub(crate) use thread::Thread;
 use thread::{THREAD_BYTES, ThreadState};
 

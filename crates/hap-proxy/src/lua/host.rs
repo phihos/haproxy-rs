@@ -287,10 +287,10 @@ impl Txn for StreamHost<'_> {
         Some(context)
     }
 
-    fn proxy(&self) -> OwnProxy {
+    fn proxy(&self) -> OwnProxy<'_> {
         let proxy = &self.target.shared().proxies[self.rules];
         OwnProxy {
-            name: proxy.name.clone(),
+            name: &proxy.name,
             frontend: proxy.caps.contains(Caps::FE),
             backend: proxy.caps.contains(Caps::BE),
         }

@@ -351,9 +351,9 @@ impl Txn for CliStream<'_> {
         Some(self)
     }
 
-    fn proxy(&self) -> OwnProxy {
+    fn proxy(&self) -> OwnProxy<'_> {
         OwnProxy {
-            name: NAME.to_vec(),
+            name: NAME,
             frontend: true,
             // So a fetch which wants a backend has to be given one.
             backend: false,

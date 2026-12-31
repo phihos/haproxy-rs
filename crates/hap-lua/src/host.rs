@@ -195,6 +195,25 @@ impl Lua {
         }
     }
 
+    /// [`Lua::check_string`] without the copy: [`Lua::text`] then has the bytes.
+    pub(crate) fn check_text(&mut self, index: usize) -> Result<(), LuaError> {
+        match self.arg(index) {
+            Value::Str(_) => Ok(()),
+            v @ (Value::Int(_) | Value::Float(_)) => {
+                let text = self.number_text(v);
+                let string = self.intern_collecting(text.as_bytes())?;
+                self.set_arg(index, string);
+                Ok(())
+            }
+            _ => Err(self.arg_type_error(index, "string")),
+        }
+    }
+
+    /// The bytes of an argument which [`Lua::check_text`] has passed.
+    pub(crate) fn text(&self, index: usize) -> &[u8] {
+        self.bytes(self.arg(index)).unwrap_or_default()
+    }
+
     pub fn opt_string(&mut self, index: usize, default: &[u8]) -> Result<Vec<u8>, LuaError> {
         if self.arg(index).is_nil() {
             Ok(default.to_vec())
