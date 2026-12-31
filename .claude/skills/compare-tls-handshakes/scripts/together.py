@@ -5,10 +5,10 @@
     --cert FILE (default: the RSA one of the reference's tests)   --runs 5
 
 The clients are one thread of Python (h2load resumes no session), so it is they who limit what is cheap on the proxy's
-side. `--resumed`: all of them offer the session of one connection made before, under the same server name (ours takes a
-session under no other, docs/DEVIATIONS.md). Per label the medians: the time until the last and the mean handshake (ms),
-how many resumed, and p50/p99/max (ms) of the requests of 10 established HTTP/2 connections at 1000/s sent meanwhile,
-their number, and the proxy's CPU (ms). Binaries take turns."""
+side. `--resumed`: all of them offer the session of one connection made before under `localhost`; `--name` is the
+server name the storm sends (default `localhost`). Per label the medians: the time until the last and the mean
+handshake (ms), how many resumed, and p50/p99/max (ms) of the requests of 10 established HTTP/2 connections at
+1000/s sent meanwhile, their number, and the proxy's CPU (ms). Binaries take turns."""
 import argparse
 import atexit
 import glob
@@ -29,6 +29,7 @@ p.add_argument("binaries", nargs="+")
 p.add_argument("--clients", type=int, default=400)
 p.add_argument("--resumed", action="store_true")
 p.add_argument("--cert")
+p.add_argument("--name", default="localhost", help="the server name of the clients of the storm")
 p.add_argument("--runs", type=int, default=5)
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
@@ -94,7 +95,7 @@ def burst(kept):
         raw = socket.socket()
         raw.setblocking(False)
         raw.connect_ex(("127.0.0.1", TLS))
-        tls = context.wrap_socket(raw, server_hostname="localhost", session=kept, do_handshake_on_connect=False)
+        tls = context.wrap_socket(raw, server_hostname=a.name, session=kept, do_handshake_on_connect=False)
         selector.register(tls, selectors.EVENT_WRITE)
     while len(done) < a.clients:
         ready = selector.select(10)
