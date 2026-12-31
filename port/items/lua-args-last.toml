@@ -1,5 +1,5 @@
 title = "Lua: arguments and variables without copies, odd arguments as C takes them"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["lua-host-calls"]
 touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/lua/"]
