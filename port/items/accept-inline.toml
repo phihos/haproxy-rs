@@ -1,0 +1,16 @@
+title = "Accept and count connections with several threads in C's order"
+status = "ready"
+priority = 10
+depends_on = ["accept-order"]
+touches = ["crates/hap-proxy/src/listener", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/runtime"]
+subsystems = []
+upstream = ["src/listener.c: listener_accept(), accept_queue_process()", "src/session.c: session_accept_fd()"]
+vtc = []
+details = """
+Left by accept-order (`reconnect.py`, `newconn.py` in compare-http-exchanges).
+1. Four threads, which is what people run: a client which closes and comes back at once is counted twice at its request in 1 to 2% of 1500 new connections in C and in 12 to 20% in ours (own runs of 31 December; `[2/2 ...]` and `[2/2 2 1 1]` lines). A pause of 100 to 300 us of the client narrows it. Two suspects, neither shown: the connection goes to another thread and the ended one's thread is slower to see its FIN; `shared.accepting` is contended by all woken threads. Trace one such case with time stamps per thread, C and ours: which thread accepts, which gets it (`tune.listener.multi-queue`, the queue lengths C compares), when each looks at the old descriptor.
+2. C runs the session's start (`session_accept_fd`, `tcp-request connection` and `session` rules with it) within the accept, before it looks at the ended connection; ours starts a task, behind the old one. So with one thread `fe_conn` there is 2 in C in up to 64% of cases and never in ours, and a rule such as `tcp-request connection reject if { src_conn_cur gt 1 }` decides differently. Run the session's first poll inside the accept loop. It should also save a turn of the scheduler per connection.
+3. New connections a second, plain, one thread: ours about half of C's in a debug build (25.9k against 54.3k), CPU twice. Measure on optimised builds; where does it go (setsockopt calls, task, allocations, close)? Take what is large.
+4. `show sess all` prints `fd.state=21` for a connection of a TLS frontend where C has `121`.
+Not covered yet: least-conn of listeners, `conn_rate` beside a client which comes back, QUIC.
+"""
