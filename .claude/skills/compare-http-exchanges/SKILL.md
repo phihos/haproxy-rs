@@ -828,9 +828,9 @@ says which functions and which callers the instructions are (`sum`). What it has
 
 Where the user time goes (item request-lines, December 2026):
 
-- `perf record -e cpu-clock` works although the machine has no counters. `scripts/bysource.py` splits the user time of
-  such a profile by source file, also of a build with a profile, whose stream code is a few functions of many kilobytes;
-  its head says how to build one with line tables. Compare `sys` of C and ours first: on a kept request ours is not
+- `perf record -e cpu-clock` works although the machine has no counters. `scripts/split.py` splits the CPU of such a
+  profile by part (kernel; user by source file, also of a build with a profile, whose stream code is a few functions of
+  many kilobytes); its head says how to build one with line tables. Compare `sys` of C and ours first: on a kept request ours is not
   above C's, so system calls are not what to look for.
 - `scripts/locked.py` counts the locked instructions a request executes, exactly and under any load. A kept request: 361
   before request-lines, about 285 after, C 210. Each costs some 5 ns more than a plain one, and more behind stores which
