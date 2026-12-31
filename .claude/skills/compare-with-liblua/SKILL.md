@@ -48,7 +48,9 @@ is not preempted, and the watchdog of a debug build may end it where an optimise
 Which function runs after a forced yield shows in the running programs: let each one append its name to one global
 list when the last entry is not its own, and log the list at the end (`tune.lua.forced-yield 20`); tasks started
 at load are reproducible, requests only as far as they arrive together. `tokio::task::yield_now` wakes in reverse
-order: what waits for a turn uses `lua::turn()`.
+order: what waits for a turn uses `lua::turn()`. After any change of turns or of what wakes a stream, run
+`scripts/yield_latency.py ref=.. before=.. ours=..`: a right order says nothing about how long the sockets wait
+(a task which wakes itself runs `tune.runqueue-depth` times before tokio looks at them; C runs it once a pass).
 
 A measurement under `quiet.sh` may wait half an hour for another one: start it in the background.
 
