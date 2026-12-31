@@ -80,8 +80,29 @@ python3 -I $s/hsmem.py C=REF new=BINARY                              # memory of
   both: C's first finds nothing at accept, ours one behind the flight.
 - Under other people's builds the p999 of one run of the first second goes from 8 to 90 ms for either program: take six
   runs or more and read all of them.
-- Clients which resume must give the server name the session was made with, or ours makes a full handshake
-  (docs/DEVIATIONS.md): a `resumed` count of 0 is that.
+
+## What is resumed
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+python3 -B $s/resume.py ../upstream/ref/haproxy target/debug/haproxy            # 1900 cases, 5 minutes
+python3 -B $s/resume.py ../upstream/ref/haproxy target/debug/haproxy random 7 1500
+$s/openssl35.sh /tmp/x/openssl35    # once
+python3 -B $s/resume.py ../upstream/ref/haproxy target/debug/haproxy --quic /tmp/x/openssl35 random 31 150
+```
+
+- A session of one bind line and name is offered to another; `!!` (only ours resumes) must not appear. Run it for
+  any change of `server/resume.rs`, of the context of an instance or of the ticket keys, and add a line to
+  `VARIANTS` for a new setting of a `bind` line.
+- OpenSSL resumes under any server name: the context of the certificate (`ssl_set_session_id_context()`) and the
+  ticket keys, those of the bind line's `SSL_CTX` or of `tls-ticket-keys`, decide. TLS 1.2 then reports the name of
+  the first handshake (`ssl_fc_sni`).
+- What still differs, ours being the one which makes a full handshake: a line whose `ciphers` lack the suite of the
+  session (TLS 1.2; rustls asks for the suite it chose), and lines with and without `allow-0rtt` which share a
+  `tls-ticket-keys` file (ours keeps the sessions of early lines in the cache).
+- HAProxy as a client offers no session under another server name than its own: to try that, use `s_client` (also
+  `-quic` of 3.5). Over QUIC, `s_client` waits for the server's idle timeout, so keep `timeout client` short, and take
+  UDP ports by UDP: a port free for TCP may be in use.
 
 ## Handshakes beside requests
 
