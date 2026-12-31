@@ -29,6 +29,7 @@ use crate::sample::{Data, Sample};
 use hap_core::msg;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::hash_map;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::{Arc, OnceLock};
 use std::sync::{
@@ -634,6 +635,24 @@ impl VarScopes<'_> {
         if desc.parent {
             return false;
         }
+        if !limits.counts() {
+            // Nothing to add up: the variable is looked for once.
+            let Some(list) = self.list(desc.scope) else {
+                return false;
+            };
+            let var = match list.held().map.entry(desc.hash) {
+                hash_map::Entry::Occupied(_) if flags & cond::CREATEONLY != 0 => return true,
+                hash_map::Entry::Occupied(_) if flags & cond::IFNOTEXISTS != 0 => return false,
+                hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                hash_map::Entry::Vacant(_) if flags & cond::IFEXISTS != 0 => return false,
+                hash_map::Entry::Vacant(entry) => entry.insert(Var::unset_one(desc, flags)),
+            };
+            if !allowed(var.data.as_ref(), data.as_deref(), flags) {
+                return false;
+            }
+            var.store(data, true);
+            return true;
+        }
         let Some(list) = self.list(desc.scope) else {
             return false;
         };
@@ -649,62 +668,22 @@ impl VarScopes<'_> {
                 return false;
             }
             if let Some(list) = self.list(desc.scope) {
-                list.held().map.insert(
-                    desc.hash,
-                    Var {
-                        name: Some(desc.name.clone()),
-                        data: None,
-                        permanent: flags & cond::PERMANENT != 0,
-                        bits: 0,
-                    },
-                );
+                list.held()
+                    .map
+                    .insert(desc.hash, Var::unset_one(desc, flags));
             }
         }
         // What the conditions and the accounting ask of the value there is.
         let previous = self.list(desc.scope).and_then(|l| l.get(desc.hash));
-        let was_set = previous.is_some();
         let old_size = previous.map_or(0, value_size);
-        let old_number = match previous {
-            Some(&Data::Sint(old)) => Some(old),
-            _ => None,
-        };
-        if (flags & cond::IFSET != 0 && !was_set) || (flags & cond::IFNOTSET != 0 && was_set) {
-            return false;
-        }
-        let bytes = matches!(data.as_deref(), Some(Data::Str(_) | Data::Bin(_)));
-        if flags & cond::IFEMPTY != 0 && data.is_some() && !bytes {
-            return false;
-        }
-        if bytes {
-            let empty = data.as_deref().is_some_and(|d| d.bytes().is_empty());
-            if (flags & cond::IFNOTEMPTY != 0 && empty) || (flags & cond::IFEMPTY != 0 && !empty) {
-                return false;
-            }
-        }
-        if let (Some(&Data::Sint(new)), Some(old)) = (data.as_deref(), old_number)
-            && ((flags & cond::IFGT != 0 && old <= new) || (flags & cond::IFLT != 0 && old >= new))
-        {
+        if !allowed(previous, data.as_deref(), flags) {
             return false;
         }
         self.account(desc.scope, -(old_size as i64), limits);
         let new_size = data.as_deref().map_or(0, value_size);
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
         if let Some(var) = self.list(desc.scope).and_then(|l| l.var_mut(desc.hash)) {
-            // Without room the variable becomes a boolean, which takes none
-            // and reads the bits which were there; a method is stored first.
-            var.data = match data {
-                Some(data) if !fits => {
-                    if matches!(*data, Data::Meth(_)) {
-                        var.bits = overwritten(var.bits, &data);
-                    }
-                    Some(Data::Bool(var.bits))
-                }
-                Some(data) => {
-                    var.bits = overwritten(var.bits, &data);
-                    Some(kept(data))
-                }
-                None => None,
-            };
+            var.store(data, fits);
         }
         fits
     }
@@ -728,6 +707,61 @@ impl VarScopes<'_> {
         }
         self.account(desc.scope, -(size as i64), limits);
         true
+    }
+}
+
+/// Whether the conditions `flags` let `data` take the place of what a variable holds.
+fn allowed(previous: Option<&Data>, data: Option<&Data>, flags: u32) -> bool {
+    let was_set = previous.is_some();
+    if (flags & cond::IFSET != 0 && !was_set) || (flags & cond::IFNOTSET != 0 && was_set) {
+        return false;
+    }
+    let bytes = matches!(data, Some(Data::Str(_) | Data::Bin(_)));
+    if flags & cond::IFEMPTY != 0 && data.is_some() && !bytes {
+        return false;
+    }
+    if bytes {
+        let empty = data.is_some_and(|d| d.bytes().is_empty());
+        if (flags & cond::IFNOTEMPTY != 0 && empty) || (flags & cond::IFEMPTY != 0 && !empty) {
+            return false;
+        }
+    }
+    if let (Some(&Data::Sint(new)), Some(&Data::Sint(old))) = (data, previous)
+        && ((flags & cond::IFGT != 0 && old <= new) || (flags & cond::IFLT != 0 && old >= new))
+    {
+        return false;
+    }
+    true
+}
+
+impl Var {
+    /// A variable which is declared and not set yet.
+    fn unset_one(desc: &VarDesc, flags: u32) -> Var {
+        Var {
+            name: Some(desc.name.clone()),
+            data: None,
+            permanent: flags & cond::PERMANENT != 0,
+            bits: 0,
+        }
+    }
+
+    /// Stores `data`, for which there is room if it `fits`.
+    fn store(&mut self, data: Option<Cow<'_, Data>>, fits: bool) {
+        // Without room the variable becomes a boolean, which takes none
+        // and reads the bits which were there; a method is stored first.
+        self.data = match data {
+            Some(data) if !fits => {
+                if matches!(*data, Data::Meth(_)) {
+                    self.bits = overwritten(self.bits, &data);
+                }
+                Some(Data::Bool(self.bits))
+            }
+            Some(data) => {
+                self.bits = overwritten(self.bits, &data);
+                Some(kept(data))
+            }
+            None => None,
+        };
     }
 }
 
