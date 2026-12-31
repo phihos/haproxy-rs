@@ -8,13 +8,14 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::runtime::timer::timeout;
+use crate::runtime::timer::{timeout, timeout_at};
 use hap_http::h1::Hardening;
 use hap_http::h3::{self, Code, LocalAction, LocalClose};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
+use tokio::time::Instant;
 
 use super::conn::Link;
 use super::qmux::Wire;
@@ -75,6 +76,8 @@ struct H3Client {
     response: Sent,
     /// A rule rejected the request: the connection goes with the stream.
     kill: bool,
+    /// What of the request had arrived when the client was last timed, and since when.
+    heard: Option<(u64, Instant)>,
 }
 
 impl Client for H3Client {
@@ -95,6 +98,7 @@ impl Client for H3Client {
             // A request which is not yet forwarded keeps room for rules to
             // write into (`channel_recv_max()`).
             reserve: self.rewrite,
+            heard: &mut self.heard,
         };
         let response = H3Response {
             link: self.link.clone(),
@@ -179,6 +183,8 @@ struct H3Request<'a> {
     left: &'a mut Vec<u8>,
     /// Room which data leaves free in a message.
     reserve: usize,
+    /// [`H3Client::heard`].
+    heard: &'a mut Option<(u64, Instant)>,
 }
 
 /// What one look at the decoded request gave.
@@ -293,6 +299,46 @@ impl H3Request<'_> {
 impl Request for H3Request<'_> {
     fn counts_bare_end(&self) -> bool {
         true
+    }
+
+    /// C times the client of a stream of HTTP/3 as that of one of HTTP/2: while its request is
+    /// not whole and there is room for more of it, from when it was last heard.
+    async fn gone_or_idle(
+        &mut self,
+        limit: Option<Duration>,
+        used: usize,
+        _attached: bool,
+    ) -> bool {
+        let Some(limit) = limit.filter(|_| !*self.complete && !*self.tunnel) else {
+            self.gone(None).await;
+            return false;
+        };
+        // The time goes on where an earlier wait left it.
+        let (mut seen, mut heard) = self.heard.unwrap_or_else(|| (0, Instant::now()));
+        loop {
+            let (notify, waits) = {
+                let conn = self.link.borrow();
+                let stream = conn.app.as_ref().and_then(|a| a.streams.get(&self.id));
+                let Some(stream) = stream.filter(|s| !s.reset && !s.stopped && !conn.gone) else {
+                    return false;
+                };
+                let held = self.early.data_len() + self.left.len() + stream.message.data_len();
+                let arrived = *self.received + held as u64;
+                if arrived != seen {
+                    (seen, heard) = (arrived, Instant::now());
+                }
+                *self.heard = Some((seen, heard));
+                // What ends the request is what its stream has seen of it.
+                let whole = stream.ended || stream.message.eom();
+                let waits = !whole && held + used < stream.message.capacity();
+                (stream.readable.clone(), waits)
+            };
+            if !waits {
+                notify.notified().await;
+            } else if timeout_at(heard + limit, notify.notified()).await.is_err() {
+                return true;
+            }
+        }
     }
 
     async fn receive(
@@ -836,6 +882,7 @@ fn run(
             left: Vec::new(),
             response: Sent::default(),
             kill: false,
+            heard: None,
         };
         let clock = shared.clone();
         let session = &mut session;
