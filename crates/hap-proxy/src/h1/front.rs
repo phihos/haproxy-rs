@@ -279,6 +279,7 @@ impl Client for Front {
             stopped: &mut self.stopped,
             broken: &self.broken,
             buffer: Vec::new(),
+            lent: false,
             more: self.more.as_deref(),
             follows: false,
             no_delay,
@@ -774,6 +775,51 @@ impl Request for H1Request<'_> {
         self.parser.pass_body(n);
     }
 
+    fn lendable(&self) -> Option<u64> {
+        let plain = self.reader.trace.is_none() && self.room.is_none() && !self.refused.get();
+        self.parser
+            .body_left()
+            .filter(|&left| plain && left != 0 && !self.parser.is_done())
+    }
+
+    fn poll_lend(
+        &mut self,
+        context: &mut Context<'_>,
+        out: &mut Vec<u8>,
+        room: usize,
+    ) -> Poll<Result<usize, RequestError>> {
+        if self.reader.owes_turn() {
+            self.reader.turn_had();
+            context.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let left = self.parser.body_left().unwrap_or(0);
+        let room = usize::try_from(left).map_or(room, |left| left.min(room));
+        if out.capacity() < room {
+            *out = spare::take(spare::Use::Head);
+        }
+        out.reserve(room);
+        let rest = self.reader.buffer.len().min(room);
+        out.extend_from_slice(&self.reader.buffer[..rest]);
+        self.reader.consume(rest);
+        let read = match rest < room {
+            true => self.reader.poll_read_into(context, out, room - rest),
+            false => Poll::Pending,
+        };
+        let lent = out.len();
+        if lent != 0 {
+            self.parser.pass_body(lent as u64);
+            return Poll::Ready(Ok(lent));
+        }
+        // Who waits for the client keeps no buffer.
+        spare::give(spare::Use::Head, std::mem::take(out));
+        match read {
+            Poll::Ready(Err(ReadError::Closed)) => Poll::Ready(Err(RequestError::Closed)),
+            Poll::Ready(Err(_)) => Poll::Ready(Err(RequestError::Reset)),
+            _ => Poll::Pending,
+        }
+    }
+
     fn take_read(&mut self) -> usize {
         std::mem::take(&mut self.read)
     }
@@ -796,6 +842,9 @@ pub struct H1Response<'a> {
     stopped: &'a mut bool,
     broken: &'a Cell<bool>,
     buffer: Vec<u8>,
+    /// `buffer` holds a piece of the body, read straight into it, which the next
+    /// [`Response::send`] writes with what it has to add.
+    lent: bool,
     more: Option<&'a AtomicBool>,
     /// The next message is to wait in the socket for what follows.
     follows: bool,
@@ -904,6 +953,32 @@ impl Response for H1Response<'_> {
         self.writer.pass_body(n);
     }
 
+    /// C: h1_nego_ff, h1_done_ff
+    fn lends(&self) -> bool {
+        self.body_room().is_some()
+    }
+
+    fn forward(
+        &mut self,
+        room: usize,
+        fill: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> Result<(), SendError> {
+        if self.buffer.capacity() == 0 {
+            self.buffer = spare::take(spare::Use::Head);
+        }
+        self.buffer.clear();
+        self.buffer.reserve(room);
+        let _ends = fill(&mut self.buffer);
+        if self.buffer.is_empty() {
+            // Who waits for the server keeps no buffer.
+            spare::give(spare::Use::Head, std::mem::take(&mut self.buffer));
+        } else {
+            self.pass_body(self.buffer.len() as u64);
+            self.lent = true;
+        }
+        Ok(())
+    }
+
     fn body_room(&self) -> Option<u64> {
         // What the source `h1` traces is what the writer is given.
         if self.broken.get() || self.writer.cut || self.writer.trace.is_some() {
@@ -949,7 +1024,9 @@ impl Response for H1Response<'_> {
             if self.buffer.capacity() == 0 {
                 self.buffer = spare::take(spare::Use::Head);
             }
-            self.buffer.clear();
+            if !std::mem::take(&mut self.lent) {
+                self.buffer.clear();
+            }
             self.note_stop();
             let stopping = self
                 .closing

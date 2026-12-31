@@ -676,6 +676,27 @@ async fn forward_body(
                 .map(|((to, room), (from, left))| (to, from, left.min(room))),
             _ => None,
         };
+        // Likewise, from one connection of HTTP/1 to the other, once the stream has nothing of the
+        // body in hand: it is read straight into what is sent, a buffer of a connection at a time.
+        // C: h1_fastfwd
+        let lent = match &*server {
+            Sink::H1 {
+                writer, exchange, ..
+            } if reads
+                && filtered.is_none()
+                && *server_reads
+                && !head_waits
+                && !lane.wants()
+                && forwarding.is_some()
+                && message.is_empty() =>
+            {
+                writer
+                    .body_room(exchange)
+                    .zip(client.lendable())
+                    .map(|(room, left)| room.min(left).min(size as u64) as usize)
+            }
+            _ => None,
+        };
         if spliced.is_none() && !lane.wants() {
             client.empties(false);
         }
@@ -734,6 +755,48 @@ async fn forward_body(
                     continue;
                 }
                 Ok(Taken::Failed(_)) => Err(RequestError::Reset),
+                Err(error) => Err(error),
+            }
+        } else if let Some(room) = lent {
+            out.clear();
+            match lend_request(client, &mut out, room, client_timeout, progress).await {
+                Ok(n) => {
+                    progress.received.set(progress.received.get() + n as u64);
+                    if let Some(forwarding) = &mut forwarding
+                        && forwarding.read(n, left)
+                        && !progress.server_expected.replace(true)
+                    {
+                        progress.signals.notify_one(Signal::Changed);
+                    }
+                    lane.streamer.received(n, size, filled);
+                    (read_yet, passed, passage) = (true, 0, Passage::Forwarded);
+                    let through = progress.response_done.get();
+                    let Sink::H1 {
+                        server,
+                        writer,
+                        exchange,
+                        ..
+                    } = &mut *server
+                    else {
+                        unreachable!("only for an HTTP/1 server");
+                    };
+                    writer.pass_body(n as u64);
+                    let wait = writer.holds(exchange, passage, progress.no_delay.get());
+                    writer.cork(wait);
+                    let sent = forward_to(server, &out, progress, server_reads).await;
+                    writer.cork(false);
+                    sent?;
+                    if !*server_reads && !progress.response_done.get() {
+                        progress.server_failed.set(true);
+                    }
+                    if writer.is_done() {
+                        progress.request_sent.set(true);
+                    }
+                    if !*server_reads && through {
+                        return Err(UploadError::ServerGone);
+                    }
+                    continue;
+                }
                 Err(error) => Err(error),
             }
         } else if reads {
@@ -1000,6 +1063,32 @@ async fn receive(
     loop {
         tokio::select! {
             result = &mut received => return result,
+            () = sleep_until(since + limit) => match progress.client_took.get() {
+                Some(took) if took > since => since = took,
+                _ => return Err(RequestError::TimedOut),
+            },
+        }
+    }
+}
+
+/// [`receive`] of a part of the body which is read straight into `out`.
+async fn lend_request(
+    client: &mut impl Request,
+    out: &mut Vec<u8>,
+    room: usize,
+    limit: Option<Duration>,
+    progress: &Progress,
+) -> Result<usize, RequestError> {
+    let lent = poll_fn(|context| client.poll_lend(context, out, room));
+    let Some(limit) = limit else {
+        return lent.await;
+    };
+    let mut since = crate::clock::now();
+    tokio::pin!(lent);
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut lent => return result,
             () = sleep_until(since + limit) => match progress.client_took.get() {
                 Some(took) if took > since => since = took,
                 _ => return Err(RequestError::TimedOut),

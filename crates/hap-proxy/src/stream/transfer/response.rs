@@ -4,7 +4,7 @@ use super::Signal;
 use crate::checks::Observed;
 use crate::cli::errors as show_errors;
 use crate::filters::{Facts, Filters, Step, Which, analysers as ana};
-use crate::h1::streams_events;
+use crate::h1::{BUFFER_HEADER, streams_events};
 use crate::h1::{Exchange, ReadError, Want};
 use crate::h1::{GlitchLimit, Glitched};
 use crate::log;
@@ -52,6 +52,32 @@ use super::{Progress, ResponseError, Stage, rest_of_chunk};
 /// `tune.bufsize`
 fn buffer_size(shared: &Shared) -> usize {
     shared.global.tune.bufsize as usize
+}
+
+/// Which of the pieces of a body which C forwards between two HTTP/1 connections is read next.
+/// C: h1_fastfwd
+#[derive(Clone, Copy)]
+enum Piece {
+    Message,
+    Rest,
+    Whole,
+}
+
+impl Piece {
+    fn room(self, buffer: usize) -> usize {
+        match self {
+            Piece::Message => buffer.saturating_sub(BUFFER_HEADER),
+            Piece::Rest => BUFFER_HEADER,
+            Piece::Whole => buffer,
+        }
+    }
+
+    fn next(self, full: bool) -> Piece {
+        match self {
+            Piece::Message if full => Piece::Rest,
+            _ => Piece::Whole,
+        }
+    }
 }
 
 /// How much of a buffer a read fills which counts as full.
@@ -465,6 +491,9 @@ pub(super) fn receive_response<'r>(
         // The room the client's multiplexer had when a read into it was asked for, and whether that
         // read came short, so that nothing more is to be had for now.
         let (mut asked, mut came_short) = (0, false);
+        // Of the pieces read into an HTTP/1 client's buffer, the first is what C's buffer of a
+        // message holds and the second what that left of a buffer's worth.
+        let mut piece = Piece::Message;
         let mut narrowed = false;
         // The client has taken only part of what there is.
         let mut left_behind = false;
@@ -595,9 +624,21 @@ pub(super) fn receive_response<'r>(
                 && client.multiplexed()
                 && !closed
                 && !source.is_done();
+            // Likewise into an HTTP/1 client's, once the stream has nothing of it in hand.
+            let passed_h1 = head_done
+                && rules.done
+                && filters.is_none()
+                && !client.multiplexed()
+                && stream.response.is_empty()
+                && !closed
+                && !source.is_done()
+                && !lane.wants()
+                && shared.global.tune.fast_forward
+                && forwarding.is_some()
+                && client.lends();
             // There the body is read into the client's buffer, as much as that takes in one piece.
             // Without a copy of its own, where both sides can.
-            let lends = forwarded && source.lends() && client.lends();
+            let lends = (forwarded || passed_h1) && source.lends() && client.lends();
             if lends && source.owes_turn() {
                 parked!(yield_now().await);
                 source.turn_had();
@@ -605,6 +646,9 @@ pub(super) fn receive_response<'r>(
             let mut reserved = None;
             if forwarded && let Some(left) = source.body_left() {
                 reserved = parked!(client.reserve(left, client_timeout).await)?;
+            } else if lends && let Some((left, room)) = source.body_left().zip(client.body_room()) {
+                let size = piece.room(buffer_size(shared)) as u64;
+                reserved = Some(size.min(left).min(room) as usize);
             }
             let lends = lends && reserved.is_some_and(|room| room != 0);
             if let Some(room) = reserved {
@@ -735,7 +779,8 @@ pub(super) fn receive_response<'r>(
             let mut lent = 0;
             let mut parsed = if lends {
                 let room = reserved.unwrap_or_default();
-                let behind = !(came_short && asked >= room);
+                // C reads behind a rest in its buffer whatever the read before brought.
+                let behind = passed_h1 || !(came_short && asked >= room);
                 let left = forwarding
                     .as_ref()
                     .and_then(|_| source.unbuffered_body_left());
@@ -777,6 +822,9 @@ pub(super) fn receive_response<'r>(
                     stream.response.set_eom();
                 }
                 if lent != 0 {
+                    if passed_h1 {
+                        piece = piece.next(lent == room);
+                    }
                     stream.record.bytes_out += lent as u64;
                     stream.sent.res_out += lent as u64;
                     progress.server_read();

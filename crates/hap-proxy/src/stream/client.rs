@@ -3,6 +3,7 @@
 //! [`crate::h1`].
 
 use std::cell::Cell;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hap_http::h1::Hardening;
@@ -198,6 +199,24 @@ pub trait Request {
 
     /// That many have been.
     fn pass_body(&mut self, _n: u64) {}
+
+    /// How many bytes of the body may be read straight into the buffer of who passes it on,
+    /// with [`Request::poll_lend`]. Only HTTP/1 has any.
+    fn lendable(&self) -> Option<u64> {
+        None
+    }
+
+    /// Appends to `out` what has arrived of the body, `room` bytes at most: what was read
+    /// already, and behind it what one read gives. The body is then past this reader. Gives how
+    /// many bytes; nothing appended, the buffer is given back. C: h1_fastfwd
+    fn poll_lend(
+        &mut self,
+        _context: &mut Context<'_>,
+        _out: &mut Vec<u8>,
+        _room: usize,
+    ) -> Poll<Result<usize, RequestError>> {
+        Poll::Pending
+    }
 
     /// Whether the connection is this stream's alone, which then sends what it
     /// has read after the others have read. The streams of a multiplexed one
