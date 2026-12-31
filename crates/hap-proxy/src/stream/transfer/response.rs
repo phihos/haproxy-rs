@@ -1665,6 +1665,7 @@ pub(super) fn receive_response<'r>(
                     Some(wait) => {
                         let own_time = wait.deadline.is_some_and(|at| at <= Instant::now());
                         stream.entities.gave_up(!own_time);
+                        stream.ends.own_wait_expired = own_time;
                         // Not a response the server has failed to give.
                         stream.response_refused = true;
                         let late = Intercept::Error(504, *b"sH");

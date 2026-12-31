@@ -39,6 +39,8 @@ pub(crate) struct Ends {
     pub(crate) request_refused: bool,
     /// A wait for the request's body ran out of time (`HTTP_RULE_RES_ABRT`).
     pub(crate) wait_expired: bool,
+    /// The same of a rule of the response, whose own time it was.
+    pub(crate) own_wait_expired: bool,
     /// The two sides stood as a tunnel over HTTP.
     pub(crate) tunnelled: bool,
     /// The client's end closed the server's connection, of which nothing was
@@ -583,7 +585,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             && h2.as_ref().map_or(!shared || fcgi.is_some(), |h2| {
                 !h2.failed && !h2.closed && h2.seen.events.is_empty()
             });
-        if (timeout || server_stalled) && !unreached && state != b'Q' {
+        // A rule of the response which ran out of its own time is no
+        // timeout of the stream.
+        if (timeout || server_stalled) && !unreached && state != b'Q' && !ends.own_wait_expired {
             let server = cause == b's' || server_stalled;
             ends.stream.report(Place::Stream, server, event::TIMEOUT);
         }
