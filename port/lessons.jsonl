@@ -332,3 +332,4 @@
 {"item": "response-order", "refusals": {}, "lesson": "To give one kind of work its turn after another, queue one task that wakes them all: sending each of them through the queue twice gave the order but less than half of the gain."}
 {"item": "fcgi-ends", "refusals": {}, "lesson": "Something a stream needs unchanged is shared with it: a configuration cloned per stream cost a tenth of a FastCGI request and nobody had seen it, since only plain HTTP was counted."}
 {"item": "h2-last-reset", "refusals": {}, "lesson": "A difference in how many frames come back is a difference in how much was read before the end was looked at: trace the reads of both programs first."}
+{"item": "peers-lesson-time", "refusals": {}, "lesson": "CPU time from /proc/PID/stat is too coarse for a second of work: schedstat showed at once that a lesson waits for the learner's processor and not for its sockets."}
