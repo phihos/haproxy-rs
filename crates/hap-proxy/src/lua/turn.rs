@@ -60,6 +60,7 @@ async fn give() {
 mod tests {
     use super::*;
     use std::rc::Rc;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::task::JoinHandle;
 
     #[test]
@@ -86,5 +87,42 @@ mod tests {
             }
         });
         assert_eq!(*order.borrow(), "ABCABCABC");
+    }
+
+    /// A socket with something to read is looked at between two rounds, not after the event interval.
+    #[test]
+    fn sockets_are_looked_at_between_rounds() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build_local(Default::default())
+            .unwrap();
+        runtime.block_on(async {
+            let order = Rc::new(RefCell::new(String::new()));
+            let (mut writer, mut reader) = tokio::net::UnixStream::pair().unwrap();
+            writer.write_all(b"x").await.unwrap();
+            let read = Rc::clone(&order);
+            let reads = tokio::task::spawn_local(async move {
+                reader.read_u8().await.unwrap();
+                read.borrow_mut().push('r');
+            });
+            let spins: Vec<JoinHandle<()>> = ["A", "B"]
+                .into_iter()
+                .map(|name| {
+                    let order = Rc::clone(&order);
+                    tokio::task::spawn_local(async move {
+                        for _ in 0..4 {
+                            order.borrow_mut().push_str(name);
+                            turn().await;
+                        }
+                    })
+                })
+                .collect();
+            for spin in spins {
+                spin.await.unwrap();
+            }
+            reads.await.unwrap();
+            let order = order.borrow();
+            assert!(order.find('r').unwrap() <= 4, "{order}");
+        });
     }
 }
