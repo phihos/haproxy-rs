@@ -663,6 +663,10 @@ impl Conn {
             }
             Poll::Pending => {}
         }
+        // What is left, or what has gone wrong, is the task's.
+        if !self.out.is_empty() || self.err_pending {
+            self.wake.notify_one();
+        }
     }
 
     /// Notes that the connection takes nothing more.
