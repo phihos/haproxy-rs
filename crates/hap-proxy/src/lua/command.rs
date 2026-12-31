@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_lua::api::{Applet, Call, Outcome, ResponseHead, ServiceCall, StreamContext, Wake};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use crate::runtime::timer::{sleep, sleep_until};
 use tokio::time::Instant;
 
 use super::cli_stream::{CliStream, CliVars};

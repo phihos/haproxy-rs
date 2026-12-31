@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::runtime::timer::sleep;
 use hap_lua::api::{
     Applet, CertificateUpdate, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome,
     PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Txn, Wake,
 };
 use tokio::task::spawn_local;
-use crate::runtime::timer::sleep;
 
 use super::cli_stream::CliStream;
 use super::events::{self, Waker};

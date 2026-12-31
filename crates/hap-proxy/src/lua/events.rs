@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::runtime::timer::sleep;
 use hap_config::proxy::Caps;
 use hap_lua::api::{
     AcmeDeploy, AcmeEvent, CheckResult, Coroutine, Detail, Outcome, ProxyEvent, Queued,
@@ -15,7 +16,6 @@ use hap_lua::api::{
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, spawn_local};
-use crate::runtime::timer::sleep;
 
 use super::task::TaskHost;
 use super::{Job, host, send_error, turn};

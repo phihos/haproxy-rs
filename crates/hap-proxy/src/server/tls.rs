@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::checks::{Action, CheckTarget, Connect};
 use hap_config::proxy::connections::RetryOn;
@@ -30,7 +31,6 @@ use hap_tls::store::{CaFile, CertificateData, Store};
 use parking_lot::{Mutex, RwLock};
 use rustls::{CommonState, HandshakeKind};
 use tokio::io::AsyncWriteExt;
-use crate::runtime::timer::timeout;
 
 use super::Failure;
 use crate::h2::backend::Setup;

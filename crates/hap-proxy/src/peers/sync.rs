@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_core::freq::tick;
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
-use crate::runtime::timer::sleep;
 
 use super::session::{self, HEARTBEAT};
 use super::wire;

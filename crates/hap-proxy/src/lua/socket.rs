@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_core::addr::Address;
 use hap_lua::api::{Phase, Socket};
 use hap_net::{ConnectError, ConnectErrorKind, ConnectOptions, Transcript, Transport};
 use hap_tls::client::{Client, ServerSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
-use crate::runtime::timer::{sleep, sleep_until};
 use tokio::time::Instant;
 
 use super::events::Waker;
