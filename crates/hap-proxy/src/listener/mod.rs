@@ -84,9 +84,7 @@ struct Counts {
 impl Counts {
     /// Whether another may have found a limit reached because of these.
     fn filled(&self) -> bool {
-        self._listener.last
-            || self._frontend.last
-            || self._process.as_ref().is_some_and(|c| c.last)
+        self._listener.last || self._frontend.last || self._process.as_ref().is_some_and(|c| c.last)
     }
 
     fn frontend_taken(&self) -> u32 {
@@ -389,7 +387,12 @@ fn accept(
     match pending.accept_detached(options) {
         Some(Ok((connection, peer))) => {
             shared.jobs.fetch_add(1, Ordering::AcqRel);
-            count(shared, socket, counts._listener.taken, counts.frontend_taken());
+            count(
+                shared,
+                socket,
+                counts._listener.taken,
+                counts.frontend_taken(),
+            );
             note_room(shared, socket);
             let arriving = frontend.map(|(proxy, _)| Arriving::new(shared, proxy));
             let slot = Slot {
