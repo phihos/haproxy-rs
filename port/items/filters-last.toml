@@ -25,4 +25,5 @@ From compressed-chunks (31 December), start with these:
 - Uploads with a filter on the request: C reads them in pieces of `bufsize - maxrewrite` first, so the first chunk is 15221 bytes and 16197 in ours (a Lua filter alone shows it).
 - A Lua filter with a limit on the response in front of compression, chunked with trailers: how the message ends differs.
 - A response of 300,000 chunks of one byte through `compression algo gzip`: C sends 58 chunks of 138 bytes, ours 116 of 110, 104 and 31: how much of tiny chunks is read and parsed before a filter gets its turn (without compression too?).
+- `random_filters.py` seed 98011000 case 10 (Lua `limit 7` on a chunked response with trailers, `connection: close`): C logs `cD`, ours `--`; the same cause as the end of the message above?
 """
