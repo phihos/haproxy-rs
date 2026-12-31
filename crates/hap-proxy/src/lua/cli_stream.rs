@@ -386,6 +386,12 @@ impl Txn for CliStream<'_> {
         set
     }
 
+    fn declare_var(&mut self, var: &VarDesc) {
+        self.with_vars(&mut |scopes, limits| {
+            scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
+        });
+    }
+
     fn unset_var(&mut self, name: &[u8]) -> bool {
         let Ok(desc) = VarDesc::parse(name) else {
             return false;

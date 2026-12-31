@@ -669,6 +669,12 @@ impl Txn for StreamHost<'_> {
         unset
     }
 
+    fn declare_var(&mut self, var: &VarDesc) {
+        self.target.with_vars(&mut |scopes, limits| {
+            scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
+        });
+    }
+
     fn set_priority(&mut self, class: bool, value: i64) {
         self.target.set_priority(class, value);
     }

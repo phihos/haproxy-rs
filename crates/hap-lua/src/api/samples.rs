@@ -176,7 +176,15 @@ fn arguments(
             backend: own.backend,
         });
         env.bufsize = txn.sample().map_or(16384, |c| c.bufsize());
-        check(&mut args, &mut env).map_err(|e| {
+        let checked = check(&mut args, &mut env);
+        for arg in &args {
+            if let Arg::Var(var) = arg
+                && var.scope == hap_sample::vars::Scope::Proc
+            {
+                txn.declare_var(var);
+            }
+        }
+        checked.map_err(|e| {
             // C: the message is a string of its functions, which ends at a NUL.
             let e = e.split(|&c| c == 0).next().unwrap_or_default();
             bare_error(lua, &[&b"error in arguments: "[..], e].concat())

@@ -306,6 +306,8 @@ pub trait Txn: Objects {
     /// False when the variable is not set (bad name, no room, `ifexist`).
     fn set_var(&mut self, name: &[u8], value: Scalar, ifexist: bool) -> bool;
     fn unset_var(&mut self, name: &[u8]) -> bool;
+    /// `vars_check_arg`, of a variable of the process.
+    fn declare_var(&mut self, _var: &hap_sample::vars::VarDesc) {}
     /// The mark and the type of service of the connection from the client.
     fn set_mark(&mut self, _mark: u32) {}
     fn set_tos(&mut self, _tos: i32) {}

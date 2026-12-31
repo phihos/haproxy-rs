@@ -291,7 +291,15 @@ def main():
             with open(path, "w") as f:
                 f.write(config(where, "s.lua", port, sides, 9))
             proxies.append(Proxy(os.path.abspath(binary), path, port))
-        answers = [[proxy.batch(b, sides[b]) for b in range(args.batches)] for proxy in proxies]
+        answers = [[None] * args.batches for _ in proxies]
+        for b in range(args.batches):
+            for i, proxy in enumerate(proxies):
+                answers[i][b] = proxy.batch(b, sides[b])
+            # A batch the reference does not finish leaves it, and only it, without what the process had gathered
+            # (variables, counts, converted dates): all start again, or the later batches differ for that.
+            if any(got is None or len(got) != args.calls for got in (answers[0][b], answers[1][b])):
+                for proxy in proxies:
+                    proxy.stop()
         for proxy in proxies:
             proxy.stop()
         lines = text.split("\n")
