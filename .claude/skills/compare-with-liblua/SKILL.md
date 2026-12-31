@@ -254,6 +254,19 @@ says which cases fail: a call which raises measures nothing. First figures, inst
 31 December, C and ours: `sf:path` 1744 and 2811, `f:src_port` 1193 and 2297, `c:add` 213 and 3991, `get_var` 1589 and
 2964, `set_var` 1797 and 3362, `req_set_header` 4658 and 5301, `core.log` 2143 and 4024, `map:lookup` 1581 and 2957,
 `core.now` 3057 and 2818; an action which returns at once 27300 and 22800.
+CPU in us a call then, C and ours, and after `lua-host-calls`: `sf:path` 0.17, 0.32, 0.26; `f:src_port` 0.13,
+0.28, 0.22; `get_var` 0.17, 0.33, 0.31; an action's start 4.2, 4.8, 4.7. What is left of a fetch is the call
+through the interpreter (as for `speed.py`, more time than the instructions show); of the rest, copies and
+allocations in hap-sample (arguments, `VarDesc`, a variable's value) and message edits in hap-http.
+
+A function which needs the host returns `Action::Hosted(fn)` and reads its arguments from the stack again there
+(`check_text` first, `text` then): a boxed `Action::Host` is only for what has to carry something over.
+
+`scripts/fetch_calls.py REF NAME=BINARY.. --seed N --batches 250` calls every fetch, converter and method with
+odd arguments and compares each result and error. A batch which ours answers with nothing has panicked: run its
+config (`FC_DIR=` keeps them) with `log stderr`. Two older builds differ in some 300 of 9,500 calls if one of
+them panics, else in 15 to 30: converters and arguments of hap-sample (`x509_v_err_str(false)`, `ipv4('58')`,
+`http_date('x')`) and what follows from batches the reference does not finish (proc variables, `txn_id32`).
 
 ## Events and CertCache
 
