@@ -39,9 +39,10 @@ pub(super) fn debug_str(
     let Some(kind) = ctx.mux_kind(server) else {
         return false;
     };
-    let layers = match args.sint_at(0).unwrap_or(0) as u32 {
+    // C: the whole number is asked for being 0, and what is kept of it is an unsigned int.
+    let layers = match args.sint_at(0).unwrap_or(0) {
         0 => u32::MAX,
-        layers => layers,
+        layers => layers as u32,
     };
     let side = Side::of(ctx, server, mux.streams);
     let mut out = String::new();
