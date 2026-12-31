@@ -439,7 +439,7 @@ impl Parser<'_> {
     }
 
     fn fix_jump(&mut self, pc: usize, target: usize) {
-        if let Op::Jmp { offset } = self.op_mut(pc) {
+        if let Op::Jmp { offset, .. } = self.op_mut(pc) {
             *offset = target as i32 - (pc as i32 + 1);
         }
     }
@@ -471,7 +471,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn jump(&mut self) -> usize {
-        self.emit(Op::Jmp { offset: -1 })
+        self.emit(Op::Jmp {
+            offset: -1,
+            tested: false,
+        })
     }
 
     pub(super) fn jump_to(&mut self, target: usize) {
@@ -910,7 +913,11 @@ impl Parser<'_> {
 
     pub(super) fn code_return(&mut self, first: Reg, results: Option<usize>) {
         let b = results.map_or(0, |n| n + 1) as u8;
-        self.emit(Op::Return { a: first, b });
+        self.emit(Op::Return {
+            a: first,
+            b,
+            tail: false,
+        });
     }
 
     pub(super) fn set_list(&mut self, base: Reg, stored: usize, pending: Option<usize>) {

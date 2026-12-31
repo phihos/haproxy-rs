@@ -46,6 +46,7 @@ pub(crate) enum Cont {
 }
 
 impl Cont {
+    #[inline]
     fn run(self, lua: &mut Lua, status: CallStatus) -> Result<Action, LuaError> {
         match self {
             Cont::Once(k) => k(lua, status),
@@ -324,6 +325,7 @@ impl Lua {
     }
 
     /// Room for what a continuation pushes, if there is memory for it.
+    #[inline]
     pub(super) fn headroom(&mut self) {
         // Pushing reports the failure.
         let _ = self.ensure_stack(self.thread.top + HEADROOM);

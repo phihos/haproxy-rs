@@ -46,7 +46,7 @@ fn find_writer(proto: &Proto, last: usize, reg: usize) -> Option<usize> {
             Op::LoadNil { a, n } => (a as usize..=a as usize + n as usize).contains(&reg),
             Op::TForCall { a, .. } => reg >= a as usize + 2,
             Op::Call { a, .. } | Op::TailCall { a, .. } => reg >= a as usize,
-            Op::Jmp { offset } => {
+            Op::Jmp { offset, .. } => {
                 let target = (pc as isize + 1 + offset as isize) as usize;
                 if target <= last && target > jump_target {
                     jump_target = target;

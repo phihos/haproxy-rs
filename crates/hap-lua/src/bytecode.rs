@@ -174,6 +174,8 @@ pub(crate) enum Op {
     },
     Jmp {
         offset: i32,
+        /// Follows a test: C takes the jump as a part of it and does not fetch it.
+        tested: bool,
     },
     Eq {
         b: Rk,
@@ -213,6 +215,8 @@ pub(crate) enum Op {
     Return {
         a: Reg,
         b: u8,
+        /// Follows a tail call: C returns at once from one of a function of the library.
+        tail: bool,
     },
     ForPrep {
         a: Reg,

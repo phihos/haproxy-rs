@@ -605,7 +605,7 @@ impl<'a> Parser<'a> {
         self.code_return(level, Some(0));
         self.leave_block()?;
         let mut proto = self.funcs.pop().map(|fs| fs.proto).unwrap_or_default();
-        thread_jumps(&mut proto.code);
+        finish_code(&mut proto.code);
         proto.code.shrink_to_fit();
         proto.lines.shrink_to_fit();
         self.heap
@@ -625,16 +625,22 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// A jump to a jump goes where the last one does (`luaK_finish`, `finaltarget`).
-fn thread_jumps(code: &mut [Op]) {
+/// What is known once the code is made: a jump to a jump goes where the last one does
+/// (`luaK_finish`, `finaltarget`), and the instructions which C's interpreter does not fetch are
+/// marked, for the counts of the hooks.
+fn finish_code(code: &mut [Op]) {
     for pc in 0..code.len() {
+        let before = pc.checked_sub(1).map(|before| code[before]);
+        if let Some(Op::Return { tail, .. }) = code.get_mut(pc) {
+            *tail = matches!(before, Some(Op::TailCall { .. }));
+        }
         if !matches!(code[pc], Op::Jmp { .. }) {
             continue;
         }
         let mut target = pc;
         for _ in 0..100 {
             match code.get(target) {
-                Some(&Op::Jmp { offset }) => {
+                Some(&Op::Jmp { offset, .. }) => {
                     target = (target as isize + 1 + offset as isize) as usize;
                 }
                 _ => break,
@@ -642,6 +648,16 @@ fn thread_jumps(code: &mut [Op]) {
         }
         code[pc] = Op::Jmp {
             offset: (target as isize - pc as isize - 1) as i32,
+            tested: matches!(
+                before,
+                Some(
+                    Op::Eq { .. }
+                        | Op::Lt { .. }
+                        | Op::Le { .. }
+                        | Op::Test { .. }
+                        | Op::TestSet { .. }
+                )
+            ),
         };
     }
 }

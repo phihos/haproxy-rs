@@ -326,6 +326,11 @@ impl Lua {
             ArithOp::Unm => Event::Unm,
             ArithOp::BNot => Event::BNot,
         };
+        // C calls the metamethod of a binary operator, or converts a string for it, by a second
+        // instruction.
+        if !matches!(op, ArithOp::Unm | ArithOp::BNot) && self.count_second() {
+            return Ok(Step::Run);
+        }
         let handler = self.binary_metamethod(a.0, b.0, event);
         if !handler.is_nil() {
             return self.call_meta(handler, &[a.0, b.0], Meta::Store(dst));

@@ -39,15 +39,6 @@ impl Protos {
     }
 }
 
-/// Whether the instruction at `pc` is the `return` which the compiler puts behind a tail call.
-fn follows_tail_call(code: &[Op], pc: usize) -> bool {
-    matches!(code.get(pc), Some(Op::Return { .. }))
-        && matches!(
-            pc.checked_sub(1).and_then(|before| code.get(before)),
-            Some(Op::TailCall { .. })
-        )
-}
-
 /// What a `for` loop does with its limit.
 enum Limit {
     Skip,
@@ -75,9 +66,9 @@ impl Lua {
     /// library, which C does not fetch: the host's hook is not due there, but in the caller.
     fn returns_at_once(&mut self, code: &[Op]) -> bool {
         self.untrapped.is_none()
-            && self
-                .lua_frame()
-                .is_some_and(|frame| follows_tail_call(code, frame.pc))
+            && self.lua_frame().is_some_and(|frame| {
+                matches!(code.get(frame.pc), Some(Op::Return { tail: true, .. }))
+            })
     }
 
     /// The count has run out in the frame at which the host's hook last yielded: it starts again, and
@@ -107,9 +98,11 @@ impl Lua {
     }
 
     /// Counts for the host's hook the second instruction C has for arithmetic which calls a
-    /// metamethod or converts a string. `true` when the hook is due before it: the instruction at
-    /// `pc` then runs again, after the hook, without counting it twice.
-    fn count_second(&mut self, pc: usize) -> bool {
+    /// metamethod or converts a string. `true` when the hook is due before it: the instruction
+    /// then runs again, after the hook, without counting it twice.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn count_second(&mut self) -> bool {
         if self.untrapped.is_some() {
             return false;
         }
@@ -122,11 +115,64 @@ impl Lua {
         }
         if due {
             frame.second_counted = true;
-            frame.pc = pc;
+            frame.pc -= 1;
         } else {
             self.countdown -= 1;
         }
         due
+    }
+
+    /// The count has run out and no script watches: the host's hook is due, unless this is an
+    /// instruction at which C's is not. What ends `execute`, if the hook does.
+    #[cold]
+    #[inline(never)]
+    fn host_trap(&mut self, code: &[Op]) -> Option<Stepped> {
+        if self.returns_at_once(code) || self.hook_yielded_here() || self.trapped_count() {
+            return None;
+        }
+        // C's hook sets the whole count anew, unless it yields: then the host does.
+        self.short_count = false;
+        let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
+        let hook = match self.soon {
+            // Not here: the count goes on until it can.
+            Some(rest) if !yieldable && rest > 0 => {
+                self.soon = Some(rest - 1);
+                self.countdown = 1;
+                Hook::Continue
+            }
+            Some(_) => {
+                let hook = self.run_hook(yieldable);
+                if yieldable {
+                    self.soon = None;
+                } else {
+                    self.soon = Some(self.countdown);
+                    self.countdown = 1;
+                }
+                hook
+            }
+            None => self.run_hook(yieldable),
+        };
+        match hook {
+            Hook::Continue => {}
+            Hook::Trap => self.return_trap = true,
+            Hook::Yield => {
+                if yieldable {
+                    if let Some(frame) = self.lua_frame() {
+                        frame.hook_yielded = true;
+                    }
+                    self.thread.state = ThreadState::Preempted;
+                    return Some(Ok(Step::Exit(Resume::Preempted)));
+                }
+            }
+            Hook::Inspect(look) => look(self, self.thread_ref),
+            Hook::Abort(message) => {
+                return Some(
+                    self.new_string(message)
+                        .and_then(|value| Err(LuaError::runtime(value))),
+                );
+            }
+        }
+        None
     }
 
     pub(crate) fn skip_instruction(&mut self) {
@@ -630,50 +676,9 @@ impl Lua {
                     return step;
                 }
                 if self.countdown == 0
-                    && !self.returns_at_once(code)
-                    && !self.hook_yielded_here()
-                    && !self.trapped_count()
+                    && let Some(step) = self.host_trap(code)
                 {
-                    // C's hook sets the whole count anew, unless it yields: then the host does.
-                    self.short_count = false;
-                    let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
-                    let hook = match self.soon {
-                        // Not here: the count goes on until it can.
-                        Some(rest) if !yieldable && rest > 0 => {
-                            self.soon = Some(rest - 1);
-                            self.countdown = 1;
-                            Hook::Continue
-                        }
-                        Some(_) => {
-                            let hook = self.run_hook(yieldable);
-                            if yieldable {
-                                self.soon = None;
-                            } else {
-                                self.soon = Some(self.countdown);
-                                self.countdown = 1;
-                            }
-                            hook
-                        }
-                        None => self.run_hook(yieldable),
-                    };
-                    match hook {
-                        Hook::Continue => {}
-                        Hook::Trap => self.return_trap = true,
-                        Hook::Yield => {
-                            if yieldable {
-                                if let Some(frame) = self.lua_frame() {
-                                    frame.hook_yielded = true;
-                                }
-                                self.thread.state = ThreadState::Preempted;
-                                return Ok(Step::Exit(Resume::Preempted));
-                            }
-                        }
-                        Hook::Inspect(look) => look(self, self.thread_ref),
-                        Hook::Abort(message) => {
-                            let value = self.new_string(message)?;
-                            return Err(LuaError::runtime(value));
-                        }
-                    }
+                    return step;
                 }
                 // From 0 only for an instruction which C does not fetch, and which gives it back.
                 self.countdown = self.countdown.wrapping_sub(1);
@@ -715,11 +720,6 @@ impl Lua {
                         let depth = self.thread.frames.len();
                         match $e? {
                             Step::Run if self.thread.frames.len() == depth => {}
-                            // A metamethod in Lua: no need to leave the loop.
-                            Step::Run => {
-                                self.heap.check_limit();
-                                continue 'frame;
-                            }
                             other => return Ok(other),
                         }
                     }};
@@ -875,12 +875,6 @@ impl Lua {
                                 return Err(self.error("attempt to divide by zero"));
                             }
                             Err(ops::ArithError::NotNumbers) => {
-                                // C calls the metamethod, or converts a string, by a second
-                                // instruction.
-                                // The count runs out at that one: stop here as before any other.
-                                if self.count_second(pc) {
-                                    continue;
-                                }
                                 let (x, y) = (rk(self, b), rk(self, c));
                                 step!(self.arithmetic_fallback(op, x, y, reg(a)));
                             }
@@ -921,20 +915,9 @@ impl Lua {
                             self.thread.to_close.push(reg(a));
                         }
                     }
-                    Op::Jmp { offset } => {
+                    Op::Jmp { offset, tested } => {
                         self.jump_to((pc as isize + 1 + offset as isize) as usize);
-                        // C takes the jump after a test as a part of the test.
-                        let before = pc.checked_sub(1).map(|before| code[before]);
-                        if matches!(
-                            before,
-                            Some(
-                                Op::Eq { .. }
-                                    | Op::Lt { .. }
-                                    | Op::Le { .. }
-                                    | Op::Test { .. }
-                                    | Op::TestSet { .. }
-                            )
-                        ) {
+                        if tested {
                             self.uncount();
                         }
                     }
@@ -1011,9 +994,9 @@ impl Lua {
                             step => return Ok(step),
                         }
                     }
-                    Op::Return { a, b } => {
+                    Op::Return { a, b, tail } => {
                         // After a tail call of a function of the library C returns at once.
-                        if follows_tail_call(code, pc) {
+                        if tail {
                             self.uncount();
                         }
                         let first = reg(a);
