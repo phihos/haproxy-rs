@@ -1,5 +1,5 @@
 title = "TLS: names in the trace as they were sent, duplicates in a CA file"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["tls-resume-rest", "timer-rounding"]
 touches = ["crates/hap-proxy/src/tls/handshake.rs", "crates/hap-tls/src/store/cafile.rs", "crates/hap-tls/src/server/context.rs"]
