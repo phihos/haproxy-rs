@@ -3,37 +3,49 @@
 all are there at once when it goes on, whatever the load generator or the handshakes do.
 
     .claude/skills/catch-up/quiet.sh python3 -B burst.py LABEL=BINARY [LABEL=BINARY...] [options]
-    --proto clear|tls|h1|h1tls   --conns 40   --streams 10 (HTTP/2)   --bursts 200   --runs 5   --threads 1
-    --cert FILE (certificate and key)   --strace DIR (order of the proxy's system calls, one burst; see burstorder.py)
+    --proto h1,h1tls,clear,tls   --conns 1,10,40,200   --threads 1,4   --streams 1 (HTTP/2, per connection)
+    --return (the proxy answers itself, no server)   --bursts 200   --runs 5   --cert FILE (certificate and key)
+    --client-cost (what the client adds itself: it reads answers which are all there already)
+    --strace DIR (order of the proxy's system calls in one burst of the first combination; see burstorder.py)
 
 A line: the time from SIGCONT to an answer at the client, p50 and p99 over all answers, the median of the bursts' first
-and last answer, and the proxy's CPU per request. Builds take turns; medians of the runs.
+and last answer, and the proxy's CPU per request. Builds take turns; medians of the runs. The lists are run as all their
+combinations, a proxy of its own for each.
 """
-import argparse, os, select, signal, socket, ssl, statistics, subprocess, sys, tempfile, time, struct
+import argparse, os, select, shutil, signal, socket, ssl, statistics, subprocess, sys, tempfile, time, struct
 from pathlib import Path
 p = argparse.ArgumentParser()
 p.add_argument("binaries", nargs="+")
 p.add_argument("--proto", default="clear")
-p.add_argument("--conns", type=int, default=40)
-p.add_argument("--streams", type=int, default=10)
+p.add_argument("--conns", default="40")
+p.add_argument("--streams", type=int, default=1)
 p.add_argument("--bursts", type=int, default=200)
 p.add_argument("--runs", type=int, default=5)
-p.add_argument("--threads", type=int, default=1)
+p.add_argument("--threads", default="1")
+p.add_argument("--return", dest="returns", action="store_true")
+p.add_argument("--client-cost", action="store_true")
 p.add_argument("--cert")
 p.add_argument("--strace")
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
 CERT = os.path.abspath(a.cert) if a.cert else REF + "/reg-tests/ssl/certs/common.pem"
-H2 = a.proto in ("clear", "tls")
-TLS = a.proto in ("tls", "h1tls")
-STREAMS = a.streams if H2 else 1
 work = Path(tempfile.mkdtemp(prefix="burst-"))
 SERVER = 24000 + os.getpid() % 900 * 4
 PROXY = SERVER + 1
 COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
-(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
-bind = {"tls": f"ssl crt {CERT} alpn h2", "clear": "proto h2", "h1": "", "h1tls": f"ssl crt {CERT} alpn http/1.1"}[a.proto]
-(work / "proxy.cfg").write_text(COMMON % a.threads + f"frontend f\n  bind 127.0.0.1:{PROXY} {bind}\n  default_backend b\nbackend b\n  server s 127.0.0.1:{SERVER}\n")
+ANSWER = f"  http-request return status 200 content-type text/plain string {'x' * 100}\n"
+(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n" + ANSWER)
+
+
+def setup(proto, threads):
+    """The proxy's configuration for one combination, and what the client speaks."""
+    global H2, TLS, STREAMS
+    H2 = proto in ("clear", "tls")
+    TLS = proto in ("tls", "h1tls")
+    STREAMS = a.streams if H2 else 1
+    bind = {"tls": f"ssl crt {CERT} alpn h2", "clear": "proto h2", "h1": "", "h1tls": f"ssl crt {CERT} alpn http/1.1"}[proto]
+    behind = ANSWER if a.returns else f"  default_backend b\nbackend b\n  server s 127.0.0.1:{SERVER}\n"
+    (work / "proxy.cfg").write_text(COMMON % threads + f"frontend f\n  bind 127.0.0.1:{PROXY} {bind}\n" + behind)
 
 
 def start(args, port, cpus):
@@ -126,8 +138,8 @@ def ticks(pid):
     return [int(fields[i]) * 1e6 / os.sysconf("SC_CLK_TCK") for i in (11, 12)]
 
 
-def run(pid, bursts):
-    conns = [Conn() for _ in range(a.conns)]
+def run(pid, n, bursts):
+    conns = [Conn() for _ in range(n)]
     poll = select.epoll()
     by_fd = {}
     for c in conns:
@@ -146,7 +158,19 @@ def run(pid, bursts):
                 got += [(time.monotonic() - since) * 1e6] * n
         return got
 
-    want = a.conns * STREAMS
+    want = n * STREAMS
+    if a.client_cost:
+        # Every answer is in the client's sockets when it starts to read: what is left is its own time.
+        lasts, cpus_used = [], []
+        for _ in range(min(bursts, 50)):
+            for c in conns:
+                c.s.sendall(c.request())
+            time.sleep(0.02 + n * STREAMS * 1e-4)
+            since, own = time.monotonic(), time.process_time()
+            lasts.append(wait(want, since)[-1])
+        for c in conns:
+            c.s.close()
+        return (0, 0, 0, statistics.median(lasts), 0, 0, 0)
     for i in range(bursts + 20):
         if i == 20:
             before, split = cpu(pid), ticks(pid)
@@ -174,40 +198,51 @@ def run(pid, bursts):
 
 def main():
     binaries = [b.split("=", 1) for b in a.binaries]
-    server = start([REF + "/haproxy", "-db", "-f", str(work / "server.cfg")], SERVER, "1")
-    cpus = "0" if a.threads == 1 else "0,3"
+    server = None if a.returns else start([REF + "/haproxy", "-db", "-f", str(work / "server.cfg")], SERVER, "1")
+    combos = [(proto, int(t), int(n)) for proto in a.proto.split(",") for t in a.threads.split(",") for n in a.conns.split(",")]
     try:
-        if a.strace:
-            for label, binary in binaries:
-                out = f"{a.strace}/{label}.{a.proto}.strace"
-                tracer = start(["strace", "-f", "--seccomp-bpf", "-tt", "-s", "0", "-o", out, "-e",
-                                "trace=accept4,connect,read,write,writev,recvfrom,sendto,recvmsg,sendmsg,epoll_wait,epoll_pwait,epoll_pwait2,close",
-                                binary, "-db", "-f", str(work / "proxy.cfg")], PROXY, cpus)
-                pid = int(subprocess.check_output(["pgrep", "-P", str(tracer.pid)], text=True).split()[0])
-                try:
-                    run(pid, 5)
-                finally:
-                    os.kill(pid, signal.SIGKILL)
-                    tracer.wait()
-                print(out, "server port", SERVER)
-            return
-        kept = {label: [] for label, _ in binaries}
-        for r in range(a.runs):
-            for label, binary in binaries if r % 2 == 0 else binaries[::-1]:
-                proxy = start([binary, "-db", "-f", str(work / "proxy.cfg")], PROXY, cpus)
-                try:
-                    kept[label].append(run(proxy.pid, a.bursts))
-                finally:
-                    proxy.send_signal(signal.SIGKILL)
-                    proxy.wait()
-        print(f"== {a.proto}, {a.conns} connections x {STREAMS}, {a.threads} thread(s)")
-        for label, rows in kept.items():
-            m = [statistics.median(x) for x in zip(*rows)]
-            print(f"{label:8} p50 {m[0]:6.0f}  p99 {m[1]:6.0f}  first {m[2]:6.0f}  last {m[3]:6.0f} us  cpu {m[4]:5.1f} us (user {m[5]:4.1f}, sys {m[6]:4.1f})")
+        for proto, threads, n in combos:
+            setup(proto, threads)
+            cpus = "0" if threads == 1 else "0,3"
+            if a.strace:
+                for label, binary in binaries:
+                    out = f"{a.strace}/{label}.{proto}.strace"
+                    tracer = start(["strace", "-f", "--seccomp-bpf", "-tt", "-s", "0", "-o", out, "-e",
+                                    "trace=accept4,connect,read,write,writev,recvfrom,sendto,recvmsg,sendmsg,epoll_wait,epoll_pwait,epoll_pwait2,close",
+                                    binary, "-db", "-f", str(work / "proxy.cfg")], PROXY, cpus)
+                    pid = int(subprocess.check_output(["pgrep", "-P", str(tracer.pid)], text=True).split()[0])
+                    try:
+                        run(pid, n, 5)
+                    finally:
+                        os.kill(pid, signal.SIGKILL)
+                        tracer.wait()
+                    print(out, "server port", SERVER)
+                return
+            kept = {label: [] for label, _ in binaries}
+            for r in range(a.runs):
+                for label, binary in binaries if r % 2 == 0 else binaries[::-1]:
+                    proxy = start([binary, "-db", "-f", str(work / "proxy.cfg")], PROXY, cpus)
+                    try:
+                        kept[label].append(run(proxy.pid, n, a.bursts))
+                    finally:
+                        proxy.send_signal(signal.SIGKILL)
+                        proxy.wait()
+            what = "return " if a.returns else ""
+            print(f"== {what}{proto}, {n} connections x {STREAMS}, {threads} thread(s)")
+            for label, rows in kept.items():
+                m = [statistics.median(x) for x in zip(*rows)]
+                if a.client_cost:
+                    print(f"{label:8} the client alone takes {m[3]:6.0f} us for the burst")
+                else:
+                    print(f"{label:8} p50 {m[0]:6.0f}  p99 {m[1]:6.0f}  first {m[2]:6.0f}  last {m[3]:6.0f} us  cpu {m[4]:5.1f} us (user {m[5]:4.1f}, sys {m[6]:4.1f})", flush=True)
     finally:
-        server.kill()
-        server.wait()
+        if server:
+            server.kill()
+            server.wait()
 
 
 os.sched_setaffinity(0, {2})
-main()
+try:
+    main()
+finally:
+    shutil.rmtree(work)
