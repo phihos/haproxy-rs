@@ -93,8 +93,8 @@ def data(binary, n, work, stalls=False):
                 break
             except OSError:
                 pass
-        # The first requests of a traced process may pass the load's time limit.
-        assert any(load(1) for _ in range(6)) and load(20), "no answer from the traced proxy"
+        # The first requests of a traced process may pass the load's time limit, many on a loaded machine.
+        assert any(load(1) for _ in range(30)) and load(20), "no answer from the traced proxy"
         time.sleep(1.0)
         flag.touch()
         time.sleep(0.2)
