@@ -425,7 +425,8 @@ pub(super) const TABLE: &[Conv] = &[
 
 /// `X509_V_*` of the number, else the number.
 fn x509_v_err_str(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
-    let Data::Sint(code) = smp.data else {
+    // A boolean is cast to an integer by leaving it as it is, as in C.
+    let (Data::Sint(code) | Data::Bool(code)) = smp.data else {
         return false;
     };
     // An `int` in C.
