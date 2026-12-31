@@ -620,7 +620,9 @@ fn fixed_level<const LEVEL: u8>(lua: &mut Lua, data: &Shared, name: &str) -> Out
     check_args(lua, 2, name)?;
     check_txn(lua, data)?;
     lua.check_text(2)?;
-    Ok(Action::Hosted(|lua, host| log_line(host, LEVEL, lua.text(2))))
+    Ok(Action::Hosted(|lua, host| {
+        log_line(host, LEVEL, lua.text(2))
+    }))
 }
 
 fn debug(lua: &mut Lua, data: &Shared) -> Outcome {

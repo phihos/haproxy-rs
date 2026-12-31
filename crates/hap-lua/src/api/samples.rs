@@ -287,12 +287,7 @@ impl KeywordCall {
             Some(name) => context.lua_conv(name, &args, &mut sample),
             None => (conv.run)(&args, &mut sample, context),
         };
-        push_data(
-            lua,
-            done.then_some(sample.data),
-            as_string,
-            bool_as_integer,
-        )?;
+        push_data(lua, done.then_some(sample.data), as_string, bool_as_integer)?;
         Ok(Action::Return(1))
     }
 }
@@ -419,9 +414,8 @@ pub(super) fn classes(
     for fetch in fetches {
         let data = data.clone();
         let made = made(fetch_class);
-        let function = lua.create_function(Vec::new(), move |lua| {
-            run_fetch(lua, &data, made, fetch)
-        })?;
+        let function =
+            lua.create_function(Vec::new(), move |lua| run_fetch(lua, &data, made, fetch))?;
         let key = lua.new_string(method_name(fetch.raw))?;
         lua.raw_set(index, key, function)?;
     }

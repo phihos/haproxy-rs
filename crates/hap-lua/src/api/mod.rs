@@ -54,10 +54,10 @@ pub use filter::{
     BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,
     MessageState,
 };
-pub(crate) use samples::KeywordCall;
 pub use httpclient::{HttpCall, HttpRefusal, HttpRequest, HttpState};
 pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
+pub(crate) use samples::KeywordCall;
 pub use socket::{Phase, RECEIVE_LIMIT, Socket, SocketState};
 pub use states::{PostInit, States};
 pub use world::{

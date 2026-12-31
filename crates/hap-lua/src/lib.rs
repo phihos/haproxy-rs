@@ -37,5 +37,6 @@ pub use system::{Buffering, File, Status, SysError, System, Tm, utc_seconds, utc
 pub use value::{FuncRef, StrRef, TableRef, ThreadRef, Type, UserDataRef, Value};
 pub use vm::debug::{FrameInfo, FrameType};
 pub use vm::{
-    Action, CallStatus, Continuation, Hook, HostCall, HostFn, HostStep, Lua, ProtectedBy, Ref, Resume,
+    Action, CallStatus, Continuation, Hook, HostCall, HostFn, HostStep, Lua, ProtectedBy, Ref,
+    Resume,
 };
