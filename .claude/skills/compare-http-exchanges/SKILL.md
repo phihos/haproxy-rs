@@ -76,7 +76,7 @@ shows it, which tells whether our message has C's layout.
 ## Timers
 
 Every timer comes from `runtime::timer`, never from `tokio::time` (a unit test sees to it). C rings at the millisecond
-`now_ms` + length; `timer` arms tokio 999,999 ns early for that, and each thread's runtime and each clock of whole
+`now_ms` + length; `timer` arms a deadline at the last millisecond of its grid at or before it, and each thread's runtime and each clock of whole
 milliseconds start on one grid (`timer::on_the_grid`, `timer::on_grid`): a new ms clock does the same, or what it works
 out to wait ends a millisecond short by its own reckoning. A deadline which is compared with the time is asked with
 `timer::is_over`; `deadline <= Instant::now()` after a wait for it is not yet true and the loop spins.
