@@ -2,7 +2,7 @@ title = "Filters, the last differences: byte counts of odd shapes, sizes of chun
 status = "ready"
 priority = 12
 depends_on = ["filtered-bodies-end", "rules-cost"]
-touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/lua/host.rs"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/lua/host.rs"]
 subsystems = []
 vtc = []
 details = """
@@ -26,4 +26,5 @@ From compressed-chunks (31 December), start with these:
 - A Lua filter with a limit on the response in front of compression, chunked with trailers: how the message ends differs.
 - A response of 300,000 chunks of one byte through `compression algo gzip`: C sends 58 chunks of 138 bytes, ours 116 of 110, 104 and 31: how much of tiny chunks is read and parsed before a filter gets its turn (without compression too?).
 - `random_filters.py` seed 98011000 case 10 (Lua `limit 7` on a chunked response with trailers, `connection: close`): C logs `cD`, ours `--`; the same cause as the end of the message above?
+While h2-download has stream/transfer/response.rs and retry-rest the files for requests, points which need those are named in the report with the change they want, not made.
 """
