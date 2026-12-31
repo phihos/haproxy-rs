@@ -844,6 +844,12 @@ Where the user time goes (item request-lines, December 2026):
   profile by part (kernel; user by source file, also of a build with a profile, whose stream code is a few functions of
   many kilobytes); its head says how to build one with line tables. Compare `sys` of C and ours first: on a kept request ours is not
   above C's, so system calls are not what to look for.
+- `scripts/sites.py` lists the call sites of what matches a pattern with their inline chains: `'Timespec>::now'` for
+  who reads the clock (the vDSO is a call, no system call: neither `strace` nor `perf`'s totals show it), `'wake_by|Waker>::wake'`
+  for why a connection's task is polled again. A task which wakes itself costs a poll: a kept request had one of five
+  for a signal between the two halves of one task (item request-thin).
+- The clock of `clock.rs` is kept over 32 polls and renewed when the thread has slept: what measures less than a
+  millisecond reads it anew (`clock::fresh`, `clock::renew`), and so does what follows a long poll (a script, a hash).
 - `scripts/locked.py` counts the locked instructions a request executes, exactly and under any load. A kept request: 361
   before request-lines, about 285 after, C 210. Each costs some 5 ns more than a plain one, and more behind stores which
   miss. Where they came from, and may again: `tokio::io::split` (a mutex around every read and write; use
