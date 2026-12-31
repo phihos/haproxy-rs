@@ -1,5 +1,5 @@
 title = "A connection which has ended is counted out before the next is accepted"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["lua-memory"]
 touches = ["crates/hap-proxy/src/listener", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/runtime", "crates/hap-proxy/src/cli/engine/descriptors.rs"]
