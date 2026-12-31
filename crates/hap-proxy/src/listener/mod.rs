@@ -910,9 +910,15 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             // For the traces of the close: every connection holds what says it,
             // so less than the `Traced` of it.
             let (fd, proxy_number, at) = (transport.as_raw_fd(), proxy as u32, socket.at as u32);
+            // C's `session_free` gives the places in the frontend and the
+            // process back before what the session tracks, so another thread
+            // never sees `conn_cur` gone down and `fe_conn` not.
+            let tracked = session.counters.clone();
             // What C does of a session within the accept: nothing of it waits.
             let Some(run) = session::run(shared.clone(), session, bind, transport) else {
                 trace::closed(&shared, || traced);
+                drop(slot);
+                drop(tracked);
                 return;
             };
             drop(arriving);
@@ -924,6 +930,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                     listener: at as usize + 1,
                 });
                 drop(slot);
+                drop(tracked);
             }));
         }
     }
