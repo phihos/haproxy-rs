@@ -1,0 +1,15 @@
+title = "Large bodies over HTTP/1: one copy and two sends too many"
+status = "ready"
+priority = 7
+depends_on = ["fcgi-cost", "h2-download"]
+touches = ["crates/hap-http/src/h1/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-net/src/transport.rs"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_process_demux(), h1_make_data(), h1_send()", "src/stconn.c: sc_conn_send()"]
+vtc = []
+details = """
+From tls-bulk, 31 December; measured with `bulkwhere.py`, `records.py` of compare-tls-handshakes.
+1. Downloads: the parser of hap-http copies the body once; memcpy 40 to 46 us a MB against 19 to 23 in C.
+2. Records of 16328 bytes where C fills 16384; over TLS 1.2 C sends the head and the first data as one record (1265), ours as two (115 and 1174).
+3. Uploads: each 16 kB goes to the server in two sends (15312 and 1072 bytes), 128 a MB against 68 in C.
+What a client or server sees of the sizes has to become C's.
+"""

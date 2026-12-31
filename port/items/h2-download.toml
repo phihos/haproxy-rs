@@ -1,0 +1,15 @@
+title = "Copies of a body on its way to an HTTP/2 client"
+status = "ready"
+priority = 5
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2s_make_data(), h2_snd_buf(), h2_nego_ff(), h2_done_ff()"]
+vtc = []
+details = """
+From tls-bulk, 31 December (quick build, us of CPU for 1 MB, C and ours): HTTP/2 over TLS 792 and 1141, HTTP/1 over TLS 742 and 850. `bulkwhere.py copies BIN --h2` (compare-tls-handshakes, `perf -e cpu-clock` works on this machine): memcpy 21 to 25 us a MB in C and 98 to 105 in ours, other code of the proxy 94 to 103 and 141 to 186, in the clear as well.
+1. A body is copied twice more than needed: `receive_response` in stream/transfer/response.rs and `H2Response::send_parts` in h2/stream.rs. C moves whole buffers (HTX blocks swapped, `h2s_make_data` in place, `h2_nego_ff` straight into the connection's buffer).
+2. The rest of the 50 to 80 us in the proxy's own code: by function, beside HTTP/1 downloads.
+3. HTTP/2 connections do not say that more follows (MSG_MORE) where C does (`h2_send`, CO_SFL_MSG_MORE): sends, segments and wake-ups of the client for 1 MB, C and ours.
+Frame sizes and their order stay C's (`hitsizes.py h2`, `h2frames.py`). Say what the shipped build has to show: a measurement as in runtime-cost.md, 16 kB and 1 MB, clear and TLS, 1, 10 and 100 streams, slow readers and their memory.
+"""
