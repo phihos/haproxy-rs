@@ -117,7 +117,13 @@ struct Sent {
     data: bool,
     done: bool,
     tunnel: bool,
+    /// Frames the stream has written itself since the others had a turn.
+    written: u8,
 }
+
+/// How many frames of a body a stream writes before the others get a turn. C's `h1_fastfwd`
+/// fills two buffers of output in a wake-up, and the next one waits for the output to be sent.
+const FRAMES_A_TURN: u8 = 2;
 
 impl H2Client {
     fn new(link: Link, head: &Head, sending: Sending) -> H2Client {
@@ -1149,6 +1155,10 @@ impl Response for H2Response<'_> {
         {
             return Ok(None);
         }
+        if self.sent.written >= FRAMES_A_TURN {
+            self.sent.written = 0;
+            back_of_queue().await;
+        }
         frame_room(&self.link, self.sid, left, inactivity)
             .await
             .map(Some)
@@ -1196,6 +1206,8 @@ impl Response for H2Response<'_> {
         conn.write_now();
         if !conn.out.is_empty() {
             conn.wake.notify_one();
+        } else {
+            self.sent.written += 1;
         }
         Ok(())
     }
