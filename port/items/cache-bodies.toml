@@ -10,4 +10,5 @@ Left by cache-cost-rest. A hit of 100 kB costs 47 us of CPU and 37 in C (100 kB 
 C copies once too, into a buffer of its pool. Try first the cheap way, buffers which are used again (does the transport give them back?), then sharing the stored body (`Arc` and a range) as a chunk of the message. Same bytes, same chunk borders on the wire, same accounting of `tune.bufsize` and of slow readers' memory.
 Memory: a full cache of 100 kB objects stands at 96 to 104 MB (C 98), since glibc keeps what was freed; bodies in pieces of one size may cure it and serve the above as well.
 The same for other bodies we hold whole: errorfile, `return ... file`, the statistics page. Measure with `cachecost.py hits`, `CALLGRIND=`, `NOCACHE=1`.
+From compressed-chunks: compression of a 1600 byte body costs 56 to 59 us in a release build and 45 in C; it adds 2,400 instruction cache misses a request, 1,250 in C, and 2,800 data write misses against 2,300 (`icount.py SIM=yes`). Which code lies far apart, and which tables of the encoder are cleared or built for each request?
 """
