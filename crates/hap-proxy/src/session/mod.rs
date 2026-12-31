@@ -260,9 +260,30 @@ const LONG_HELD: Duration = Duration::from_millis(1);
 /// Deadlines this close count as one: C's clock has milliseconds.
 const TIE: Duration = Duration::from_millis(5);
 
+/// A connection which has had this many requests answered without waiting
+/// gives the others their turn as well.
+const MANY_SERVED: u32 = 32;
+
 thread_local! {
-    /// When the session being served got the thread.
-    static RESUMED: Cell<Instant> = Cell::new(Instant::now());
+    /// The requests the session being polled has had answered in this poll,
+    /// and since when it has had more than one.
+    static SERVED: Cell<u32> = const { Cell::new(0) };
+    static SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Counts a request answered in this poll and says whether the others are due:
+/// the clock is read only for a connection which has a second one at once.
+fn held_too_long() -> bool {
+    let served = SERVED.get() + 1;
+    SERVED.set(served);
+    match served {
+        1 => false,
+        2 => {
+            SINCE.set(Some(Instant::now()));
+            false
+        }
+        _ => served >= MANY_SERVED || SINCE.get().is_some_and(|at| at.elapsed() >= LONG_HELD),
+    }
 }
 
 /// How the wait for a request ended.
@@ -859,7 +880,7 @@ impl Future for Run {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
-        RESUMED.set(crate::clock::now());
+        SERVED.set(0);
         loop {
             match &mut self.0 {
                 Stage::Accepting(accepting) => match ready!(accepting.as_mut().poll(context)) {
@@ -1106,7 +1127,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
             // the thread; C queues the connection behind what is ready, where
             // other connections may have been sent to. A turn of the poller after
             // every request would cost too much.
-            if RESUMED.get().elapsed() >= LONG_HELD {
+            if held_too_long() {
                 tokio::task::yield_now().await;
             }
             let session = &mut conn.session;

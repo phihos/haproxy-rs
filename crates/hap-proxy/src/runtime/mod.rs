@@ -402,6 +402,7 @@ fn run_thread(
             crate::watchdog::parked();
         })
         .on_thread_unpark(move || {
+            crate::clock::renew();
             filters::load::woken();
             crate::watchdog::unparked();
             if let Some(activity) = published.activity.get(place.index) {

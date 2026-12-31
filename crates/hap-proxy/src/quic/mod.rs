@@ -509,7 +509,7 @@ impl Listener {
             table.insert(cid, inbox.clone());
         }
         let destination = to.map(|ip| SocketAddr::new(ip, self.port));
-        spawn_local(watched(conn::run(
+        spawn_local(watched(crate::clock::fresh(conn::run(
             conn::New {
                 shared: self.shared.clone(),
                 thread: self.thread,
@@ -529,7 +529,7 @@ impl Listener {
             process,
             tls,
             received,
-        )));
+        ))));
     }
 }
 
