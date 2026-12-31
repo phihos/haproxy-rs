@@ -380,8 +380,14 @@ impl Stream<'_> {
             None if self.bad_head => 2,
             _ => 1,
         };
-        self.front(|counters| counters.requests[version] += 1);
-        self.frontend(|counters| counters.request_rate.count(now));
+        {
+            let mut front = self.shared.states[self.session.frontend].front.lock();
+            front.requests[version] += 1;
+            front.request_rate.count(now);
+        }
+        if let Some(listener) = self.shared.listeners.get(self.session.socket) {
+            listener.counters.lock().requests[version] += 1;
+        }
         // `stream_inc_http_req_ctr`, and for a head which cannot be.
         self.count_tracked(Event::HttpReq);
         if self.bad_head {
@@ -544,10 +550,13 @@ impl Stream<'_> {
 
     /// A server is chosen, by load balancing or not (`assign_server`).
     pub(crate) fn count_chosen(&self, balanced: bool) {
+        self.back(|c| {
+            c.balanced += u64::from(balanced);
+            c.last_session = epoch_seconds();
+        });
         if balanced {
-            self.both(|c| c.balanced += 1);
+            self.server_counters(|c| c.balanced += 1);
         }
-        self.back(|c| c.last_session = epoch_seconds());
     }
 
     /// The stream joins the queue of `server`, or of the backend, which now
@@ -607,13 +616,14 @@ impl Stream<'_> {
             self.publish(Some(ServerSide::Connecting));
         }
         let reused = reused || self.record.reused;
-        self.both(|c| {
+        let attempt = move |c: &mut counters::Backend| {
             if reused {
                 c.reuses += 1;
             } else {
                 c.connects += 1;
             }
-        });
+        };
+        self.back(attempt);
         let server = self.server?;
         let now = self.shared.clock.now();
         let run = &self.shared.states[self.backend].servers[server];
@@ -621,6 +631,7 @@ impl Stream<'_> {
         self.connected = true;
         let mut before = None;
         self.server_counters(|counters| {
+            attempt(counters);
             before = Some(ServerSessions {
                 sessions: counters.sessions,
                 max: counters.max_sessions,
@@ -698,18 +709,9 @@ impl Stream<'_> {
         // An HTTP transaction which got no status has -1, which counts
         // among the others.
         let undecided = !self.no_status && (self.pipe.is_none() || self.http_seen.get());
-        if self.status != 0 || undecided {
-            let at = class(self.status);
-            if http(self.session.frontend) {
-                self.frontend(|c| c.responses[at] += 1);
-            }
-            if assigned && http(self.backend) {
-                self.back(|c| {
-                    c.responses[at] += 1;
-                    c.requests += 1;
-                });
-            }
-        }
+        let answered = (self.status != 0 || undecided).then(|| class(self.status));
+        let front_response = answered.filter(|_| http(self.session.frontend));
+        let back_response = answered.filter(|_| assigned && http(self.backend));
         let bytes = counters::Bytes {
             req_in: self.record.bytes_in,
             res_in: self.record.bytes_out,
@@ -720,18 +722,75 @@ impl Stream<'_> {
         // denied.
         let listen = self.backend == self.session.frontend
             && shared.proxies[self.backend].caps.contains(Caps::BE);
-        self.count_bytes(bytes, assigned || listen);
+        let new = self.take_bytes(bytes);
+        let backend_bytes = new.filter(|_| assigned || listen);
+        // Each set of counters is locked once for all the stream tells it.
+        if front_response.is_some() || new.is_some() {
+            let mut front = shared.states[self.session.frontend].front.lock();
+            if let Some(at) = front_response {
+                front.responses[at] += 1;
+            }
+            if let Some(new) = new {
+                front.bytes += new;
+            }
+        }
+        if let Some(new) = new
+            && let Some(listener) = shared.listeners.get(self.session.socket)
+        {
+            listener.counters.lock().bytes += new;
+        }
+        // Counted before the times, whose average goes by the requests.
         self.count_failure();
-        self.count_times();
+        let times = self.times();
+        let add_times = |counters: &mut counters::Backend, times: [u64; 4]| {
+            let samples = if http(self.backend) {
+                counters.requests
+            } else {
+                counters.balanced
+            };
+            counters.times.add(samples, times);
+        };
+        let answer = |counters: &mut counters::Backend| {
+            if let Some(new) = backend_bytes {
+                counters.bytes += new;
+            }
+            if let Some(times) = times {
+                add_times(counters, times);
+            }
+        };
+        if back_response.is_some() || backend_bytes.is_some() || times.is_some() {
+            self.back(|c| {
+                if let Some(at) = back_response {
+                    c.responses[at] += 1;
+                    c.requests += 1;
+                }
+                answer(c);
+            });
+        }
+        if backend_bytes.is_some() || times.is_some() {
+            self.server_counters(answer);
+        }
         self.release_server();
     }
 
     /// Tells the counters what has passed of `total` since they were last
     /// told (`stream_process_counters`).
     fn count_bytes(&mut self, total: counters::Bytes, backend: bool) {
+        let Some(new) = self.take_bytes(total) else {
+            return;
+        };
+        self.front(|c| c.bytes += new);
+        if backend {
+            self.both(|c| c.bytes += new);
+        }
+    }
+
+    /// What has passed of `total` since the counters were last told, which
+    /// what is tracked is told at once.
+    fn take_bytes(&mut self, total: counters::Bytes) -> Option<counters::Bytes> {
         let new = total.since(self.counted);
         if new == counters::Bytes::default() {
-            return;
+            return None;
         }
         self.counted += new;
         if new.req_in != 0 {
@@ -740,10 +799,7 @@ impl Stream<'_> {
         if new.res_in != 0 {
             self.count_tracked(Event::BytesOut(new.res_in));
         }
-        self.front(|c| c.bytes += new);
-        if backend {
-            self.both(|c| c.bytes += new);
-        }
+        Some(new)
     }
 
     /// Whether bytes are counted while the stream runs (`option contstats`).
@@ -911,7 +967,9 @@ impl Stream<'_> {
         }
     }
 
-    fn count_times(&self) {
+    /// The times of queue, connect, response and total, where the request
+    /// got as far as a server's answer.
+    fn times(&self) -> Option<[u64; 4]> {
         let record = &self.record;
         // A `mode tcp` backend has no response to wait for.
         let data = if self.shared.proxies[self.backend].mode == Mode::Http {
@@ -920,24 +978,16 @@ impl Stream<'_> {
             record.connect
         };
         if record.connect < 0 || data < 0 {
-            return;
+            return None;
         }
         let request = record.request.max(0);
         let time = |from: i64| u64::try_from(from).unwrap_or(0);
-        let times = [
+        Some([
             time(record.queue - request),
             time(record.connect - record.queue),
             time(data - record.connect),
             time(self.elapsed()),
-        ];
-        self.both(|counters| {
-            let samples = if self.shared.proxies[self.backend].mode == Mode::Http {
-                counters.requests
-            } else {
-                counters.balanced
-            };
-            counters.times.add(samples, times);
-        });
+        ])
     }
 }
 
