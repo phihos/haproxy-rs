@@ -8,6 +8,8 @@ client on a kept connection asks every 2 ms and notes how long each answer takes
 `nbthread` (`THREADS=1,4`): connections a second, CPU per connection, and p50 and p99 of the light requests,
 alone and beside the load. The builds take turns within each round; the median of the rounds counts. The proxy
 runs on cores 0 (one thread) or 0 to 3, `wrk` on 1 and 2, the light client on 3.
+Give a copy of one binary under a second name as well (`twin=COPY`): what the two differ by is the noise, and only a
+difference beyond it is one. At 4 threads the rate varies by 10% and more between equal builds, the CPU by 3 to 5%.
 """
 import os
 import resource
