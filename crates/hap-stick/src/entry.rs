@@ -1,7 +1,7 @@
 //! One entry and the handle that holds it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use hap_core::freq::tick;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -23,7 +23,12 @@ pub(crate) struct Entry {
     pub(crate) expire: AtomicU32,
     /// Its place among the bucket's expirations, changed under its write lock.
     pub(crate) queued_at: AtomicU32,
-    pub(crate) queued_seq: AtomicU64,
+    pub(crate) queued_seq: AtomicU32,
+    /// Its place among the bucket's keys which are not ordered yet, changed
+    /// under the bucket's write lock.
+    pub(crate) fresh_at: AtomicU32,
+    /// Its key has its place in the order, and `fresh_at` says nothing.
+    pub(crate) ordered: AtomicBool,
     pub(crate) data: RwLock<Data>,
     /// Its place in the order of updates and what is known of it, see
     /// [`crate::sync`]. Changed under the lock of the updates.

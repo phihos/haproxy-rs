@@ -45,6 +45,7 @@
 
 mod entry;
 mod key;
+mod keys;
 mod ops;
 mod settings;
 mod sorted;
