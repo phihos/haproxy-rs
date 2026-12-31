@@ -183,6 +183,20 @@ writes which the loop waited for although the socket took them at once, and one 
 - A crude experiment is one build with the limit or the step read from an environment variable: both sides of the
   comparison are then the same machine code.
 
+## Several threads
+
+`THREADS=1`, `2` and `4` of `saturate.py` with `twin=COPY` beside C (7 rounds where the answer is near 10%), then the same
+with `SCENARIO=track|leastconn|queue|cache`; `newconn.py` and `perfcount.sh` for new connections; `performance.py` measures 1
+and 4 threads in one record; `thread_counts.py` for counters, reuse and `maxconn`. A figure which is as far from C at one
+thread as at four is no thread's cost: look at the ratio at one thread first. `PERF=1` of `saturate.py` prints system calls
+per request: contention shows as `futex`, `sched_yield` or `write` (a wake of another thread), and as a share of userspace
+which grows with the threads (`RECORD=DIR`, `perf report --sort dso`; `atomics.py`). December 2026: none of these did.
+
+The load generator and the server share the four cores, so at 4 threads the proxy is not saturated and `req/s` says little;
+`driver us` is what h2load took per request. A server with `maxconn` under 40 connections at 4 threads is another regime in
+C: it opens hundreds of connections and finds a slot free for a third of the requests (`lbtot`), at one thread both nearly
+never; CPU there was 8 times ours. Do not read `lbtot` or `connect` of such a run as a fault.
+
 ## Stick tables
 
 ```sh
