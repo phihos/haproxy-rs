@@ -383,7 +383,7 @@
  "reg-tests/server/from_keyword.vtc": "pass",
  "reg-tests/server/server_settings.vtc": "pass",
  "reg-tests/spoe/groupframe.vtc": "pass",
- "reg-tests/spoe/largeframe.vtc": "pass",
+ "reg-tests/spoe/largeframe.vtc": "fail",
  "reg-tests/spoe/switching_rules.vtc": "pass",
  "reg-tests/spoe/wrong_init.vtc": "pass",
  "reg-tests/ssl/add_ssl_crt-list.vtc": "pass",

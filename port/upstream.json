@@ -71,5 +71,5 @@
    "reason": "Adds an assertion function for the memory layout of an HTX buffer, not yet used; ours has no HTX, messages are typed values in hap-http."
   }
  },
- "pinned": "c76e1c4c0d058b8c21ca48802d7379ff94a21d61"
+ "pinned": "8fb982b15cf1af93a90752c72a65cf6150475b23"
 }
