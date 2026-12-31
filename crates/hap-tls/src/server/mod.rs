@@ -5,6 +5,7 @@
 
 pub mod chain;
 mod constraints;
+mod context;
 mod crl;
 mod generate;
 pub(crate) mod info;
@@ -47,9 +48,6 @@ pub use keys::Keys;
 pub use resume::{ContextId, Sessions, TicketKeys};
 pub use select::Kind;
 pub use verify::{Found, Outcome, Verification};
-
-/// What `tune.ssl.cachesize` is when it is not set.
-const EARLY_SESSIONS: usize = 20000;
 
 /// The suites of OpenSSL without `ciphersuites`.
 const DEFAULT_SUITES: &[u8] =
@@ -347,9 +345,6 @@ pub struct Server {
     early_data: Option<u32>,
     generator: Option<Generator>,
     sessions: Arc<Sessions>,
-    /// Where those of early data are with `tune.ssl.cachesize 0`: OpenSSL
-    /// takes it with tickets, rustls only with a session which is kept.
-    early_sessions: OnceLock<Arc<Sessions>>,
     ticket_keys: Arc<TicketKeys>,
 }
 
@@ -805,51 +800,6 @@ pub(crate) fn certified(
     Ok(certified)
 }
 
-/// What the sessions of an instance belong to: what
-/// `ssl_set_session_id_context()` and `ssl_ctx_hash_store()` take.
-fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
-    use graviola::hashing::{Hash, HashContext, Sha256};
-    let mut hash = Sha256::new();
-    let mut add = |part: &[u8]| {
-        hash.update(&(part.len() as u64).to_be_bytes());
-        hash.update(part);
-    };
-    add(&instance.data.certificate.der);
-    for filter in instance.filters {
-        add(filter);
-    }
-    add(&[instance.context.verify as u8]);
-    // Without verification there is no store.
-    let files = [
-        instance.context.ca_file,
-        instance.context.ca_verify_file,
-        instance.context.crl_file,
-    ];
-    let files = files
-        .into_iter()
-        .flatten()
-        .filter(|_| instance.context.verify != Verify::None);
-    for file in files {
-        for certificate in &file.certificates {
-            add(&certificate.der);
-        }
-        for list in &file.revocation_lists {
-            match crate::x509::crl_identity(list) {
-                Some((issuer, number)) => {
-                    add(&issuer);
-                    add(number.as_deref().unwrap_or_default());
-                }
-                None => add(list),
-            }
-        }
-    }
-    add(&common.ignore_ca.to_be_bytes());
-    add(&common.ignore_crt.to_be_bytes());
-    let mut id = ContextId::default();
-    id.copy_from_slice(&hash.finish().as_ref()[..8]);
-    id
-}
-
 /// rustls keeps a scheme it has no name for, `rsa_pss_pss_*` and those of
 /// SHA-224, only when a suite of TLS 1.3 is among those of the client and of
 /// the provider, whatever the version. For a client of an older one, a suite
@@ -965,7 +915,7 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         key: key.map(Arc::new),
         ocsp,
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
-        id: context_id(common, spec),
+        id: context::id(common, spec),
         signer: [signer(spec.data, true)?, signer(spec.data, false)?],
         small: too_small(&spec.data.certificate, sent_chain(spec.data, skip), level),
     }))
@@ -1063,7 +1013,6 @@ impl Server {
             early_data: spec.early_data,
             generator: spec.generator,
             sessions: spec.sessions,
-            early_sessions: OnceLock::new(),
             ticket_keys: spec.ticket_keys,
         })
     }
@@ -1514,7 +1463,7 @@ impl Server {
         };
         let keys = Arc::new(Keys::default());
         config.key_log = keys.clone();
-        let mut kept = resume::Kept {
+        let kept = resume::Kept {
             // Of a generated certificate the context is empty.
             context: generated_key
                 .as_ref()
@@ -1534,18 +1483,12 @@ impl Server {
             // QUIC has its own limit: the flow control of the streams.
             config.max_early_data_size = if quic { u32::MAX } else { *most };
         }
-        if early.is_some() && context.tickets {
-            kept.context = self.ticket_keys.bound(kept.context);
-        }
         let verifies = context.verify != Verify::None;
         // OpenSSL caches no session of an empty context which was verified.
         let uncached = generated_key.is_some() && verifies;
-        let sessions = if early.is_some() && self.sessions.size() == 0 {
-            let lifetime = self.sessions.lifetime();
-            let made = || Arc::new(Sessions::new(EARLY_SESSIONS, lifetime));
-            self.early_sessions.get_or_init(made).clone()
-        } else {
-            self.sessions.clone()
+        let sessions = match &early {
+            Some(_) => self.sessions.for_early_data(),
+            None => self.sessions.clone(),
         };
         let last = (quic && !context.tickets).then(|| resume::Last::new(sessions.clone()));
         config.session_storage = Arc::new(resume::View {
@@ -1558,10 +1501,15 @@ impl Server {
             early_age: early
                 .as_ref()
                 .and_then(|(_, hello)| crate::hello::ticket_age(hello)),
+            sealed: early
+                .as_ref()
+                .filter(|_| context.tickets)
+                .map(|_| self.ticket_keys.clone()),
             last: last.clone(),
         });
         if context.tickets && early.is_none() {
             config.ticketer = Arc::new(resume::Tickets {
+                sessions: self.sessions.for_early_data(),
                 keys: self.ticket_keys.clone(),
                 kept: kept.clone(),
                 lifetime: self.sessions.lifetime(),
@@ -1573,6 +1521,7 @@ impl Server {
             && verifies
         {
             let tickets = resume::Tickets {
+                sessions: self.sessions.for_early_data(),
                 keys: self.ticket_keys.clone(),
                 kept: kept.clone(),
                 lifetime: self.sessions.lifetime(),

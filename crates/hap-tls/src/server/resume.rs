@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use graviola::aead::XChaCha20Poly1305;
@@ -34,6 +34,10 @@ fn since_epoch() -> Duration {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
 }
+
+/// How many sessions of lines with `allow-0rtt` are kept with
+/// `tune.ssl.cachesize 0`.
+const EARLY_SESSIONS: usize = 20000;
 
 /// Which context a session belongs to.
 pub type ContextId = [u8; 8];
@@ -62,6 +66,9 @@ pub struct Sessions {
     /// `SslCacheLookups` and `SslCacheMisses`.
     pub lookups: AtomicU64,
     pub misses: AtomicU64,
+    /// Where those of early data are with `tune.ssl.cachesize 0`, for all
+    /// lines.
+    early: OnceLock<Arc<Sessions>>,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -85,15 +92,23 @@ impl Sessions {
             },
             lookups: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            early: OnceLock::new(),
         }
+    }
+
+    /// Where the sessions of lines with `allow-0rtt` are: rustls takes early
+    /// data only with sessions which are kept, where OpenSSL has them in
+    /// tickets and needs no cache.
+    pub(super) fn for_early_data(self: &Arc<Sessions>) -> Arc<Sessions> {
+        if self.size != 0 {
+            return self.clone();
+        }
+        let made = || Arc::new(Sessions::new(EARLY_SESSIONS, self.lifetime));
+        self.early.get_or_init(made).clone()
     }
 
     pub fn lifetime(&self) -> u32 {
         self.lifetime
-    }
-
-    pub(super) fn size(&self) -> usize {
-        self.size
     }
 
     fn lock(&self) -> MutexGuard<'_, Entries> {
@@ -134,14 +149,18 @@ impl Sessions {
         self.lock().by_key.remove(key);
     }
 
-    pub(super) fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.lookups.fetch_add(1, Ordering::Relaxed);
-        let found = self
-            .lock()
+    /// What is kept under `key`, without counting the lookup.
+    fn peek(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.lock()
             .by_key
             .get(key)
             .filter(|c| c.expires > now())
-            .map(|c| c.value.clone());
+            .map(|c| c.value.clone())
+    }
+
+    pub(super) fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        let found = self.peek(key);
         if found.is_none() {
             self.misses.fetch_add(1, Ordering::Relaxed);
         }
@@ -306,6 +325,10 @@ pub(super) struct View {
     pub allowed: Allowed,
     /// The `obfuscated_ticket_age` of a client which sends early data.
     pub early_age: Option<u32>,
+    /// On a line with `allow-0rtt` and tickets, a session is kept sealed as a
+    /// ticket of these keys would be: C's is one, which other keys, and these
+    /// once they have moved on, do not open.
+    pub sealed: Option<Arc<TicketKeys>>,
     /// Told the key of every session which is kept. rustls lets go of this
     /// view with the handshake, so the connection holds it too.
     pub last: Option<Arc<Last>>,
@@ -334,6 +357,15 @@ fn aged(mut session: Vec<u8>, obfuscated: u32, now_ms: u64) -> Vec<u8> {
     session
 }
 
+/// `session` made at the epoch, so that rustls takes it up and refuses early
+/// data.
+fn never_fresh(mut session: Vec<u8>) -> Vec<u8> {
+    if let Some(end) = session.len().checked_sub(12) {
+        session[end..end + 8].fill(0);
+    }
+    session
+}
+
 impl std::fmt::Debug for View {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("View")
@@ -350,16 +382,30 @@ impl StoresServerSessions for View {
         if let Some(last) = &self.last {
             *last.key() = Some(key.clone());
         }
-        self.sessions.put(key, self.kept.wrap(&value))
+        let value = match &self.sealed {
+            Some(keys) => keys.ticket(&self.kept, &value, self.sessions.lifetime, true),
+            None => Some(self.kept.wrap(&value)),
+        };
+        value.is_some_and(|value| self.sessions.put(key, value))
     }
 
     fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.kept.open(&self.sessions.get(key)?)
+        let value = self.sessions.get(key)?;
+        match &self.sealed {
+            Some(keys) => keys.session(&self.kept, &value),
+            None => self.kept.open(&value),
+        }
     }
 
     // A session stays when it is taken up: OpenSSL removes one only for the
     // replay protection, which `allow-0rtt` turns off.
     fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
+        // A ticket of a line without `allow-0rtt` which has the same keys:
+        // taken, but without early data, which its session admits none of.
+        let ticket = self.sealed.as_ref();
+        if let Some(session) = ticket.and_then(|k| k.session(&self.kept, key)) {
+            return Some(never_fresh(session));
+        }
         let session = self.get(key)?;
         Some(match self.early_age {
             Some(age) => aged(session, age, since_epoch().as_millis() as u64),
@@ -409,8 +455,6 @@ struct Ring {
 /// The keys tickets are made with, which `set ssl tls-key` moves on.
 pub struct TicketKeys {
     ring: RwLock<Ring>,
-    /// Tells these keys from any other ones of the process.
-    number: u64,
 }
 
 impl std::fmt::Debug for TicketKeys {
@@ -421,23 +465,9 @@ impl std::fmt::Debug for TicketKeys {
 
 impl TicketKeys {
     fn of(keys: Vec<TicketKey>, current: usize) -> TicketKeys {
-        static MADE: AtomicU64 = AtomicU64::new(0);
         TicketKeys {
             ring: RwLock::new(Ring { keys, current }),
-            number: MADE.fetch_add(1, Ordering::Relaxed),
         }
-    }
-
-    /// The context of the sessions of a line with `allow-0rtt` and tickets.
-    /// C's are tickets of these keys and open for no other line; ours are
-    /// kept in the cache, which all lines share.
-    pub(super) fn bound(&self, context: ContextId) -> ContextId {
-        let mut hash = Sha256::new();
-        hash.update(&context);
-        hash.update(&self.number.to_be_bytes());
-        let mut bound = ContextId::default();
-        bound.copy_from_slice(&hash.finish().as_ref()[..8]);
-        bound
     }
 
     fn ring(&self) -> RwLockReadGuard<'_, Ring> {
@@ -518,11 +548,33 @@ impl TicketKeys {
             .ok()?;
         Some(data)
     }
+
+    /// A ticket which keeps `session` for `lifetime` seconds; one which may
+    /// not be taken up has expired when it is made.
+    fn ticket(&self, kept: &Kept, session: &[u8], lifetime: u32, allowed: bool) -> Option<Vec<u8>> {
+        let expires = if allowed {
+            now() + u64::from(lifetime)
+        } else {
+            0
+        };
+        self.seal([&expires.to_be_bytes()[..], &kept.wrap(session)].concat())
+    }
+
+    /// The session of a ticket which is still good in the context of `kept`.
+    fn session(&self, kept: &Kept, ticket: &[u8]) -> Option<Vec<u8>> {
+        let plain = self.open(ticket)?;
+        let (expires, rest) = plain.split_first_chunk::<8>()?;
+        (u64::from_be_bytes(*expires) > now())
+            .then(|| kept.open(rest))
+            .flatten()
+    }
 }
 
 /// The tickets of one context of a connection.
 pub(super) struct Tickets {
     pub keys: Arc<TicketKeys>,
+    /// Where the lines with `allow-0rtt` keep theirs.
+    pub sessions: Arc<Sessions>,
     pub kept: Kept,
     pub lifetime: u32,
     pub allowed: Allowed,
@@ -544,22 +596,17 @@ impl ProducesTickets for Tickets {
     }
 
     fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
-        // One which may not be taken up has expired when it is made.
-        let expires = if (self.allowed)() {
-            now() + u64::from(self.lifetime)
-        } else {
-            0
-        };
-        let sealed = [&expires.to_be_bytes()[..], &self.kept.wrap(plain)].concat();
-        self.keys.seal(sealed)
+        let allowed = (self.allowed)();
+        self.keys.ticket(&self.kept, plain, self.lifetime, allowed)
     }
 
     fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
-        let plain = self.keys.open(ticket)?;
-        let (expires, rest) = plain.split_first_chunk::<8>()?;
-        (u64::from_be_bytes(*expires) > now())
-            .then(|| self.kept.open(rest))
-            .flatten()
+        // What a line with `allow-0rtt` which has these keys gave out is
+        // kept, sealed with them.
+        self.keys.session(&self.kept, ticket).or_else(|| {
+            let kept = self.sessions.peek(ticket)?;
+            self.keys.session(&self.kept, &kept)
+        })
     }
 }
 
@@ -591,6 +638,7 @@ mod tests {
             kept: kept(context),
             allowed: Arc::new(|| true),
             early_age: None,
+            sealed: None,
             last: None,
         }
     }
@@ -599,6 +647,7 @@ mod tests {
     fn a_ticket_after_a_verification_error_is_given_but_not_taken() {
         let tickets = Tickets {
             keys: Arc::new(TicketKeys::random().expect("keys")),
+            sessions: Arc::new(Sessions::new(3, 0)),
             kept: kept(1),
             lifetime: 300,
             allowed: Arc::new(|| false),
@@ -622,6 +671,42 @@ mod tests {
         drop(last);
         assert_eq!(view(&sessions, 1).get(&[1]), Some(session("", 1)));
         assert_eq!(view(&sessions, 1).get(&[2]), None);
+    }
+
+    #[test]
+    fn lines_with_and_without_early_data_share_their_keys() {
+        let lines: Vec<Vec<u8>> = (1..=3_u8).map(|i| vec![i; 48]).collect();
+        let keys = Arc::new(TicketKeys::from_file(&lines).expect("keys"));
+        let sessions = Arc::new(Sessions::new(3, 0));
+        let early = View {
+            sealed: Some(keys.clone()),
+            ..view(&sessions, 1)
+        };
+        let plain = Tickets {
+            keys: keys.clone(),
+            sessions: sessions.clone(),
+            kept: kept(1),
+            lifetime: 300,
+            allowed: Arc::new(|| true),
+        };
+        // As rustls encodes one: the time it was made and the age's offset last.
+        let made = [&session("", 1)[..], &[7; 12]].concat();
+        let ticket = plain.encrypt(&made).expect("ticket");
+        let taken = early.take(&ticket).expect("taken");
+        assert_eq!(taken[taken.len() - 12..taken.len() - 4], [0; 8]);
+        assert!(early.put(vec![1], made.clone()));
+        assert_eq!(plain.decrypt(&[1]), Some(made.clone()));
+        assert_eq!(early.get(&[1]), Some(made));
+        // Neither other keys nor these, once theirs has gone, open it.
+        let other = View {
+            sealed: Some(Arc::new(TicketKeys::random().expect("keys"))),
+            ..view(&sessions, 1)
+        };
+        assert_eq!(other.get(&[1]), None);
+        assert_eq!(view(&sessions, 1).get(&[1]), None);
+        assert!(keys.rotate(&[8; 48]) && keys.rotate(&[9; 48]));
+        assert_eq!(early.get(&[1]), None);
+        assert_eq!(plain.decrypt(&[1]), None);
     }
 
     #[test]
@@ -707,6 +792,7 @@ mod tests {
         assert_eq!(keys.lines(), lines[1..]);
         let tickets = |context: u8, keys: &Arc<TicketKeys>| Tickets {
             keys: keys.clone(),
+            sessions: Arc::new(Sessions::new(3, 0)),
             kept: kept(context),
             lifetime: 60,
             allowed: Arc::new(|| true),

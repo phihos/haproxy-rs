@@ -11,6 +11,8 @@ use crate::x509::{Time, unix_time};
 
 const REASON: &[u8] = &[0x55, 0x1d, 21];
 const DELTA: &[u8] = &[0x55, 0x1d, 27];
+/// `crlNumber`
+const NUMBER: &[u8] = &[0x55, 0x1d, 0x14];
 const ISSUING_POINT: &[u8] = &[0x55, 0x1d, 28];
 const CERTIFICATE_ISSUER: &[u8] = &[0x55, 0x1d, 29];
 const AUTHORITY_KEY_ID: &[u8] = &[0x55, 0x1d, 35];
@@ -37,6 +39,31 @@ struct Entry {
     removed: bool,
     /// Of `certificateIssuer`, which holds until the next one.
     issuers: Option<Vec<Vec<u8>>>,
+}
+
+/// What a list is told from others by in the context of a session: its issuer
+/// as it is encoded, and the content of its number, if it has just one which
+/// can be read.
+pub fn identity(list: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut list = Der::new(list).enter(der::SEQUENCE).ok()?;
+    let mut tbs = list.enter(der::SEQUENCE).ok()?;
+    tbs.optional(der::INTEGER).ok()?;
+    tbs.expect(der::SEQUENCE).ok()?;
+    let issuer = tbs.expect(der::SEQUENCE).ok()?.whole.to_vec();
+    tbs.any().ok()?;
+    if matches!(tbs.peek(), Some(der::UTC_TIME | der::GENERALIZED_TIME)) {
+        tbs.any().ok()?;
+    }
+    tbs.optional(der::SEQUENCE).ok()?;
+    let number = tbs.optional(context(0)).ok()?.and_then(|wrapper| {
+        let list = Der::new(wrapper.content).expect(der::SEQUENCE).ok()?;
+        let extensions = extensions(list.content).ok()?;
+        let mut found = extensions.iter().filter(|e| e.oid == NUMBER);
+        let only = found.next().filter(|_| found.next().is_none())?;
+        let number = Der::new(only.value).expect(der::INTEGER).ok()?;
+        Some(number.content.to_vec())
+    });
+    Some((issuer, number))
 }
 
 /// A revocation list.

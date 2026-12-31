@@ -4,6 +4,8 @@ another (or the same) line under another name, and what the client and the fetch
 
     resume.py REFERENCE OURS [name-part ...]      # -v prints every case
     resume.py REFERENCE OURS random SEED COUNT    # names and lines drawn anew for the second handshake
+    resume.py REFERENCE OURS rotate [0]           # `set ssl tls-key` between the two, lines with and without
+                                                  # `allow-0rtt`; 0 is `tune.ssl.cachesize 0`
 
     resume.py REFERENCE OURS --quic OPENSSL ...   # the same over QUIC with an `openssl` of 3.5 (openssl35.sh)
 
@@ -46,11 +48,29 @@ def certificates(d):
     leaf("abec", ["a.test", "b.test"], "ec")
     leaf("aonly", ["a.test"])
     leaf("bonly", ["b.test"])
+    ca_files(d)
     with open(os.path.join(d, "signer.pem"), "wb") as out:
         for part in ("root.crt", "root.key"):
             out.write(open(os.path.join(d, part), "rb").read())
     open(os.path.join(d, "keys"), "w").write("".join(
         __import__("base64").b64encode(bytes([i]) * 48).decode() + "\n" for i in (1, 2, 3)))
+
+
+def ca_files(d):
+    """CA files for ssl_ctx_hash_store()."""
+    def read(name):
+        return open(os.path.join(d, name), "rb").read()
+    def write(name, data):
+        open(os.path.join(d, name), "wb").write(data)
+    write("ca-ri.crt", read("root.crt") + read("inter.crt"))
+    write("ca-ir.crt", read("inter.crt") + read("root.crt"))
+    write("ca-riri.crt", read("root.crt") + read("inter.crt") + read("root.crt") + read("inter.crt"))
+
+
+# Lines compared with each other alone, under the group they are in.
+PARTS = {
+    "store": ["ri", "ir", "riri", "r-i", "i-r"],
+}
 
 
 # One line each, compared with "base": what a session of one may do on the other.
@@ -90,6 +110,11 @@ VARIANTS = {
     "multi": "crt {d}/default.pem crt {d}/aonly.pem crt {d}/bonly.pem crt {d}/wild.pem",
     "multistrict": "crt {d}/default.pem crt {d}/ab.pem strict-sni",
     "lifetime": "crt {d}/ab.pem tls-ticket-keys {d}/keys no-alpn",
+    "ri": "crt {d}/ab.pem ca-file {d}/ca-ri.crt verify required",
+    "ir": "crt {d}/ab.pem ca-file {d}/ca-ir.crt verify required",
+    "riri": "crt {d}/ab.pem ca-file {d}/ca-riri.crt verify required",
+    "r-i": "crt {d}/ab.pem ca-file {d}/ca.crt ca-verify-file {d}/inter.crt verify required",
+    "i-r": "crt {d}/ab.pem ca-file {d}/inter.crt ca-verify-file {d}/ca.crt verify required",
 }
 LISTS = {
     "l-plain": ["{d}/ab.pem"],
@@ -214,7 +239,7 @@ def cases():
                         add(version, mode, (line, one_), (line, two), cert=cert, again=True)
         for mode in ("keys", "cache", "own"):
             for v in VARIANTS:
-                if v in ("gen", "genreq", "multi", "lifetime", "early", "earlytwin"):
+                if v in ("gen", "genreq", "multi", "lifetime", "early", "earlytwin") or any(v in p for p in PARTS.values()):
                     continue
                 for a, b in (("base", v), (v, "base"), ("required", v), (v, "required")):
                     cert = any(x.startswith(("req", "optional", "split")) for x in (a, b))
@@ -224,6 +249,16 @@ def cases():
         for a, b in [("early", "early"), ("early", "earlytwin"), ("early", "base"), ("base", "early")]:
             for names in (("a.test", "a.test"), ("a.test", "b.test"), (None, "a.test"), ("a.test", None)):
                 add("-tls1_3", mode, (a, names[0]), (b, names[1]), early=True)
+    for version in ("-tls1_2", "-tls1_3"):
+        for lines in PARTS.values():
+            for a in lines:
+                for b in lines:
+                    add(version, "keys", (a, "a.test"), (b, "a.test"), cert=True)
+    # Sessions of a line with `allow-0rtt` and of one without which share the keys, with and without
+    # early data.
+    for a, b in (("early", "base"), ("base", "early")):
+        for names in (("a.test", "a.test"), ("a.test", "b.test")):
+            add("-tls1_3", "keys", (a, names[0]), (b, names[1]))
     for version2, version in (("-tls1_3", "-tls1_2"), ("-tls1_2", "-tls1_3")):
         for mode in ("own", "keys", "cache"):
             add(version, mode, ("base", "a.test"), ("base", "b.test"), version2=version2)
@@ -248,6 +283,52 @@ def drawn(seed, count):
     return out
 
 
+def rotate(binaries, directory, pki, size):
+    """One session of a line with the keys file, offered again after each new key."""
+    keys = os.path.join(pki, "keys")
+    seen = []
+    for number, binary in enumerate(binaries):
+        ports = dict(zip(("early", "plain"), free_ports(2)))
+        stats = os.path.join(directory, "stats%d" % number)
+        config = ["global", "    stats socket %s level admin" % stats]
+        if size is not None:
+            config.append("    tune.ssl.cachesize %s" % size)
+        config += ["defaults", "    mode http", "    timeout client 3s"]
+        for name, port in ports.items():
+            config += ["frontend " + name, "    bind 127.0.0.1:%d ssl crt %s/ab.pem tls-ticket-keys %s%s"
+                       % (port, pki, keys, " allow-0rtt" if name == "early" else ""),
+                       '    http-request return status 200 content-type text/plain lf-string "%s"' % BODY]
+        path = os.path.join(directory, "rotate%d.cfg" % number)
+        open(path, "w").write("\n".join(config) + "\n")
+        process = subprocess.Popen([binary, "-f", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        atexit.register(process.kill)
+        time.sleep(1.5)
+        results, sessions = [], {}
+        for version in ("-tls1_2", "-tls1_3"):
+            for one_ in ports:
+                sessions[version, one_] = os.path.join(directory, "r%d%s%s" % (number, version, one_))
+                run(ports[one_], version, "a.test", [], session_out=sessions[version, one_])
+        for turn in range(4):
+            if turn:
+                line = __import__("base64").b64encode(bytes([turn + 3]) * 48).decode()
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.connect(stats)
+                    s.sendall(("set ssl tls-key %s %s\n" % (keys, line)).encode())
+                    s.recv(4096)
+            for (version, one_), session in sessions.items():
+                for two, port in ports.items():
+                    b = run(port, version, "a.test", [], session_in=session)
+                    results.append(("%s %s>%s after %d" % (version[1:], one_, two, turn), b))
+        process.kill()
+        seen.append(results)
+    different = 0
+    for (label_, c), (_, o) in zip(*seen):
+        different += c != o
+        mark = "!!" if o.startswith("Reused") and not c.startswith("Reused") else "  " if c == o else "<>"
+        print("%s %s: C %s | ours %s" % (mark, label_, c.split()[0], o.split()[0]))
+    print("%d cases, %d differ" % (len(seen[0]), different))
+
+
 def main():
     args = sys.argv[1:]
     verbose = "-v" in args
@@ -264,6 +345,8 @@ def main():
     for name, lines in LISTS.items():
         open(os.path.join(pki, name), "w").write("".join(l.format(d=pki) + "\n" for l in lines))
     open(os.path.join(directory, "early"), "w").write("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if wanted[:1] == ["rotate"]:
+        return rotate([reference, ours], directory, pki, wanted[1] if wanted[1:] else None)
     proxies = [Proxy(reference, directory, pki, "reference"), Proxy(ours, directory, pki, "ours")]
     for number, proxy in enumerate(proxies):
         proxy.number = number

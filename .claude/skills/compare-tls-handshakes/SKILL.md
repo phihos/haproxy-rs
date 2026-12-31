@@ -97,9 +97,13 @@ python3 -B $s/resume.py ../upstream/ref/haproxy target/debug/haproxy --quic /tmp
 - OpenSSL resumes under any server name: the context of the certificate (`ssl_set_session_id_context()`) and the
   ticket keys, those of the bind line's `SSL_CTX` or of `tls-ticket-keys`, decide. TLS 1.2 then reports the name of
   the first handshake (`ssl_fc_sni`).
+- `resume.py REF OURS rotate [0]` offers sessions again after each `set ssl tls-key`.
 - What still differs, ours being the one which makes a full handshake: a line which would choose another suite for
-  the hello than the session's, such as one with other `ciphers` (TLS 1.2; rustls chooses first and asks then), and lines with and without `allow-0rtt` which share a
-  `tls-ticket-keys` file (ours keeps the sessions of early lines in the cache).
+  the hello than the session's, such as one with other `ciphers` (TLS 1.2; rustls chooses first and asks then).
+- rustls takes early data only with sessions kept in the cache: a line with `allow-0rtt` keeps them there sealed with
+  its ticket keys, so that they stand for C's tickets (`server/resume.rs`).
+- rustls does not acknowledge a server name which is an address, so a client keeps none with its session and
+  `s_client` sends early data under another name, which it refuses to do with C: not a fault of the second handshake.
 - HAProxy as a client offers no session under another server name than its own: to try that, use `s_client` (also
   `-quic` of 3.5). Over QUIC, `s_client` waits for the server's idle timeout, so keep `timeout client` short, and take
   UDP ports by UDP: a port free for TCP may be in use.
