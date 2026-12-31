@@ -266,6 +266,10 @@ CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN k
   layer, copies, kernel), `calls` (system calls and record sizes) and `copies` (who calls memcpy, by gdb). `valgrind`
   runs no AVX-512, which both AES-GCMs use; `perf` does work after `apt-get install linux-tools-generic`, with
   `-e cpu-clock` (no PMU). The kernel's share moves by 100 us a MB between runs: compare the user-space parts.
+- `scripts/records.py BINARY` lists the record lengths a client gets; `scripts/late.py BINARY` when the pieces of a
+  message which pauses arrive. The second is where a `MSG_MORE` which is lost shows (`CO_SFL_MSG_MORE` goes through the
+  reference's TLS layer to `send()`), and with it a segment and a wake-up for every record of a download; under kTLS the
+  record sizes show it too.
 - What the ciphers cost alone, seal of 16 kB, MB/s on this machine (Sapphire Rapids), OpenSSL 3.5 and graviola 0.4.6:
   AES-128-GCM 13.0k and 10.8k, AES-256-GCM 11.1k and 9.1k; without VAES/AVX-512 5.1k/4.6k and 4.4k/3.8k;
   ChaCha20-Poly1305 2.9k and 1.0k (without AVX-512 1.6k). RustCrypto's `chacha20poly1305` 0.11 does 1.0k too.
