@@ -94,6 +94,17 @@ alternation. What makes ours differ is the order of accepts and polls: `strace -
 trace=epoll_wait,accept4,close,recvfrom,sendto`, and look for an `accept4` which succeeds while an older descriptor is
 open and no `epoll_wait` came in between. A count of turns (`tune.maxaccept`) belongs to one wake, not to the task.
 
+`scripts/accept_rules.py BINARY` (deterministic; diff two runs, and C's two runs for what is random in it) holds,
+drops and repeats connections against `tcp-request connection` and `session` rules, `maxconn` and PROXY headers, and
+prints what clients, log, table and counters saw.
+
+C's listener callback runs inside the poller loop, before any tasklet: within one poll a new connection is accepted,
+and its rules run, before an old one ends, whichever event came first. Ours keeps that with `behind_what_is_ready()`
+where a session ends. To learn which lock a thread spins on (`sched_yield` in `strace -c`, which `strace -k` cannot
+unwind): a file `x.gdb` with `catch syscall sched_yield`, `commands`, `bt 8`, `continue`, `end`, `run -db -f a.cfg`,
+and `gdb -batch -x x.gdb BINARY`. A `BINARY` which is a shell script around `strace` leaves haproxy running when the
+script's `kill` comes: look with `pgrep -af` afterwards.
+
 `scripts/newconn.py ROUNDS NAME=BINARY...` (under `quiet.sh`) gives new connections a second, CPU per connection and
 the p50 and p99 of a light client beside them, in the clear and with TLS.
 

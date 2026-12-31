@@ -1385,4 +1385,25 @@ mod tests {
         );
         assert_eq!(spread_deadline(now, Some(later)), None);
     }
+
+    #[tokio::test]
+    async fn an_ended_connection_lets_the_ready_tasks_go_first() {
+        let order = Rc::new(RefCell::new(Vec::new()));
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let seen = order.clone();
+                let ending = tokio::task::spawn_local(async move {
+                    behind_what_is_ready().await;
+                    seen.borrow_mut().push("ended");
+                });
+                let seen = order.clone();
+                let accepting = tokio::task::spawn_local(async move {
+                    seen.borrow_mut().push("accepted");
+                });
+                let (a, b) = (ending.await, accepting.await);
+                assert!(a.is_ok() && b.is_ok());
+            })
+            .await;
+        assert_eq!(*order.borrow(), ["accepted", "ended"]);
+    }
 }
