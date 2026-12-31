@@ -12,8 +12,13 @@ use super::phases::Intercept;
 /// The answer to a request for the frontend's monitor URI: `200`, or `503`
 /// when a `monitor fail` condition holds.
 pub(super) fn check<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
+    // Few frontends have a monitor: the others take no count of the shared state.
+    let at = stream.session.frontend;
+    if stream.shared.proxies[at].monitor.uri.is_none() {
+        return Ok(());
+    }
     let shared = stream.shared.clone();
-    let frontend: &Proxy = &shared.proxies[stream.session.frontend];
+    let frontend: &Proxy = &shared.proxies[at];
     let Some(wanted) = frontend.monitor.uri.as_deref() else {
         return Ok(());
     };
