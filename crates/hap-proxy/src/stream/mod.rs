@@ -235,6 +235,9 @@ pub struct Stream<'a> {
     pub(crate) max_retries: Option<u32>,
     /// `disable-l7-retry`
     pub(crate) no_l7_retry: bool,
+    /// The request was not whole at what C has as its first write, unless it has to wait in a queue for
+    /// its server: `no_l7_retry` is set for this alone.
+    pub(crate) read_late: bool,
     /// `set-bc-mark` and `set-bc-tos`, for the connection to come.
     pub(crate) bc_mark: Option<u32>,
     pub(crate) bc_tos: Option<u8>,
@@ -397,6 +400,7 @@ impl<'a> Stream<'a> {
             lua_signal: None,
             max_retries: None,
             no_l7_retry: false,
+            read_late: false,
             bc_mark: None,
             bc_tos: None,
             kill: Arc::default(),

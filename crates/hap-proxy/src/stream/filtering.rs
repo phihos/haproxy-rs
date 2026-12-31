@@ -9,7 +9,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
 use super::Stream;
-use super::client::{Client, Request};
+use super::client::{Client, Request, Response as _};
 use super::phases::{self, Intercept, Woken};
 use crate::filters::{self, Facts, Failed, Step, Which};
 use crate::log;
@@ -306,6 +306,12 @@ async fn look_again<C: Client>(
     }
     stream.record.bytes_in += log::payload(&more);
     stream.body_sizes[0] = client.split().0.body_size();
+    // C writes to a server which is there at once before it reads this, and keeps for a retry only what
+    // is whole by then. What the filters make of both reads still goes out as one.
+    // C: sc_conn_send
+    if (!more.is_empty() || more.eom()) && !client.split().1.multiplexed() && !stream.no_l7_retry {
+        (stream.no_l7_retry, stream.read_late) = (true, true);
+    }
     // What came in is followed by one more look, at the wake which the writing of it makes. With
     // nothing read there is no look: nothing has happened to the channel.
     // An end which comes by itself has happened to it too.

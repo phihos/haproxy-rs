@@ -589,6 +589,10 @@ impl Stream<'_> {
             &mut self.record.backend_queue
         };
         *position += waited.passed;
+        // The request has been read in full by the time a server is there to be written to.
+        if std::mem::take(&mut self.read_late) {
+            self.no_l7_retry = false;
+        }
         match waited.end {
             End::Slot(slot, server) => {
                 self.slot = Some(slot);
