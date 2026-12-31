@@ -83,6 +83,20 @@ you start is haproxy's, so killing it ends the run), send one request per case a
 `bind`, `listen` and `connect` in the trace say whose descriptor it is. Ports which another run may also use get a
 second listener (`SO_REUSEPORT`) without an error, and half of the answers are then the other one's.
 
+## A client which comes back at once
+
+`scripts/reconnect.py BINARY` asks each new connection what it was counted with, right after the client closed the one
+before (`fe_conn` at accept and at the request, `dst_conn`, `conn_cur`, `maxconn` of 1), per protocol and `nbthread`.
+C accepts inside the loop which polls, before it has ended anything: at `tcp-request connection` it says 2 about as
+often as not, in `mode tcp` at the data too, and only an HTTP request of one thread always says 1. Run the reference
+beside yours and compare rates; with four threads they move with the load (2 % to 25 %), so take several turns in
+alternation. What makes ours differ is the order of accepts and polls: `strace -f -s 120 -e
+trace=epoll_wait,accept4,close,recvfrom,sendto`, and look for an `accept4` which succeeds while an older descriptor is
+open and no `epoll_wait` came in between. A count of turns (`tune.maxaccept`) belongs to one wake, not to the task.
+
+`scripts/newconn.py ROUNDS NAME=BINARY...` (under `quiet.sh`) gives new connections a second, CPU per connection and
+the p50 and p99 of a light client beside them, in the clear and with TLS.
+
 ## Timers
 
 Every timer comes from `runtime::timer`, never from `tokio::time` (a unit test sees to it). C rings at the millisecond
