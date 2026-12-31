@@ -1198,6 +1198,10 @@ between two runs of one binary: compare two runs of C first.
   times `cpu`, and count the calls of one burst in a `--strace` (and once with the `trace=` filter taken out, for
   `epoll_ctl`, `futex` and `connect`): in December 2026 both proxies made the same reads, writes and `epoll_wait` calls
   but one look at the kept server connection (HTTP/2 client), and the gap was CPU.
+  A late `first` with a normal CPU time is a hop between tasks: C's stream writes to its client itself (`h2_snd_buf`
+  calls `h2_send`), and so does ours where the connection has one stream (`Conn::write_now`). Compare a change with what
+  it replaces in one `--profile quick` build behind an environment switch (a quick build takes 1.2 to 1.4 times the
+  CPU of the shipped one), and see that `icount.py ... h2 ir` does not go up.
   `--strace DIR`, then `scripts/burstorder.py DIR/LABEL.PROTO.strace` shows the reads and
   writes of one burst round by round. Read `cpu` first: a burst's `p50` follows it, and `user`/`sys` say whether it is
   writes or our own work. The turns of `stream/turns.rs` are not what an HTTP/2 burst waits for (switched off, same p50,
