@@ -4,7 +4,7 @@ use hap_core::msg;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use hap_cache::{Position, Shown};
+use hap_cache::{Cache, Position, Shown};
 use hap_config::bind::AccessLevel;
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply};
@@ -16,56 +16,84 @@ pub(super) const COMMANDS: &[Command] = &[Command::new(
     show,
 )];
 
-/// The entries of one part of an answer.
-const BATCH: usize = 128;
-
-fn entry(out: &mut String, address: usize, shown: &Shown) {
-    let _ = write!(out, "{address:#x} hash:{} vary:0x", shown.hash);
+fn entry(out: &mut Vec<u8>, address: usize, shown: &Shown) {
+    let mut line = format!("{address:#x} hash:{} vary:0x", shown.hash);
     for byte in shown.secondary {
-        let _ = write!(out, "{byte:02x}");
+        let _ = write!(line, "{byte:02x}");
     }
     let kind = if shown.hints { "hints" } else { "full" };
     let _ = writeln!(
-        out,
+        line,
         " type:{kind} size:{} ({} blocks), refcount:{}, expire:{}",
         shown.size, shown.blocks, shown.holds, shown.expire
     );
+    out.extend_from_slice(line.as_bytes());
+}
+
+/// Where the listing is.
+#[derive(Default)]
+struct Listing {
+    cache: usize,
+    /// Behind the header of that cache, the entry to go on with.
+    from: Option<Position>,
+}
+
+impl Listing {
+    /// Fills a buffer of `size` bytes, and says whether more follows. C gives way when a line does not
+    /// fit: an entry's line is lost then, as it has moved past it already. A header's is not, but C
+    /// goes on with the cache it listed last, the whole of it once more.
+    fn fill(&mut self, caches: &[Arc<Cache>], size: usize, out: &mut Vec<u8>) -> bool {
+        let now = epoch_seconds() as u32;
+        let mut line = Vec::new();
+        while let Some(cache) = caches.get(self.cache) {
+            // Addresses only tell things apart.
+            let address = Arc::as_ptr(cache).addr();
+            line.clear();
+            let from = match self.from {
+                Some(from) => from,
+                None => {
+                    line.extend(msg!("{}: ", format!("{address:#x}")));
+                    line.extend_from_slice(cache.name());
+                    let rest = format!(
+                        " (shctx:{:#x}, available blocks:{})\n",
+                        address - 64,
+                        cache.available()
+                    );
+                    line.extend_from_slice(rest.as_bytes());
+                    // Not even an empty buffer takes it: said once, not for ever.
+                    if out.len() + line.len() > size && !out.is_empty() {
+                        self.cache = self.cache.saturating_sub(1);
+                        return true;
+                    }
+                    out.extend_from_slice(&line);
+                    line.clear();
+                    Position::default()
+                }
+            };
+            let (shown, next) = cache.show(from, 1, now);
+            self.from = next;
+            if next.is_none() {
+                self.cache += 1;
+            }
+            if let Some(one) = shown.first() {
+                let row = usize::try_from(one.id).unwrap_or_default();
+                entry(&mut line, address + 64 * row, one);
+                if out.len() + line.len() > size {
+                    return self.cache < caches.len();
+                }
+                out.extend_from_slice(&line);
+            }
+        }
+        false
+    }
 }
 
 fn show(client: &mut Client, _: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let caches: Vec<_> = client.shared.caches.all().cloned().collect();
-    if caches.is_empty() {
-        return Ok(Reply::Output(Vec::new()));
-    }
-    let mut at = 0;
-    let mut from: Option<Position> = None;
+    let size = usize::try_from(client.shared.global.tune.bufsize).unwrap_or_default();
+    let mut listing = Listing::default();
     Ok(Reply::Dump(Dump::new(move |out| {
-        let Some(cache) = caches.get(at) else {
-            return false;
-        };
-        // Addresses only tell things apart.
-        let address = Arc::as_ptr(cache).addr();
-        let mut text = String::new();
-        let start = from.unwrap_or_default();
-        if from.is_none() {
-            out.extend(msg!("{}: ", format!("{address:#x}")));
-            out.extend_from_slice(cache.name());
-            let _ = writeln!(
-                text,
-                " (shctx:{:#x}, available blocks:{})",
-                address - 64,
-                cache.available()
-            );
-        }
-        let (shown, next) = cache.show(start, BATCH, epoch_seconds() as u32);
-        for one in &shown {
-            let row = usize::try_from(one.id).unwrap_or_default();
-            entry(&mut text, address + 64 * row, one);
-        }
-        out.extend_from_slice(text.as_bytes());
-        from = next;
-        at += usize::from(from.is_none());
-        at < caches.len()
+        listing.fill(&caches, size, out)
     })))
 }
