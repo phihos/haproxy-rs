@@ -1,5 +1,5 @@
 title = "TLS sessions: lines with and without allow-0rtt, and what the context of a session is made of"
-status = "ready"
+status = "active"
 priority = 14
 depends_on = ["tls-resume-name"]
 touches = ["crates/hap-tls/src/server/"]
