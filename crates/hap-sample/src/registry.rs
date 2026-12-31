@@ -297,7 +297,13 @@ pub fn args_from_values(
         let Some(kind) = kind else {
             return fault(b"Last argument expected");
         };
+        let room = match &value {
+            Arg::Str(text) => text.len() as u64 + 1,
+            _ => 0,
+        };
+        // A string argument keeps what is after a NUL, as C's buffer does; a name is read up to it.
         let text = match &value {
+            Arg::Str(text) if kind == ArgType::Str => Some(text.clone()),
             Arg::Str(text) => {
                 let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
                 Some(text[..end].to_vec())
@@ -309,24 +315,30 @@ pub fn args_from_values(
             (ArgType::Sint | ArgType::Time | ArgType::Size, Some(_)) => {
                 return fault(b"integer expected");
             }
-            (ArgType::Mask4, None) => Arg::Ipv4(len_to_mask4(value_of(&value))),
+            // C: len2mask4() and len2mask6() take an int.
+            (ArgType::Mask4, None) => Arg::Ipv4(len_to_mask4(i64::from(value_of(&value) as i32))),
             (ArgType::Mask4, Some(text)) => match ip::parse_mask4(&text) {
                 Some(mask) => Arg::Ipv4(mask),
                 None => return fault(b"invalid IPv4 mask"),
             },
-            (ArgType::Mask6, None) => Arg::Ipv6(len_to_mask6(value_of(&value))),
+            (ArgType::Mask6, None) => Arg::Ipv6(len_to_mask6(i64::from(value_of(&value) as i32))),
             (ArgType::Mask6, Some(text)) => match ip::parse_mask6(&text) {
                 Some(mask) => Arg::Ipv6(mask),
                 None => return fault(b"invalid IPv6 mask"),
             },
-            // C refuses the addresses which are valid, and keeps what it has of the others.
+            // C refuses the addresses which are valid. Of the others it keeps what the place held, which is
+            // that of a string: the room of its buffer, one more than the length. The rest of an IPv6
+            // address is a pointer there, and zeros here.
             (ArgType::Ipv4, Some(text)) => match ip::parse_ipv4(&text) {
                 Some(_) => return fault(b"invalid IPv4 address"),
-                None => Arg::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
+                None => {
+                    let [a, b, c, d, ..] = room.to_le_bytes();
+                    Arg::Ipv4([a, b, c, d].into())
+                }
             },
             (ArgType::Ipv6, Some(text)) => match ip::parse_ipv6(&text) {
                 Some(_) => return fault(b"invalid IPv6 address"),
-                None => Arg::Ipv6(std::net::Ipv6Addr::UNSPECIFIED),
+                None => Arg::Ipv6((u128::from(room.swap_bytes()) << 64).into()),
             },
             (ArgType::Str, None) => return fault(b"unable to duplicate string arg"),
             (
@@ -433,6 +445,21 @@ mod tests {
         assert_eq!(fetch.raw, b"lua.\xea");
         assert!(keywords.find_conv(b"lua.\xe9").is_some());
         assert!(keywords.find_fetch(b"lua.\xeb").is_none());
+    }
+
+    #[test]
+    fn what_scripts_give_is_taken_as_c_takes_it() {
+        let spec = find_conv(b"iif").expect("iif").args;
+        let text = |t: &[u8]| Arg::Str(t.to_vec());
+        let list = convert(spec, &[text(b"\0x"), text(b"b")]).expect("strings");
+        assert!(matches!(&list[..], [Arg::Str(a), _] if a == b"\0x"));
+        let spec = find_fetch(b"ipv4").expect("ipv4").args;
+        let list = convert(spec, &[text(b"58")]).expect("no address");
+        assert!(matches!(list[..], [Arg::Ipv4(a)] if a.octets() == [3, 0, 0, 0]));
+        assert!(convert(spec, &[text(b"1.2.3.4\0")]).is_err());
+        let spec = find_conv(b"ipmask").expect("ipmask").args;
+        let list = convert(spec, &[Arg::Sint((1 << 32) + 8)]).expect("cut to an int");
+        assert!(matches!(list[..], [Arg::Ipv4(a)] if a.octets() == [255, 0, 0, 0]));
     }
 
     #[test]

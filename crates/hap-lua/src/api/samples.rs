@@ -176,8 +176,11 @@ fn arguments(
             backend: own.backend,
         });
         env.bufsize = txn.sample().map_or(16384, |c| c.bufsize());
-        check(&mut args, &mut env)
-            .map_err(|e| bare_error(lua, &[&b"error in arguments: "[..], &e].concat()))?;
+        check(&mut args, &mut env).map_err(|e| {
+            // C: the message is a string of its functions, which ends at a NUL.
+            let e = e.split(|&c| c == 0).next().unwrap_or_default();
+            bare_error(lua, &[&b"error in arguments: "[..], e].concat())
+        })?;
         if let Some(keyword) = env.unanswered.first() {
             return Err(lua.error_from_host(not_served(keyword)));
         }

@@ -4,6 +4,7 @@
 
 use crate::args::{Arg, ArgType, ArgType as A, Args, NONE, Spec};
 use crate::context::{ConnInfo, Context, Entity, Mux, Names, ProxyValue};
+use crate::conv::c_str;
 use crate::expr::ParseEnv;
 use crate::fetch::debug::debug_str;
 use crate::place::{use_, use_ as U};
@@ -221,13 +222,15 @@ fn check_tlv(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
         ("NETNS", 0x30),
     ];
     let text = args.str_at(0).unwrap_or_default().to_vec();
+    // A number, and what is said, end at a NUL; a name is compared whole.
     let named = NAMES
         .iter()
         .find(|(name, _)| text.eq_ignore_ascii_case(name.as_bytes()));
     let kind = match named {
         Some(&(_, kind)) => kind,
         None => {
-            let (value, used) = strtol(&text, 0);
+            let text = c_str(&text);
+            let (value, used) = strtol(text, 0);
             let shown = &text;
             if used < text.len() {
                 return Err(msg!("Could not convert type '{}'", shown));

@@ -119,7 +119,7 @@ fn capture_res(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 /// The time units of `date` and `http_date`, as fractions of a second.
 pub(crate) fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     if let Some(unit) = args.str_at(1) {
-        let per_second = match unit {
+        let per_second = match super::c_str(unit) {
             b"s" => 1,
             b"ms" => 1000,
             b"us" => 1_000_000,
@@ -162,7 +162,7 @@ fn date(_: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 /// The preferred language of an `Accept-Language` value among those listed,
 /// separated by `;`.
 fn language(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
-    let list = args.str_at(0).unwrap_or_default();
+    let list = super::c_str(args.str_at(0).unwrap_or_default());
     let value = smp.data.bytes();
     let at = |i: usize| value.get(i).copied().unwrap_or(0);
     let skip = |mut i: usize| {
@@ -256,7 +256,7 @@ fn url_dec(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn check_url_enc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    match args.str_at(0).unwrap_or_default() {
+    match super::c_str(args.str_at(0).unwrap_or_default()) {
         b"" | b"query" => {
             *args = vec![Arg::Sint(0)];
             Ok(())

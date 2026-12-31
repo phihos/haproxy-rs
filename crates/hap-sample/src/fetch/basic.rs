@@ -4,6 +4,7 @@
 use crate::acl::{Condition, Term, Test};
 use crate::args::{Arg, ArgType, Args, NONE, Spec};
 use crate::context::Context;
+use crate::conv::c_str;
 use crate::conv::{check_date_unit, variable_arg};
 use crate::expr::ParseEnv;
 use crate::place::use_;
@@ -232,7 +233,7 @@ fn const_str(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 fn check_bool(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let word = args.str_at(0).unwrap_or_default();
+    let word = c_str(args.str_at(0).unwrap_or_default());
     let value = if word.eq_ignore_ascii_case(b"true") || word == b"1" {
         1
     } else if word.eq_ignore_ascii_case(b"false") || word == b"0" {
@@ -271,7 +272,7 @@ fn const_ipv6(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 fn check_bin(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let text = args.str_at(0).unwrap_or_default();
+    let text = c_str(args.str_at(0).unwrap_or_default());
     // C takes the empty result for a failure without a message.
     if text.is_empty() {
         return Err("(null)".into());

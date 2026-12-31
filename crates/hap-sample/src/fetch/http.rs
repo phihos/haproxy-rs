@@ -443,6 +443,7 @@ fn url_param(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let delim = args
         .str_at(1)
         .and_then(|d| d.first().copied())
+        .filter(|&c| c != 0)
         .unwrap_or(b'?');
     let insensitive = args.str_at(2).and_then(|d| d.first().copied()) == Some(b'i');
     let start = match smp.cursor {

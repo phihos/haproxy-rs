@@ -491,7 +491,7 @@ fn be_sort(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
 }
 
 fn check_has_ctl(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let value = match text(args, 0) {
+    let value = match super::c_str(text(args, 0)) {
         b"" => &b"0x1FFFFFDFF"[..],
         b"any" => b"0x1FFFFFFFF",
         b"http" => b"0x2401",
@@ -770,7 +770,7 @@ fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     };
     if delim.len() == 4 && delim.starts_with(b"0x") {
         let (value, used) = strtol(delim, 0);
-        if used == delim.len() {
+        if used == super::c_str(delim).len() {
             args[1] = Arg::Str(vec![value as u8]);
             return Ok(());
         }

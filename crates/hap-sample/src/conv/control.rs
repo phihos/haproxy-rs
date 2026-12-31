@@ -36,7 +36,7 @@ pub(super) const TABLE: &[Conv] = &[
 /// Leaves the prefix and the name of the sink.
 fn check_debug(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     let prefix = args.str_at(0).unwrap_or_default().to_vec();
-    let sink = args.str_at(1).unwrap_or(b"buf0").to_vec();
+    let sink = super::c_str(args.str_at(1).unwrap_or(b"buf0")).to_vec();
     env.sinks.push((sink.clone(), env.line));
     *args = vec![Arg::Str(prefix), Arg::Str(sink)];
     Ok(())
@@ -81,7 +81,7 @@ const CONDITIONS: [&str; 7] = [
 /// Turns `([!]<condition>[,<acl>])` into the negation, the number of the
 /// condition and the ACL.
 fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let word = args.str_at(0).unwrap_or_default();
+    let word = super::c_str(args.str_at(0).unwrap_or_default());
     let (negated, word) = match word.strip_prefix(b"!") {
         Some(rest) => (true, rest),
         None => (false, word),
@@ -95,7 +95,8 @@ fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     };
     let mut out = vec![Arg::Sint(negated.into()), Arg::Sint(which as i64)];
     if CONDITIONS[which] == "acl" {
-        let Some(name) = args.str_at(1).filter(|n| !n.is_empty()) else {
+        let name = args.str_at(1).map(super::c_str);
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
             return Err("'acl' selector requires an extra argument with the ACL name".into());
         };
         if env.no_proxy {

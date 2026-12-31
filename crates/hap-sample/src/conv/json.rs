@@ -39,7 +39,7 @@ const UTF8P: i64 = 3;
 const UTF8PS: i64 = 4;
 
 fn check_json(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
-    let kind = match args.str_at(0).unwrap_or_default() {
+    let kind = match super::c_str(args.str_at(0).unwrap_or_default()) {
         b"" | b"ascii" => ASCII,
         b"utf8" => UTF8,
         b"utf8s" => UTF8S,
@@ -156,7 +156,7 @@ fn check_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
     }
     let kind = args.str_at(1).unwrap_or_default();
     if !kind.is_empty() {
-        if kind != b"int" {
+        if super::c_str(kind) != b"int" {
             return Err("output_type only supports \"int\" as argument".into());
         }
         args[1] = Arg::Sint(0);

@@ -47,6 +47,6 @@ pub(crate) const TABLES: &[&[Conv]] = &[
 ];
 
 /// An argument as C's string functions see it: up to a NUL.
-fn c_str(text: &[u8]) -> &[u8] {
+pub(crate) fn c_str(text: &[u8]) -> &[u8] {
     text.split(|&c| c == 0).next().unwrap_or_default()
 }
