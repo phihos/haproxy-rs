@@ -7,12 +7,13 @@ use crate::entry::Entry;
 
 /// The most a chunk holds.
 const CHUNK: usize = 128;
+/// A chunk grows by this much, so that little of it lies empty.
+const STEP: usize = 16;
 
 /// No chunk is empty.
 #[derive(Debug, Default)]
 pub(super) struct Order {
     chunks: Vec<Vec<Arc<Entry>>>,
-    len: usize,
 }
 
 impl Order {
@@ -30,68 +31,33 @@ impl Order {
         (at, place)
     }
 
-    /// Puts in entries which come in the order of their keys, none of which
-    /// is there yet.
-    pub(super) fn merge(&mut self, new: impl ExactSizeIterator<Item = Arc<Entry>>) {
-        if new.len() <= self.len / 8 {
-            new.for_each(|entry| self.insert(entry));
-            return;
-        }
-        // Many at once: all of it is laid out again, in full chunks.
-        self.len += new.len();
-        let old = std::mem::take(&mut self.chunks).into_iter().flatten();
-        let (mut old, mut new) = (old.peekable(), new.peekable());
-        let mut chunk = Vec::new();
-        loop {
-            let first = match (old.peek(), new.peek()) {
-                (Some(a), Some(b)) if *a.key < *b.key => old.next(),
-                (_, Some(_)) => new.next(),
-                (_, None) => old.next(),
-            };
-            let Some(entry) = first else {
-                break;
-            };
-            if chunk.capacity() == 0 {
-                chunk.reserve_exact(CHUNK);
-            }
-            chunk.push(entry);
-            if chunk.len() == CHUNK {
-                self.chunks.push(std::mem::take(&mut chunk));
-            }
-        }
-        if !chunk.is_empty() {
-            chunk.shrink_to_fit();
-            self.chunks.push(chunk);
-        }
-    }
-
-    fn insert(&mut self, entry: Arc<Entry>) {
+    /// Puts in an entry whose key is not there yet.
+    pub(super) fn insert(&mut self, entry: Arc<Entry>) {
         let (at, Err(place)) = self.find(&entry.key) else {
             return;
         };
-        self.len += 1;
-        let Some(chunk) = self.chunks.get_mut(at) else {
-            self.chunks.push(vec![entry]);
-            return;
-        };
-        if chunk.len() < CHUNK {
-            chunk.insert(place, entry);
-            return;
+        let last = at + 1 == self.chunks.len();
+        match self.chunks.get_mut(at) {
+            Some(chunk) if chunk.len() < CHUNK => put(chunk, place, entry),
+            // Keys which come in order leave full chunks behind.
+            Some(_) if last && place == CHUNK => self.chunks.push(vec![entry]),
+            Some(chunk) => {
+                let mut rest = chunk.split_off(CHUNK / 2);
+                chunk.shrink_to(CHUNK / 2);
+                match place.checked_sub(CHUNK / 2) {
+                    Some(place) => put(&mut rest, place, entry),
+                    None => put(chunk, place, entry),
+                }
+                self.chunks.insert(at + 1, rest);
+            }
+            None => self.chunks.push(vec![entry]),
         }
-        let mut rest = chunk.split_off(CHUNK / 2);
-        chunk.shrink_to(CHUNK / 2);
-        match place.checked_sub(CHUNK / 2) {
-            Some(place) => rest.insert(place, entry),
-            None => chunk.insert(place, entry),
-        }
-        self.chunks.insert(at + 1, rest);
     }
 
     pub(super) fn remove(&mut self, key: &[u8]) {
         let (at, Ok(place)) = self.find(key) else {
             return;
         };
-        self.len -= 1;
         let chunk = &mut self.chunks[at];
         chunk.remove(place);
         let left = chunk.len();
@@ -130,24 +96,11 @@ impl Order {
         let rest = chunks.get(1..).unwrap_or_default();
         first.into_iter().flatten().chain(rest.iter().flatten())
     }
+}
 
-    /// Drops those which `keep` says no to, asked in the order of the keys.
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&Arc<Entry>) -> bool) {
-        let mut len = 0;
-        self.chunks.retain_mut(|chunk| {
-            chunk.retain(&mut keep);
-            len += chunk.len();
-            !chunk.is_empty()
-        });
-        self.len = len;
-        // What stays may lie one to a chunk: then all of it is laid out anew.
-        if len < self.chunks.len() * CHUNK / 4 {
-            let all: Vec<Arc<Entry>> = std::mem::take(&mut self.chunks)
-                .into_iter()
-                .flatten()
-                .collect();
-            self.len = 0;
-            self.merge(all.into_iter());
-        }
+fn put(chunk: &mut Vec<Arc<Entry>>, place: usize, entry: Arc<Entry>) {
+    if chunk.len() == chunk.capacity() {
+        chunk.reserve_exact(STEP);
     }
+    chunk.insert(place, entry);
 }

@@ -28,10 +28,12 @@ fn does_as_a_btree_map_does() {
         x ^= x << 5;
         x % below
     };
-    for step in 0..200_000u32 {
-        // Keys which share more than the start which sorts them.
-        let key = format!("a key with a long start {:03}", random(3000)).into_bytes();
-        let removing = (step / 20_000) % 2 == 1;
+    // Enough of them for several sets and many chunks.
+    let name = |n: u32| format!("a key with a long start {n:05}").into_bytes();
+    for step in 0..300_000u32 {
+        let key = name(random(6000));
+        // Rounds of filling and emptying, the last one to nothing.
+        let removing = (step / 30_000) % 2 == 1;
         if random(10) < if removing { 8 } else { 3 } {
             let key = map
                 .range(key.clone()..)
@@ -54,25 +56,29 @@ fn does_as_a_btree_map_does() {
             keys.insert(made);
         }
         assert_eq!(keys.get(&key).is_some(), map.contains_key(&key));
+        if random(100) == 0 {
+            keys.order_some(random(40) as usize);
+        }
         if random(700) == 0 {
-            keys.order();
-            let after = map.keys().nth(random(2000) as usize).map(Vec::as_slice);
-            let found = keys.behind(after).map(|e| &e.key[..]);
-            let from = after.map_or(Bound::Unbounded, Bound::Excluded);
-            let wanted = map.range::<[u8], _>((from, Bound::Unbounded));
-            assert!(found.eq(wanted.map(|(k, _)| &k[..])));
+            keys.order_some(usize::MAX);
+            let after = name(random(6000));
+            let found = keys.behind(Some(&after)).map(|e| &e.key[..]).take(300);
+            let from = (Bound::Excluded(&after[..]), Bound::Unbounded);
+            let wanted = map.range::<[u8], _>(from).map(|(k, _)| &k[..]).take(300);
+            assert!(found.eq(wanted));
         }
         for (index, entry) in keys.fresh.iter().enumerate().step_by(97) {
             let at = entry.fresh_at.load(Ordering::Relaxed);
             assert_eq!(at.wrapping_sub(keys.base) as usize, index);
         }
     }
-    keys.order();
-    for end in [&b"0"[..], b"00"] {
-        keys.retain(|entry| entry.key.ends_with(end));
-        map.retain(|key, _| key.ends_with(end));
-        assert_eq!(keys.iter().count(), map.len());
-        let found = keys.behind(None).map(|e| &e.key[..]);
-        assert!(found.eq(map.keys().map(Vec::as_slice)));
+    keys.order_some(usize::MAX);
+    assert_eq!(keys.iter().count(), map.len());
+    let found = keys.behind(None).map(|e| &e.key[..]);
+    assert!(found.eq(map.keys().map(Vec::as_slice)));
+    for entry in map.values() {
+        keys.remove(entry);
     }
+    assert_eq!(keys.iter().count(), 0);
+    assert_eq!(keys.behind(None).count(), 0);
 }

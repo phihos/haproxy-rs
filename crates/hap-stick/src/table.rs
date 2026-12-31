@@ -24,6 +24,9 @@ use crate::values::{Data, Layout, Values};
 const BUCKETS: usize = 64;
 /// `STKTABLE_MAX_UPDATES_AT_ONCE`
 const AT_ONCE: usize = 100;
+/// The most entries of a bucket which are put in order, looked at or cleared
+/// while its lock is held: some tenth of a millisecond.
+const HOLD: usize = 100;
 
 /// A place in the queue of expirations: the tick in the upper half, then the
 /// order of queuing.
@@ -468,7 +471,7 @@ impl Table {
     /// The next entry after `after` which `wanted` picks by its values, or
     /// which has expired, so that releasing it removes it as a walk past it
     /// does. As [`Table::walk`], but those passed over are only looked at,
-    /// all of a bucket under one lock.
+    /// some of a bucket under one lock.
     pub fn walk_where(
         self: &Arc<Self>,
         after: Option<&EntryRef>,
@@ -481,13 +484,26 @@ impl Table {
         };
         let expires = self.settings.expire != 0;
         for at in first..BUCKETS {
-            let bucket = self.ordered(at);
-            let found = bucket.keys.behind(key.take()).find(|found| {
-                let expire = found.expire.load(Ordering::Relaxed);
-                expires && tick::is_expired(expire, now) || wanted(&self.values_of(found))
-            });
-            if let Some(found) = found {
-                return Some(EntryRef::hold(self, found));
+            // The last one looked at; it keeps its key if it leaves.
+            let mut passed: Option<Arc<Entry>> = None;
+            let start = key.take();
+            loop {
+                let bucket = self.ordered(at);
+                let from = passed.as_ref().map_or(start, |e| Some(&e.key[..]));
+                let mut seen = 0;
+                let mut last = None;
+                for found in bucket.keys.behind(from).take(HOLD) {
+                    let expire = found.expire.load(Ordering::Relaxed);
+                    if expires && tick::is_expired(expire, now) || wanted(&self.values_of(found)) {
+                        return Some(EntryRef::hold(self, found));
+                    }
+                    seen += 1;
+                    last = Some(found);
+                }
+                if seen < HOLD {
+                    break;
+                }
+                passed = last.cloned();
             }
         }
         None
@@ -495,14 +511,29 @@ impl Table {
 
     /// Bucket `at`, locked for reading, with the keys in it in their order.
     fn ordered(&self, at: usize) -> RwLockReadGuard<'_, Bucket> {
-        let bucket = self.buckets[at].read();
-        if bucket.keys.is_ordered() {
-            return bucket;
+        loop {
+            let bucket = self.buckets[at].read();
+            if bucket.keys.is_ordered() {
+                return bucket;
+            }
+            drop(bucket);
+            self.buckets[at].write().keys.order_some(HOLD);
         }
-        drop(bucket);
-        let mut bucket = self.buckets[at].write();
-        bucket.keys.order();
-        RwLockWriteGuard::downgrade(bucket)
+    }
+
+    /// Does a small part of the ordering which a walk of the whole table has
+    /// ahead of it, from the bucket `from` on, which it moves; true once none
+    /// is left. A caller which gives others their turn between calls this
+    /// first: a walk does the rest as it comes to it.
+    pub fn order_some(&self, from: &mut usize) -> bool {
+        while let Some(bucket) = self.buckets.get(*from) {
+            if !bucket.read().keys.is_ordered() {
+                bucket.write().keys.order_some(HOLD);
+                return false;
+            }
+            *from += 1;
+        }
+        true
     }
 
     fn values_of<'a>(&'a self, entry: &'a Entry) -> Values<'a, RwLockReadGuard<'a, Data>> {
@@ -513,37 +544,44 @@ impl Table {
     }
 
     /// `clear table`: removes each entry which `wanted` picks and nobody
-    /// holds, in one go, bucket by bucket. C looks for a holder of the entry
-    /// after it in its bucket too, and leaves it if that one has one.
+    /// holds, bucket by bucket, in the order of the keys. C looks for a holder
+    /// of the entry after it in its bucket too, and leaves it if that one has
+    /// one.
     pub fn clear_where(
         &self,
         mut wanted: impl FnMut(&Values<'_, RwLockReadGuard<'_, Data>>) -> bool,
     ) {
         let held = |entry: &Entry| entry.refs.load(Ordering::Acquire) != 0;
-        let mut doomed = Vec::new();
-        for bucket in &self.buckets {
-            let mut bucket = bucket.write();
-            bucket.keys.order();
-            let Bucket { keys, queue } = &mut *bucket;
-            doomed.clear();
-            let mut entries = keys.behind(None).peekable();
-            while let Some(entry) = entries.next() {
-                let free = !held(entry) && !entries.peek().is_some_and(|next| held(next));
-                doomed.push(free && wanted(&self.values_of(entry)) && self.forget(entry));
-            }
-            drop(entries);
-            let mut doomed = doomed.iter();
-            let mut removed = 0;
-            keys.retain(|entry| {
-                let go = doomed.next() == Some(&true);
-                if go {
-                    entry.gone.store(true, Ordering::Relaxed);
-                    queue.remove(queued_place(entry));
-                    removed += 1;
+        // Those of one turn and the one behind them.
+        let mut some: Vec<Arc<Entry>> = Vec::with_capacity(HOLD + 1);
+        for at in 0..BUCKETS {
+            let mut passed: Option<Arc<Entry>> = None;
+            loop {
+                drop(self.ordered(at));
+                let mut bucket = self.buckets[at].write();
+                // What came in between, which is little.
+                while !bucket.keys.is_ordered() {
+                    bucket.keys.order_some(HOLD);
                 }
-                !go
-            });
-            self.used.fetch_sub(removed, Ordering::Relaxed);
+                let from = passed.as_ref().map(|e| &e.key[..]);
+                let next = bucket.keys.behind(from).take(HOLD + 1).cloned();
+                some.extend(next);
+                for (i, entry) in some.iter().take(HOLD).enumerate() {
+                    let free = !held(entry) && !some.get(i + 1).is_some_and(|next| held(next));
+                    if free && wanted(&self.values_of(entry)) && self.forget(entry) {
+                        bucket.remove(entry);
+                        self.used.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
+                drop(bucket);
+                let more = some.len() > HOLD;
+                passed = more.then(|| some[HOLD - 1].clone());
+                // Freed with no lock held.
+                some.clear();
+                if !more {
+                    break;
+                }
+            }
         }
     }
 

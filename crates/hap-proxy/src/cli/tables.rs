@@ -686,6 +686,8 @@ struct Walk {
     entries: bool,
     /// The head says that they may not.
     not_dumped: bool,
+    /// How far the keys of the table at `at` have been put in order.
+    ordering: usize,
     action: Action,
     filters: Vec<Filter>,
     size: usize,
@@ -711,6 +713,12 @@ impl Walk {
                 };
                 let table = &found.table;
                 if table.settings().size != 0 {
+                    // C keeps them in order; ours does it now, giving
+                    // others their turn as it goes.
+                    if self.entries && !table.order_some(&mut self.ordering) {
+                        return true;
+                    }
+                    self.ordering = 0;
                     if self.action == Action::Show {
                         out.extend(head(table, self.size, self.not_dumped));
                     }
@@ -788,6 +796,7 @@ fn dump(
         .collect();
     let mut walk = Walk {
         sharding,
+        ordering: 0,
         tables,
         at: 0,
         entry: None,

@@ -3,51 +3,28 @@
 //! walk them in, is only made when something asks for it: finding the place of
 //! a new key among many costs a miss of the cache at each step, and a table
 //! which is never walked never pays it.
+//!
+//! All of it is done under the bucket's lock, so no step grows with the bucket:
+//! the sets which find keys are small ones, and the new keys are put in order a
+//! few at a time.
 
 // The key of an entry, which hashes it, never changes.
 #![allow(clippy::mutable_key_type)]
 
-use std::borrow::Borrow;
-use std::collections::{HashSet, VecDeque};
-use std::hash::{Hash, Hasher};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::entry::Entry;
 use crate::keys::order::Order;
+use crate::keys::parts::{Parts, SPARE};
 
 mod order;
-
-/// Below this, what has been taken is not given back.
-const SPARE: usize = 64;
-
-/// An entry, found by its key.
-#[derive(Debug)]
-struct ByKey(Arc<Entry>);
-
-impl Borrow<[u8]> for ByKey {
-    fn borrow(&self) -> &[u8] {
-        &self.0.key
-    }
-}
-
-impl PartialEq for ByKey {
-    fn eq(&self, other: &ByKey) -> bool {
-        *self.0.key == *other.0.key
-    }
-}
-
-impl Eq for ByKey {}
-
-impl Hash for ByKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (*self.0.key).hash(state);
-    }
-}
+mod parts;
 
 #[derive(Debug, Default)]
 pub(crate) struct Keys {
-    all: HashSet<ByKey>,
+    all: Parts,
     /// Those of `all` which have their place in the order.
     ordered: Order,
     /// Those which have none yet, mostly in the order they came, which is
@@ -59,7 +36,7 @@ pub(crate) struct Keys {
 
 impl Keys {
     pub(crate) fn get(&self, key: &[u8]) -> Option<&Arc<Entry>> {
-        self.all.get(key).map(|found| &found.0)
+        self.all.get(key)
     }
 
     /// Puts in an entry whose key has none.
@@ -68,15 +45,15 @@ impl Keys {
         // in the memory there is.
         let at = self.base.wrapping_add(self.fresh.len() as u32);
         entry.fresh_at.store(at, Ordering::Relaxed);
-        self.all.insert(ByKey(entry.clone()));
+        self.all.insert(entry.clone());
         self.fresh.push_back(entry);
     }
 
     /// Takes out `entry`, which is the one of its key.
     pub(crate) fn remove(&mut self, entry: &Entry) {
-        self.all.remove(&entry.key[..]);
+        self.all.remove(&entry.key);
         if entry.ordered.load(Ordering::Relaxed) {
-            self.ordered.remove(&entry.key[..]);
+            self.ordered.remove(&entry.key);
         } else {
             // The oldest takes its place, so that nothing else is touched
             // when it is the oldest which goes.
@@ -89,16 +66,12 @@ impl Keys {
                     self.fresh[back] = oldest;
                 }
             }
+            self.give_back();
         }
-        self.give_back();
     }
 
     /// Gives back the room of a table which has been much fuller.
     fn give_back(&mut self) {
-        let len = self.all.len();
-        if self.all.capacity() > SPARE && len < self.all.capacity() / 8 {
-            self.all.shrink_to(2 * len);
-        }
         if self.fresh.capacity() > SPARE && self.fresh.len() < self.fresh.capacity() / 8 {
             self.fresh.shrink_to(2 * self.fresh.len());
         }
@@ -106,7 +79,7 @@ impl Keys {
 
     /// All entries, in no order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<Entry>> {
-        self.all.iter().map(|found| &found.0)
+        self.all.iter()
     }
 
     /// Whether all have their place in the order.
@@ -114,51 +87,25 @@ impl Keys {
         self.fresh.is_empty()
     }
 
-    /// Gives the new ones their place.
-    pub(crate) fn order(&mut self) {
-        let mut new: Vec<([u64; 2], Arc<Entry>)> = std::mem::take(&mut self.fresh)
-            .into_iter()
-            .map(|entry| (start_of(&entry.key), entry))
-            .collect();
-        // In order they go in with far fewer misses, and the start of most
-        // keys sorts them without reading the entry again.
-        new.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.key.cmp(&*b.1.key)));
-        self.ordered.merge(new.into_iter().map(|(_, entry)| {
+    /// Gives up to `most` of the new ones their place.
+    pub(crate) fn order_some(&mut self, most: usize) {
+        for _ in 0..most {
+            let Some(entry) = self.fresh.pop_front() else {
+                break;
+            };
+            self.base = self.base.wrapping_add(1);
             entry.ordered.store(true, Ordering::Relaxed);
-            entry
-        }));
+            self.ordered.insert(entry);
+        }
+        self.give_back();
     }
 
     /// The entries behind `after`, all of them without it, in the order of
-    /// their keys. [`Keys::order`] comes first.
+    /// their keys, as far as they have their place in it.
     pub(crate) fn behind(&self, after: Option<&[u8]>) -> impl Iterator<Item = &Arc<Entry>> {
         debug_assert!(self.is_ordered());
         self.ordered.behind(after)
     }
-
-    /// Drops those which `keep` says no to, asked in the order of the keys.
-    /// [`Keys::order`] comes first.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Arc<Entry>) -> bool) {
-        debug_assert!(self.is_ordered());
-        let all = &mut self.all;
-        self.ordered.retain(|entry| {
-            let kept = keep(entry);
-            if !kept {
-                all.remove(&entry.key[..]);
-            }
-            kept
-        });
-        self.give_back();
-    }
-}
-
-/// The first 16 bytes of `key`, to be compared as the key is.
-fn start_of(key: &[u8]) -> [u64; 2] {
-    let mut bytes = [0; 16];
-    let len = key.len().min(bytes.len());
-    bytes[..len].copy_from_slice(&key[..len]);
-    let whole = u128::from_be_bytes(bytes);
-    [(whole >> 64) as u64, whole as u64]
 }
 
 #[cfg(test)]
