@@ -192,6 +192,7 @@ where
             };
             state.resume(&mut coroutine, &mut context, &mut host, true)
         };
+        crate::clock::renew();
         let wrote = !output.is_empty();
         if write_all(writer, &output, limit).await.is_err() {
             break Err(());

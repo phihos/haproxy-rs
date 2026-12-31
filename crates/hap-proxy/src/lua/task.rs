@@ -150,6 +150,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
             };
             state.resume(&mut task, &mut context, &mut host, true)
         };
+        crate::clock::renew();
         let failure: &[u8] = match outcome {
             Outcome::Again(Wake::Now) => {
                 turn().await;

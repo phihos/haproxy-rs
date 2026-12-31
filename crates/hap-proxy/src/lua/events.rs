@@ -483,6 +483,7 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
             };
             state.resume(coroutine, &mut context, &mut host, true)
         };
+        crate::clock::renew();
         let failure: &[u8] = match outcome {
             Outcome::Again(Wake::Now) => {
                 turn().await;

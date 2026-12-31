@@ -236,6 +236,7 @@ impl Service for LuaService {
             };
             state.resume(coroutine, &mut context, &mut host, true)
         };
+        crate::clock::renew();
         stream.lua_contexts()[at] = context;
         if !matches!(outcome, Outcome::Again(_))
             && let Some(coroutine) = self.coroutine.take()

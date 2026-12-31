@@ -33,7 +33,10 @@ fn verifies(user: &User, password: &[u8]) -> bool {
     if user.insecure {
         return same(password, stored);
     }
-    crypt(password, stored).is_some_and(|hash| same(&hash, stored))
+    let hashed = crypt(password, stored);
+    // Some hashes are slow by design: what comes next reads the clock anew.
+    crate::clock::renew();
+    hashed.is_some_and(|hash| same(&hash, stored))
 }
 
 /// The accounts of the page, if `list` names them and it has some.

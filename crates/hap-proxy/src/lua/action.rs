@@ -266,6 +266,8 @@ fn resume(
     }
     let coroutine = call.coroutine.as_mut()?;
     let outcome = state.resume(coroutine, context, host, may_yield);
+    // What the script has taken is not left out of what comes next.
+    crate::clock::renew();
     if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_))
         && let Some(coroutine) = call.coroutine.take()
     {
