@@ -316,6 +316,9 @@ impl Conn {
             || self.phase == Phase::Closed
             || !self.keep_conn
             || self.ids_left() == 0
+            // Part of a record for nobody: the task releases it when it looks, which in C it
+            // has done before another request is here.
+            || self.attached == 0 && self.unread > 0
     }
 
     /// Whether nothing more will come from the application.
