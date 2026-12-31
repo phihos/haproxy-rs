@@ -47,6 +47,8 @@ struct CompressionFilter {
     compressing: bool,
     /// The head has been rewritten: the body passes through here.
     sees_body: bool,
+    /// The head said that no body follows.
+    bodyless: bool,
     /// What the call under way has taken and given.
     taken: u64,
     given: u64,
@@ -69,6 +71,7 @@ impl CompressionFilter {
             processing: false,
             compressing: false,
             sees_body: false,
+            bodyless: false,
             taken: 0,
             given: 0,
         })
@@ -531,6 +534,11 @@ impl CompressionFilter {
         let Some(algorithm) = self.algorithm else {
             return false;
         };
+        self.bodyless = message
+            .request_line()
+            .map(|l| l.flags)
+            .or_else(|| message.status_line().map(|l| l.flags))
+            .is_some_and(|flags| flags.has(LineFlags::BODYLESS));
         if !self.rewrite_head(message, algorithm) {
             (self.algorithm, self.encoder) = (None, None);
             return false;
@@ -620,12 +628,18 @@ impl Filter for CompressionFilter {
         // The end of the message is marked on the last data block only if no
         // trailer block follows it.
         // Nor if a filter in front has replaced all there was of a buffer which
-        // had no head: the mark has a block of its own then (see
-        // [`Body::emptied`]).
+        // had no head (see [`Body::emptied`]), nor if the end comes by itself,
+        // unless the head has said it: C's mark has a block of its own then,
+        // where it ends the stream.
+        let by_itself = body.ended && !self.bodyless && data_end == 0 && fields.is_empty();
         let emptied = body.emptied && cx.headers == 0;
         let ends_with_data =
             body.ended && !emptied && body.trailers(0, usize::MAX).next().is_none();
-        let noop = emptied && window.end() == body.len();
+        let noop = window.end() == body.len()
+            && (emptied
+                || by_itself
+                    && self.processing
+                    && self.encoder.as_ref().is_some_and(|e| e.stream.is_some()));
         let lengths: SmallVec<[usize; 4]> = body.blocks(from, to).map(<[u8]>::len).collect();
         let (mut at, mut end) = (from, window.end());
         for (number, &length) in lengths.iter().enumerate() {
