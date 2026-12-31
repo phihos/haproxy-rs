@@ -3,7 +3,7 @@
 with the reference byte for byte: what the client gets, what the server gets and how each side ends.
 
 Lengths around one and several buffers, `content-length`, chunked (random chunks and extensions) and close-delimited,
-both sides writing in random pieces with pauses, a server or a client which stops short or half-closes. Chunk framing
+`GLOBAL="tune.bufsize 1024"` adds a line to `global`. Both sides write in random pieces with pauses, a server or a client which stops short or half-closes. Chunk framing
 on the wire follows the chunks which arrive and not the reads, so it is compared as it is; a case whose reference run
 differs from a second one is reported as unstable and not counted."""
 import argparse, atexit, os, random, socket, subprocess, sys, tempfile, threading, time, shutil, hashlib
@@ -108,7 +108,7 @@ class Run:
         self.srv.listen(256)
         self.port = free()
         cfg = os.path.join(work, "c%d.cfg" % self.port)
-        open(cfg, "w").write("global\n nbthread 2\ndefaults\n mode http\n option http-server-close\n timeout client 2s\n timeout server 2s\n"
+        open(cfg, "w").write(f"global\n nbthread 2\n {os.environ.get('GLOBAL', 'nbthread 2')}\ndefaults\n mode http\n option http-server-close\n timeout client 2s\n timeout server 2s\n"
                              f" timeout connect 2s\nlisten l\n bind 127.0.0.1:{self.port}\n server s 127.0.0.1:{self.srv.getsockname()[1]}\n")
         self.p = subprocess.Popen([binary, "-db", "-q", "-f", cfg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.p.kill)
