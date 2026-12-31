@@ -73,8 +73,6 @@ struct Matcher<'a> {
     depth: u32,
     level: usize,
     captures: [Capture; MAX_CAPTURES],
-    /// Bytes looked at, for the instruction count.
-    steps: u64,
 }
 
 type Matched = Result<Option<usize>, PatternError>;
@@ -112,7 +110,6 @@ impl<'a> Matcher<'a> {
                 start: 0,
                 length: Length::Open,
             }; MAX_CAPTURES],
-            steps: 0,
         }
     }
 
@@ -189,17 +186,13 @@ impl<'a> Matcher<'a> {
 
     /// Whether the byte at `s` matches the class from `p` to `end`.
     fn single(&mut self, s: usize, p: usize, end: usize) -> bool {
-        self.steps += 1;
         let Some(&c) = self.src.get(s) else {
             return false;
         };
         match self.p(p) {
             b'.' => true,
             b'%' => class_matches(c, self.p(p + 1)),
-            b'[' => {
-                self.steps += (end - p) as u64 / 8;
-                self.bracket_matches(c, p, end - 1)
-            }
+            b'[' => self.bracket_matches(c, p, end - 1),
             other => other == c,
         }
     }
@@ -218,7 +211,6 @@ impl<'a> Matcher<'a> {
             if s >= self.src.len() {
                 return Ok(None);
             }
-            self.steps += 1;
             if self.src[s] == close {
                 count -= 1;
                 if count == 0 {
@@ -298,7 +290,6 @@ impl<'a> Matcher<'a> {
         let Length::Closed(length) = capture.length else {
             return Ok(None);
         };
-        self.steps += length as u64 / 8;
         let fits = self.src.len() - s >= length;
         Ok(
             (fits && self.src[capture.start..capture.start + length] == self.src[s..s + length])
@@ -319,7 +310,6 @@ impl<'a> Matcher<'a> {
     fn matches_here(&mut self, mut s: usize, mut p: usize) -> Matched {
         let pattern_end = self.pat.len();
         loop {
-            self.steps += 1;
             if p == pattern_end {
                 return Ok(Some(s));
             }
@@ -432,10 +422,7 @@ fn capture_value(
     e: usize,
 ) -> Result<Value, LuaError> {
     match matcher.captured(i, s, e) {
-        Ok(Captured::Text(from, to)) => {
-            lua.work_bytes(to - from);
-            lua.intern_collecting(&matcher.src[from..to])
-        }
+        Ok(Captured::Text(from, to)) => lua.intern_collecting(&matcher.src[from..to]),
         Ok(Captured::Position(p)) => Ok(Value::Int(p)),
         Err(error) => Err(pattern_error(lua, error)),
     }
@@ -486,7 +473,6 @@ fn find_or_match(lua: &mut Lua, find: bool) -> Outcome {
         return give(lua, Value::Nil);
     }
     if find && (lua.arg(4).truthy() || !p.iter().any(|c| SPECIALS.contains(c))) {
-        lua.work_bytes(s.len() - init);
         if let Some(at) = plain_find(&s[init..], &p) {
             lua.push(Value::Int((init + at) as i64 + 1))?;
             lua.push(Value::Int((init + at + p.len()) as i64))?;
@@ -502,7 +488,6 @@ fn find_or_match(lua: &mut Lua, find: bool) -> Outcome {
             Ok(Some(end)) => break Some((at, end)),
             Ok(None) => {}
             Err(error) => {
-                lua.work(matcher.steps / 16);
                 return Err(pattern_error(lua, error));
             }
         }
@@ -511,7 +496,6 @@ fn find_or_match(lua: &mut Lua, find: bool) -> Outcome {
         }
         at += 1;
     };
-    lua.work(matcher.steps / 16);
     match found {
         Some((start, end)) if find => {
             lua.push(Value::Int(start as i64 + 1))?;
@@ -557,7 +541,6 @@ fn gmatch_step(lua: &mut Lua) -> Outcome {
     while at <= s.len() {
         match matcher.attempt(at) {
             Ok(Some(end)) if Some(end) != last => {
-                lua.work(matcher.steps / 16);
                 if let Some(iteration) = lua.userdata_mut::<Iteration>(state) {
                     iteration.position = end;
                     iteration.last_match = Some(end);
@@ -570,7 +553,6 @@ fn gmatch_step(lua: &mut Lua) -> Outcome {
         }
         at += 1;
     }
-    lua.work(matcher.steps / 16);
     Ok(Action::Return(0))
 }
 
@@ -693,8 +675,6 @@ impl Task for Substitution {
         while !self.done && self.count < self.max {
             let s = self.position;
             let found = matcher.attempt(s);
-            lua.work(1 + matcher.steps / 16);
-            matcher.steps = 0;
             let end = match found {
                 Ok(end) => end.filter(|&e| self.last_match != Some(e)),
                 Err(error) => return Err(pattern_error(lua, error)),

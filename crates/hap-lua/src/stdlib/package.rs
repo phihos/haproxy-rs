@@ -62,10 +62,8 @@ fn search(
     }
     lua.make_room(needed, &[])?;
     let expanded = replace(path, b"?", &name);
-    lua.work_bytes(expanded.len());
     let mut message = Vec::new();
     for file in expanded.split(|&c| c == b';') {
-        lua.work(64);
         if let Ok(open) = lua.system().open(file, b"r") {
             let _ = open.close();
             return Ok(Ok(file.to_vec()));
@@ -281,7 +279,6 @@ impl Task for Require {
                         message.extend_from_slice(c_bytes(&self.message));
                         return Err(lua.error_from_host(message));
                     }
-                    lua.work(16);
                     lua.push(searcher)?;
                     lua.push(name)?;
                     self.step = Step::Searched;

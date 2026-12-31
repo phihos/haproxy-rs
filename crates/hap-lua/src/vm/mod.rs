@@ -42,7 +42,7 @@ pub enum HostFn {
 /// A [`Leaf`] which may intern a string of at most [`SHORT_RESULT`] bytes. It does not collect: the call
 /// instruction has just been a safe point, and a result which does not fit under the memory limit is left to the
 /// full function. It gets the first three arguments at most.
-pub type MakeLeaf = fn(&mut Lua, &[Value]) -> Option<(Value, u32)>;
+pub type MakeLeaf = fn(&mut Lua, &[Value]) -> Option<Value>;
 
 /// What a [`MakeLeaf`] builds on the stack.
 pub const SHORT_RESULT: usize = 256;
@@ -53,7 +53,7 @@ pub type SliceLeaf = fn(&Lua, &[Value]) -> Option<(StrRef, std::ops::Range<usize
 /// What a function of a library which returns at once makes of its arguments, if that is one value got without
 /// allocating, failing or calling anything, and the work it has to be charged ([`Lua::work`]). No frame is made
 /// for it then; `None` calls the function as usual, which says what is wrong or does the rest.
-pub type Leaf = fn(&Lua, &[Value]) -> Option<(Value, u32)>;
+pub type Leaf = fn(&Lua, &[Value]) -> Option<Value>;
 
 impl HostFn {
     #[inline]
@@ -184,6 +184,12 @@ pub struct Lua {
     pub(crate) finalizing: usize,
 }
 
+/// C counts an instruction before it runs it, so the first call comes before the `count`th. One instruction
+/// runs in any case: C does not call the hook again for the one it yielded at.
+fn whole_count(count: u64) -> u64 {
+    count.saturating_sub(1).max(1)
+}
+
 impl Default for Lua {
     fn default() -> Lua {
         Lua::new()
@@ -294,15 +300,28 @@ impl Lua {
     pub fn set_hook(&mut self, count: u64, hook: impl FnMut(bool) -> Hook + Send + 'static) {
         let count = count.max(1);
         self.hook = Some((count, Box::new(hook)));
-        // C counts an instruction before it runs it, so the first call comes
-        // before the `count`th. One instruction runs in any case: C does not
-        // call the hook again for the one it yielded at.
-        self.countdown = (count - 1).max(1);
+        self.countdown = whole_count(count);
         self.return_trap = false;
         self.short_count = false;
 
         self.untrapped = None;
         self.soon = None;
+    }
+
+    /// The instructions which run before the hook is next called, with its whole count to go.
+    pub(crate) fn host_count(&self) -> Option<u64> {
+        self.hook.as_ref().map(|(count, _)| whole_count(*count))
+    }
+
+    /// The host's hook has run in a coroutine of a script, which cannot yield: it is set anew on the
+    /// root one, to look at its next return.
+    pub(crate) fn trap_root(&mut self) {
+        let root = self.root;
+        let count = self.host_count();
+        if let Some(thread) = self.heap.threads.get_mut(root.index()) {
+            thread.host_left = count;
+        }
+        self.short_count = false;
     }
 
     /// Notes that the hook is installed on `thread`, which a script can ask about.
@@ -323,9 +342,10 @@ impl Lua {
             self.countdown = self.untrapped.take().unwrap_or(self.countdown);
         } else if let Some(thread) = self.heap.threads.get_mut(root.index()) {
             thread.script = None;
+            thread.host_left = self.hook.is_some().then_some(0);
         }
         self.return_trap = false;
-        if self.hook.is_some() && self.soon.is_none() {
+        if root == self.thread_ref && self.hook.is_some() && self.soon.is_none() {
             self.soon = Some(self.countdown);
             self.countdown = 0;
         }
@@ -851,6 +871,8 @@ impl Lua {
     pub fn create_thread(&mut self, function: Value) -> Result<ThreadRef, LuaError> {
         let mut thread = Thread {
             hook_count: self.thread.hook_count,
+            // One made while there is no hook is never given one.
+            host_left: self.hook.is_none().then_some(u64::MAX),
             script: self.thread.script.as_ref().map(|s| Box::new(s.inherited())),
             ..Thread::default()
         };

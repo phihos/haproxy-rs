@@ -140,37 +140,34 @@ fn kind_of(lua: &mut Lua) -> Outcome {
     give(lua, name)
 }
 
-fn kind_of_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
-    Some((
-        lua.existing_string(args.first()?.type_name().as_bytes())?,
-        0,
-    ))
+fn kind_of_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
+    lua.existing_string(args.first()?.type_name().as_bytes())
 }
 
-fn rawequal_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn rawequal_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     let equal = lua.raw_equal(*args.first()?, *args.get(1)?);
-    Some((Value::Bool(equal), 0))
+    Some(Value::Bool(equal))
 }
 
-fn rawlen_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn rawlen_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     let length = match *args.first()? {
         Value::Table(t) => lua.raw_len(t),
         value => lua.bytes(value)?.len() as i64,
     };
-    Some((Value::Int(length), 0))
+    Some(Value::Int(length))
 }
 
-fn rawget_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn rawget_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     match args {
-        &[Value::Table(t), key, ..] => Some((lua.raw_get(t, key), 0)),
+        &[Value::Table(t), key, ..] => Some(lua.raw_get(t, key)),
         _ => None,
     }
 }
 
 /// `select('#', ...)`
-fn select_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn select_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     let (&first, rest) = args.split_first()?;
-    (lua.bytes(first)?.first() == Some(&b'#')).then_some((Value::Int(rest.len() as i64), 0))
+    (lua.bytes(first)?.first() == Some(&b'#')).then_some(Value::Int(rest.len() as i64))
 }
 
 fn getmetatable(lua: &mut Lua) -> Outcome {
@@ -362,7 +359,7 @@ fn tostring(lua: &mut Lua) -> Outcome {
 }
 
 /// [`tostring`] of a string or a number without `__tostring`, as a [`MakeLeaf`](crate::vm::MakeLeaf).
-fn tostring_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn tostring_at_once(lua: &mut Lua, args: &[Value]) -> Option<Value> {
     let value = *args.first()?;
     if !matches!(value, Value::Str(_) | Value::Int(_) | Value::Float(_))
         || !lua.metamethod(value, Event::ToString).is_nil()
@@ -370,10 +367,10 @@ fn tostring_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
         return None;
     }
     if let Value::Str(_) = value {
-        return Some((value, 0));
+        return Some(value);
     }
     let text = lua.plain_text(value);
-    lua.intern_at_once(&text).map(|value| (value, 0))
+    lua.intern_at_once(&text)
 }
 
 /// What `load` does once it has the whole source.

@@ -139,7 +139,11 @@ impl Lua {
         let Some(slot) = self.heap.threads.get_mut(thread.index()) else {
             return;
         };
-        let next = std::mem::take(slot);
+        let mut next = std::mem::take(slot);
+        if let Some(count) = self.host_count() {
+            self.thread.host_left = Some(self.untrapped.take().unwrap_or(self.countdown));
+            self.countdown = next.host_left.take().unwrap_or(count);
+        }
         let previous = std::mem::replace(&mut self.thread, next);
         if let Some(slot) = self.heap.threads.get_mut(self.thread_ref.index()) {
             *slot = previous;
@@ -161,6 +165,10 @@ impl Lua {
         match state {
             Some(ThreadState::Start | ThreadState::Suspended | ThreadState::Preempted) => {}
             _ => return self.refuse("cannot resume dead coroutine"),
+        }
+        // The host sets its hook before each resume, which starts the thread's count anew.
+        if let Some(t) = self.heap.threads.get_mut(thread.index()) {
+            t.host_left = None;
         }
         self.switch_to(thread);
         self.root = thread;
@@ -642,6 +650,7 @@ impl Lua {
         let yielded = self.thread.stack[from..self.thread.top].to_vec();
         self.thread.top = from;
         self.thread.state = ThreadState::Suspended;
+        self.thread.interrupt_closes();
         if self.thread_ref == self.root {
             return Ok(Step::Exit(Resume::Yielded(yielded)));
         }
@@ -955,15 +964,15 @@ impl Lua {
                 self.thread.top = top;
                 self.finish_meta(meta, result)
             }
-            Then::Close { top } => {
+            Then::Close { top, interrupted } => {
                 // The instruction that closes runs again.
                 if let Some(FrameKind::Lua(f)) = self.thread.frames.last_mut().map(|f| &mut f.kind)
                 {
                     f.pc -= 1;
                 }
                 self.hook_has_seen_it();
-                // Nor does the host's hook count it again.
-                if self.untrapped.is_none() {
+                // Nor does the host's hook count it again, unless there was a yield in between.
+                if !interrupted && self.untrapped.is_none() {
                     self.countdown = self.countdown.saturating_add(1);
                 }
 

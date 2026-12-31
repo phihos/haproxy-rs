@@ -293,7 +293,6 @@ pub(super) fn packsize(lua: &mut Lua) -> Outcome {
             return Err(lua.arg_error(1, "format result too large"));
         }
         total += size;
-        lua.work(1);
     }
     give(lua, Value::Int(total as i64))
 }
@@ -353,7 +352,6 @@ pub(super) fn unpack(lua: &mut Lua) -> Outcome {
             return Err(lua.arg_error(2, "data string too short"));
         }
         pos += item.fill;
-        lua.work(1);
         if matches!(item.kind, Kind::Padding | Kind::Align | Kind::Nothing) {
             pos += item.size;
             continue;

@@ -124,7 +124,7 @@ impl Sort {
         }
     }
 
-    fn choose_pivot(&mut self, lua: &mut Lua) {
+    fn choose_pivot(&mut self) {
         let Range { low, up, random } = self.range;
         if up - low == 1 {
             return self.next_range();
@@ -135,7 +135,6 @@ impl Sort {
             let quarter = (up - low) / 4;
             i64::from(random) % (quarter * 2) + low + quarter
         };
-        lua.work(1);
         self.ops.push_back(Op::Read(self.pivot, A));
         self.ops.push_back(Op::Read(low, B));
         self.ops.push_back(Op::Less(A, B));
@@ -204,7 +203,7 @@ impl Sort {
                 if less {
                     self.swap_in((low, B), (up, A));
                 }
-                self.choose_pivot(lua);
+                self.choose_pivot();
             }
             Wait::Low => {
                 if less {
@@ -284,7 +283,6 @@ impl Task for Sort {
                     };
                     self.asking = false;
                     // As `drive` counts a step which follows a call.
-                    lua.work(1);
                     self.answered(lua, less)?;
                     plain = task::plain(lua, table);
                 }

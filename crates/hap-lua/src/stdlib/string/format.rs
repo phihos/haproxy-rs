@@ -508,7 +508,6 @@ impl Task for Format {
             self.form.extend_from_slice(&rest[..span]);
             self.form.push(conversion);
             self.at = (self.at + span + 2).min(format.len());
-            lua.work(4);
             if let Some(request) = self.convert(lua, conversion)? {
                 return Ok(request);
             }

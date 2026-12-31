@@ -121,7 +121,6 @@ impl Buffer {
     pub fn string(&mut self, lua: &mut Lua) -> Result<Value, LuaError> {
         room_for_copy(lua, self.data.len())?;
         // Counted here rather than per piece: most pieces are too small to count.
-        lua.work_bytes(self.data.len());
         let value = lua.intern_collecting(&self.data)?;
         self.data = Vec::new();
         Ok(value)

@@ -237,16 +237,6 @@ impl Lua {
         }
     }
 
-    /// Counts work a library function did against the instruction count, so that the hook, and with it the time
-    /// limits, comes sooner after heavy calls. It never interrupts the function, just as C's count hook cannot.
-    pub(crate) fn work(&mut self, units: u64) {
-        self.countdown = self.countdown.saturating_sub(units);
-    }
-
-    pub(crate) fn work_bytes(&mut self, bytes: usize) {
-        self.work(bytes as u64 / 128);
-    }
-
     /// Slots of the running thread in use, as `lua_checkstack` counts them.
     pub(crate) fn stack_used(&self) -> usize {
         self.thread.top

@@ -52,9 +52,9 @@ fn str_len(lua: &mut Lua) -> Outcome {
     give(lua, Value::Int(s.len() as i64))
 }
 
-fn len_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn len_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     let bytes = lua.bytes(*args.first()?)?;
-    Some((Value::Int(bytes.len() as i64), 0))
+    Some(Value::Int(bytes.len() as i64))
 }
 
 /// `s:sub(i)` and `s:sub(i, j)` of integers, when the part is not empty.
@@ -86,7 +86,7 @@ fn clipped_end(pos: i64, len: usize) -> usize {
 }
 
 /// `s:byte()` and `s:byte(i)`, when `i` is inside the string.
-fn byte_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn byte_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     let s = lua.bytes(*args.first()?)?;
     let first = match args {
         [_] | [_, Value::Nil] => 1,
@@ -99,7 +99,7 @@ fn byte_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
     if !(from_end || first > 0 && first <= s.len() as i64) {
         return None;
     }
-    Some((Value::Int(i64::from(*s.get(at - 1)?)), 0))
+    Some(Value::Int(i64::from(*s.get(at - 1)?)))
 }
 
 fn sub(lua: &mut Lua) -> Outcome {
@@ -108,7 +108,6 @@ fn sub(lua: &mut Lua) -> Outcome {
     let start = start_position(start, s.len());
     let end = end_position(lua, 3, -1, s.len())?;
     if start <= end {
-        lua.work_bytes(end - start);
         give_bytes(lua, &s[start - 1..end])
     } else {
         give_bytes(lua, b"")
@@ -118,7 +117,6 @@ fn sub(lua: &mut Lua) -> Outcome {
 fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut [u8])) -> Outcome {
     let s = lua.check_bytes(1)?;
     room_for_copy(lua, s.len())?;
-    lua.work_bytes(s.len());
     let mut inline = [0; SHORT_RESULT];
     let mut heap = Vec::new();
     let out = match inline.get_mut(..s.len()) {
@@ -133,7 +131,7 @@ fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut [u8])) -> Outcome {
 }
 
 /// The mapped string of a short one, as a [`MakeLeaf`](crate::vm::MakeLeaf).
-fn mapped_at_once(lua: &mut Lua, args: &[Value], map: impl Fn(&mut [u8])) -> Option<(Value, u32)> {
+fn mapped_at_once(lua: &mut Lua, args: &[Value], map: impl Fn(&mut [u8])) -> Option<Value> {
     let &Value::Str(s) = args.first()? else {
         return None;
     };
@@ -142,19 +140,19 @@ fn mapped_at_once(lua: &mut Lua, args: &[Value], map: impl Fn(&mut [u8])) -> Opt
     let out = inline.get_mut(..s.len())?;
     out.copy_from_slice(s);
     map(out);
-    lua.intern_at_once(out).map(|value| (value, 0))
+    lua.intern_at_once(out)
 }
 
-fn lower_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn lower_at_once(lua: &mut Lua, args: &[Value]) -> Option<Value> {
     mapped_at_once(lua, args, <[u8]>::make_ascii_lowercase)
 }
 
-fn upper_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn upper_at_once(lua: &mut Lua, args: &[Value]) -> Option<Value> {
     mapped_at_once(lua, args, <[u8]>::make_ascii_uppercase)
 }
 
 /// `rep` of something short: what [`rep`] does for it, the rest and the errors are left to it.
-fn rep_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn rep_at_once(lua: &mut Lua, args: &[Value]) -> Option<Value> {
     let (&Value::Str(s), &Value::Int(n)) = (args.first()?, args.get(1)?) else {
         return None;
     };
@@ -186,7 +184,7 @@ fn rep_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
         out.copy_within(..more, made);
         made += more;
     }
-    lua.intern_at_once(&out[..total]).map(|value| (value, 0))
+    lua.intern_at_once(&out[..total])
 }
 
 fn reverse(lua: &mut Lua) -> Outcome {
@@ -253,7 +251,6 @@ fn byte(lua: &mut Lua) -> Outcome {
     if lua.stack_used() + n + 5 > MAX_STACK {
         return Err(lua.error_from_host("stack overflow (string slice too long)"));
     }
-    lua.work_bytes(n);
     lua.reserve_values(n)
         .map_err(|_| lua.error_from_host("stack overflow (string slice too long)"))?;
     for &c in &s[start - 1..end] {

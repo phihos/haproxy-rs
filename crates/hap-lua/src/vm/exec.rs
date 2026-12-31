@@ -127,13 +127,15 @@ impl Lua {
     #[cold]
     #[inline(never)]
     fn host_trap(&mut self, code: &[Op]) -> Option<Stepped> {
-        if self.returns_at_once(code) || self.hook_yielded_here() || self.trapped_count() {
+        let at_root = self.thread_ref == self.root;
+        if self.returns_at_once(code) || self.hook_yielded_here() || at_root && self.trapped_count()
+        {
             return None;
         }
         // C's hook sets the whole count anew, unless it yields: then the host does.
         self.short_count = false;
         let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
-        let hook = match self.soon {
+        let hook = match self.soon.filter(|_| at_root) {
             // Not here: the count goes on until it can.
             Some(rest) if !yieldable && rest > 0 => {
                 self.soon = Some(rest - 1);
@@ -154,13 +156,19 @@ impl Lua {
         };
         match hook {
             Hook::Continue => {}
-            Hook::Trap => self.return_trap = true,
+            Hook::Trap => {
+                self.return_trap = true;
+                if !at_root {
+                    self.trap_root();
+                }
+            }
             Hook::Yield => {
                 if yieldable {
                     if let Some(frame) = self.lua_frame() {
                         frame.hook_yielded = true;
                     }
                     self.thread.state = ThreadState::Preempted;
+                    self.thread.interrupt_closes();
                     return Some(Ok(Step::Exit(Resume::Preempted)));
                 }
             }
@@ -321,7 +329,10 @@ impl Lua {
         if let Err(e) = self.push_all(&[handler, object, Value::Nil]) {
             return Some(Err(e));
         }
-        let then = Then::Close { top };
+        let then = Then::Close {
+            top,
+            interrupted: false,
+        };
         Some(self.call_frame(at, at, then, true, false, false))
     }
 
@@ -587,14 +598,7 @@ impl Lua {
         let result = if let Some(leaf) = leaf {
             leaf(self, args)
         } else if let Some(slice) = slice {
-            match slice(self, args) {
-                Some((of, part)) => {
-                    // As `Lua::work_bytes` of the part.
-                    let work = u32::try_from(part.len() / 128).unwrap_or(u32::MAX);
-                    self.part_of(of, part).map(|value| (value, work))
-                }
-                None => None,
-            }
+            slice(self, args).and_then(|(of, part)| self.part_of(of, part))
         } else if let Some(make) = make {
             let mut first = [Value::Nil; 3];
             let n = args.len().min(first.len());
@@ -603,11 +607,10 @@ impl Lua {
         } else {
             None
         };
-        let Some((value, work)) = result else {
+        let Some(value) = result else {
             return false;
         };
         self.returned();
-        self.work(u64::from(work));
         self.thread.stack[func] = value;
         // As `deliver` leaves the stack of a Lua caller.
         match wanted {

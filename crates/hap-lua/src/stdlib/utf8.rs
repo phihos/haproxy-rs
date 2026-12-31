@@ -109,7 +109,6 @@ fn length(lua: &mut Lua) -> Outcome {
         at = next as i64;
         n += 1;
     }
-    lua.work_bytes(s.len());
     give(lua, Value::Int(n))
 }
 
@@ -148,7 +147,6 @@ fn codepoint(lua: &mut Lua) -> Outcome {
         at = next;
         n += 1;
     }
-    lua.work_bytes(s.len());
     Ok(Action::Return(n))
 }
 
@@ -211,7 +209,6 @@ fn offset(lua: &mut Lua) -> Outcome {
             }
         }
     }
-    lua.work_bytes(s.len());
     let found = if n == 0 {
         Value::Int(at as i64 + 1)
     } else {

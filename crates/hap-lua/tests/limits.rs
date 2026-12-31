@@ -51,29 +51,24 @@ fn builders_stop_at_the_memory_limit() {
     }
 }
 
+/// C's count hook sees instructions only: what a function of the library does brings it no sooner.
 #[test]
-fn library_work_brings_the_hook_sooner() {
-    let count = |source: &str| {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let mut lua = with_libraries();
-        let seen = calls.clone();
-        lua.set_hook(1000, move |_| {
-            seen.fetch_add(1, Ordering::Relaxed);
-            Hook::Continue
-        });
-        run(&mut lua, source);
-        calls.load(Ordering::Relaxed)
-    };
-    // A handful of instructions each; the work is all inside the library.
-    let heavy = [
+fn library_work_does_not_count() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut lua = with_libraries();
+    let seen = calls.clone();
+    lua.set_hook(1000, move |_| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        Hook::Continue
+    });
+    for source in [
         "local a = ('a'):rep(10000000) a = a a = a return ''",
         "local a = ('a'):rep(300) a:find('.-.-b') a = a return ''",
         "local t = {} table.move(t, 1, 100000, 2) t = t return ''",
-    ];
-    for source in heavy {
-        assert!(count(source) > 0, "{source}");
+    ] {
+        run(&mut lua, source);
     }
-    assert_eq!(count("return ('a'):rep(10)"), 0);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
 }
 
 #[test]

@@ -655,7 +655,6 @@ fn write_values(lua: &mut Lua, handle: Value, first: usize, top: usize) -> Outco
             Value::Float(f) => crate::number::format_g(f, 14).into_bytes().into(),
             _ => lua.check_bytes(i)?,
         };
-        lua.work_bytes(data.len());
         if failed.is_none()
             && let Some(s) = stream(lua, handle)
         {

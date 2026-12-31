@@ -109,7 +109,6 @@ pub(crate) fn call(lua: &mut Lua, protos: &mut Protos) -> Result<Value, Request>
 
 fn drive<T: Task>(lua: &mut Lua, mut running: Box<Running<T>>, mut answer: Value) -> Outcome {
     loop {
-        lua.work(1);
         let request = running.task.step(lua, answer)?;
         // What needs no Lua code and allocates nothing is done here and now.
         match request {

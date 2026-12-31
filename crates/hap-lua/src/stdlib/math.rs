@@ -110,11 +110,11 @@ fn number(args: &[Value], index: usize) -> Option<f64> {
     }
 }
 
-fn at_once(value: Value) -> Option<(Value, u32)> {
-    Some((value, 0))
+fn at_once(value: Value) -> Option<Value> {
+    Some(value)
 }
 
-fn rounded_at_once(args: &[Value], round: fn(f64) -> f64) -> Option<(Value, u32)> {
+fn rounded_at_once(args: &[Value], round: fn(f64) -> f64) -> Option<Value> {
     match *args.first()? {
         v @ Value::Int(_) => at_once(v),
         Value::Float(x) => at_once(integer_or_float(round(x))),
@@ -124,7 +124,7 @@ fn rounded_at_once(args: &[Value], round: fn(f64) -> f64) -> Option<(Value, u32)
 
 macro_rules! unary_at_once {
     ($($name:ident => $of:path),*) => {
-        $(fn $name(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+        $(fn $name(_: &Lua, args: &[Value]) -> Option<Value> {
             at_once(Value::Float($of(number(args, 0)?)))
         })*
     };
@@ -138,15 +138,15 @@ unary_at_once!(
     exp_at_once => f64::exp
 );
 
-fn floor_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn floor_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     rounded_at_once(args, f64::floor)
 }
 
-fn ceil_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn ceil_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     rounded_at_once(args, f64::ceil)
 }
 
-fn abs_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn abs_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     match *args.first()? {
         Value::Int(n) => at_once(Value::Int(n.wrapping_abs())),
         Value::Float(x) => at_once(Value::Float(x.abs())),
@@ -154,7 +154,7 @@ fn abs_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
     }
 }
 
-fn fmod_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn fmod_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     if let (Some(&Value::Int(n)), Some(&Value::Int(d))) = (args.first(), args.get(1)) {
         return match d {
             0 => None,
@@ -165,7 +165,7 @@ fn fmod_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
     at_once(Value::Float(number(args, 0)? % number(args, 1)?))
 }
 
-fn kind_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn kind_at_once(lua: &Lua, args: &[Value]) -> Option<Value> {
     match *args.first()? {
         Value::Int(_) => at_once(lua.existing_string(b"integer")?),
         Value::Float(_) => at_once(lua.existing_string(b"float")?),
@@ -174,7 +174,7 @@ fn kind_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
 }
 
 /// [`Extreme`] over numbers, which calls nothing: a step of it for each argument.
-fn extreme_at_once(args: &[Value], greatest: bool) -> Option<(Value, u32)> {
+fn extreme_at_once(args: &[Value], greatest: bool) -> Option<Value> {
     let mut best = *args.first()?;
     if !matches!(best, Value::Int(_) | Value::Float(_)) {
         return None;
@@ -189,14 +189,14 @@ fn extreme_at_once(args: &[Value], greatest: bool) -> Option<(Value, u32)> {
             best = other;
         }
     }
-    Some((best, u32::try_from(args.len()).unwrap_or(u32::MAX)))
+    Some(best)
 }
 
-fn min_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn min_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     extreme_at_once(args, false)
 }
 
-fn max_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+fn max_at_once(_: &Lua, args: &[Value]) -> Option<Value> {
     extreme_at_once(args, true)
 }
 

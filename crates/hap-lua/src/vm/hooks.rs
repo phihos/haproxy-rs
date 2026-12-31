@@ -418,7 +418,9 @@ mod tests {
             lua.set_hook(1 << 40, |_| Hook::Continue);
             let before = lua.countdown;
             assert!(matches!(lua.resume(thread, &[]), Resume::Done(_)));
-            assert_eq!(before - lua.countdown, *expected, "{source}");
+            // The coroutine's own count, put aside when it ended.
+            let left = lua.state_of(thread).and_then(|t| t.host_left).unwrap();
+            assert_eq!(before - left, *expected, "{source}");
         }
     }
 

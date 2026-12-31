@@ -42,8 +42,9 @@ pub(crate) enum Then {
     Direct { wanted: usize },
     /// A metamethod called by the instruction the caller was executing; `top` is restored.
     Meta { meta: Meta, top: usize },
-    /// `__close` called by `Close` or `Return`, which run again afterwards.
-    Close { top: usize },
+    /// `__close` called by `Close` or `Return`, which run again afterwards. `interrupted` once the thread has
+    /// yielded in it: C then fetches, and counts, the instruction a second time.
+    Close { top: usize, interrupted: bool },
     /// A `__gc` finalizer.
     Finalizer { top: usize },
     /// The hook of `debug.sethook`.
@@ -174,6 +175,9 @@ pub(crate) struct Thread {
     /// The instructions between two calls of the host's hook, which a coroutine gets from the one that
     /// made it; 0 without a hook.
     pub hook_count: u32,
+    /// What is left of the count of the host's hook while the thread does not run, which every thread
+    /// has of its own (`L->hookcount`); `None` for the whole count.
+    pub host_left: Option<u64>,
     /// What `debug.sethook` has set, in place of the host's hook.
     pub script: Option<Box<ScriptHook>>,
     /// A hook could not be called: C leaves hooks off for the message handler
@@ -203,6 +207,7 @@ impl Default for Thread {
             c_calls: 0,
             collect_top: None,
             hook_count: 0,
+            host_left: None,
             script: None,
             hook_failed: false,
             main: false,
@@ -218,6 +223,15 @@ impl Thread {
     /// Whether no events are due: in a hook, or in a finalizer (`GCTM`).
     pub fn hooks_off(&self) -> bool {
         self.finalizers != 0 || self.hooks != 0 || self.hook_failed
+    }
+
+    /// The thread yields: what calls `__close` is left in the middle of its instruction.
+    pub fn interrupt_closes(&mut self) {
+        for frame in &mut self.frames {
+            if let Then::Close { interrupted, .. } = &mut frame.then {
+                *interrupted = true;
+            }
+        }
     }
 
     pub fn push_frame(&mut self, frame: Frame) {

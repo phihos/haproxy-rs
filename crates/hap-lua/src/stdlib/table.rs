@@ -335,7 +335,6 @@ fn pack(lua: &mut Lua) -> Outcome {
     }
     lua.set_field(table, "n", Value::Int(n as i64))?;
     lua.set_top(1)?;
-    lua.work(n as u64);
     Ok(Action::Return(1))
 }
 
