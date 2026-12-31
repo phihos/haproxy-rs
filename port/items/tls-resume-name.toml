@@ -1,0 +1,14 @@
+title = "TLS: a session is resumed whatever server name the client sends, as in C"
+status = "ready"
+priority = 11
+depends_on = ["tls-first-second"]
+touches = ["crates/hap-tls/src/server/", "crates/hap-net/src/tls"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_set_session_id_context(), ssl_sock_switchctx_cbk(), ssl_sock_prep_srv_ctx_and_inst()"]
+vtc = []
+details = """
+Found by tls-first-second. C resumes a session made without a name, or with another one, for any name (none to `localhost`, `localhost` to none, `a.test` to `b.test`; TLS 1.2 and 1.3); ours makes a full handshake, which costs 2.5 times the CPU and an RSA signature. The line of docs/DEVIATIONS.md is too narrow about it.
+rustls compares the name (`server/hs.rs`, `can_resume`: `resumedata.sni == sni`). No patched rustls. Trial: the stored value is ours, in the store and in tickets; `aged()` in resume.rs already rewrites its last bytes, so the name in it could be rewritten to that of this ClientHello, which is known before the session is looked up.
+What C does keep apart is part of the item: `ssl_set_session_id_context()` puts settings of the bind line and crt-list entry into the context of a session, and refuses others (which ones, and with an alert or a full handshake?). Establish it first from the C code, then with openssl s_client against both programs: names with one certificate, with several, crt-list lines with different `verify`, `ca-file`, `crl-file`, `alpn`, `ssl-min-ver`, ciphers, several bind lines, `strict-sni`, generated certificates, `no-tls-tickets`, `tls-ticket-keys`, session ids, 0-RTT, QUIC. No session may be resumed where C makes a full handshake. If the two cannot both be had, leave the code as it is and mend the line in DEVIATIONS.md.
+Then: what `ssl_fc_is_resumed`, `ssl_fc_sni`, `ssl_c_*` and the certificate fetches say on such a connection, and `handshakes.py` with several seeds and names drawn anew for the second handshake.
+"""
