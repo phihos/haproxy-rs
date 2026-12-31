@@ -85,6 +85,9 @@ out to wait ends a millisecond short by its own reckoning. A deadline which is c
 beside h2load, `--wakeups=5` the returns from `epoll_wait` a second. A TCP check which only connects is reset before a
 scripted server accepts it: give it `option tcp-check`, `tcp-check connect` and a `send`.
 `timeline.py` mostly waits: give it `WORKERS=8` or more (200 cases with 3 workers took 11 minutes, with 8 under 5).
+Figures at rest miss what a change costs others on the machine: a spin while starting made the first health check of
+`tcp-check_min-recv.vtc` lose twice as often (`compare-checks/scripts/first_check.py`). A rate limit whose turns are
+timers needs its sends and CPU compared besides its rate.
 A change of timers shows only at moments, so compare the same seed on the build from before and the reference with
 itself: a fifth of the random HTTP/2 cases differ by timing for either build.
 

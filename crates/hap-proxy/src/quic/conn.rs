@@ -189,7 +189,9 @@ pub(super) fn transmit<H: hap_quic::connection::Host>(
             quic.recovery().paced(sent as u32);
             if sent >= limit && quic.streams().wants_to_send() && quic.recovery().room() > 0 {
                 let delay = quic.recovery().interrupt_pacing();
-                pace = Some(crate::clock::now() + Duration::from_millis(delay.into()));
+                // C polls for the whole delay: a turn of the pacer is never shorter,
+                // and a shorter one is more turns of fewer datagrams.
+                pace = Some(crate::clock::now() + Duration::from_millis(u64::from(delay) + 1));
             }
         }
         hap_net::count_sent(quic.streams().take_sent() as usize);
