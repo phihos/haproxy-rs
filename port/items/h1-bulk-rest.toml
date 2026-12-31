@@ -1,0 +1,17 @@
+title = "Light requests beside bulk transfers, first pieces, memory of stalled transfers"
+status = "ready"
+priority = 6
+depends_on = ["h1-bulk", "request-thin", "h2-download-rest"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_fastfwd(), h1_nego_ff(), h1_make_data()", "src/task.c: process_runnable_tasks()"]
+vtc = []
+details = """
+Left by h1-bulk, 31 December; scripts of compare-http-exchanges.
+1. p50 of small requests beside 8 connections which move 1 MB bodies, shipped builds, C and ours: downloads 0.47 and 0.95 ms, uploads 0.74 and 1.22 (p99 7.7 and 9.4, 7.8 and 8.1). Who waits for whom: how long is the queue of ready tasks when a small request arrives, and how much does one turn of a bulk transfer do? C gives applets, I/O and streams weights of their own (`tune.sched.low-latency`, `tune.runqueue-depth`). Inside we may do it better than C.
+2. The first piece of an upload: ours sends 15273 bytes, C 16289 in clear text and 15341 over TLS; 16000 bytes go as one send in C and as two in ours, chunked as one and three.
+3. Chunked download of 16000 bytes: C sends 15294, 778 and 7, ours 15294 and 785.
+4. 1 MB from a slow origin: ours repeats 13312 after five of 16384, C's sends stay full.
+5. Stalled transfers, kB each, C and ours: a download the client does not read 20.1 and 23.2, an upload the server does not read 0.3 and 9.8.
+6. Clear-text downloads: user time fell with the copy, system time rose as much. Why? Several threads were not measured.
+"""
