@@ -438,7 +438,18 @@ pub struct Chosen {
     pub fails: bool,
     /// How the certificate was found, which only C's trace lines say.
     pub lookup: Lookup,
-    _last_session: Option<Arc<resume::Last>>,
+    last_session: Option<Arc<resume::Last>>,
+}
+
+impl Chosen {
+    /// The connection's last session goes now (`SSL_free()` of one which ends
+    /// without `close_notify`), while the handshake's configuration still
+    /// holds it.
+    pub fn drop_session(&self) {
+        if let Some(last) = &self.last_session {
+            last.remove();
+        }
+    }
 }
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
@@ -1597,7 +1608,7 @@ impl Server {
                 None => instance.name.clone(),
             },
             group: agreed,
-            _last_session: last,
+            last_session: last,
         };
         Ok((chosen, without_aes128))
     }

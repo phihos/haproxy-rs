@@ -933,7 +933,9 @@ impl Task {
                 Event::PeerClosed(error) => {
                     // C releases a connection the peer closes at once, and
                     // with it what goes with it.
-                    quic.host().served = None;
+                    if let Some(chosen) = quic.host().served.take() {
+                        chosen.drop_session();
+                    }
                     if !error.application {
                         self.new.frontend.peer_error(error.code);
                     } else if conn.app.is_some() {
@@ -1085,6 +1087,9 @@ impl Task {
         if phase != Phase::Open && conn.app.as_ref().is_none_or(|app| app.attached == 0) {
             if let Some(account) = &mut conn.account {
                 account.settle();
+            }
+            if let Some(chosen) = &quic.host().served {
+                chosen.drop_session();
             }
             self.release();
         }

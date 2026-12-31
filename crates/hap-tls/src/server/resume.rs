@@ -280,11 +280,17 @@ impl Last {
     }
 }
 
-impl Drop for Last {
-    fn drop(&mut self) {
+impl Last {
+    pub(super) fn remove(&self) {
         if let Some(key) = self.key().take() {
             self.sessions.remove(&key);
         }
+    }
+}
+
+impl Drop for Last {
+    fn drop(&mut self) {
+        self.remove();
     }
 }
 
