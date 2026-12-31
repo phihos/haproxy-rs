@@ -15,5 +15,6 @@ Left by ends-told (scripts of the skills term-events and compare-http-exchanges)
 6. `close_order.py` tcpcli: one `shutdown` of the server too many in mode tcp.
 7. `server_ends.py`: 31 to 40 of 558 differ, mostly `S2s1` against `S2S1s1` or `s1S1` with HTTP/2 and FastCGI servers: which of them differ in every run?
 8. HTTP/3: `sample_runtime.py` seed 99001000, cases 1, 3 and 14 of `exchanges.py`: in some runs ours answers 502 where C gives the server's 200 (also before timer-rounding): a server which answers and closes, probably, whose answer is lost to its reset. A client sees this one: first.
+9. HTTP/3: a request with a body which the proxy answers itself (`return`): `%U` is 14 to 15 kB in C and 27 to 89 kB in ours (compare-quic-interop's `exchanges.py random 99118000 12`, case 10, in every run): C stops taking the body once the answer is complete. When does it (STOP_SENDING, the flow control it opens), and what does the client see?
 Read the limit of a change from `icount.py`: 0.1% of the instructions of a request.
 """

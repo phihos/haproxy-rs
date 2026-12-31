@@ -11,6 +11,8 @@ os.makedirs(D,exist_ok=True)
 BIN={'ref':os.environ.get('REF','../upstream/ref')+'/haproxy','ours':os.environ.get('OURS','target/debug/haproxy')}
 def free():
     s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
+def listening(port):
+    return any(l.split()[3]=='0A' and l.split()[1].endswith(':%04X'%port) for l in open('/proc/net/tcp').readlines()[1:])
 def run(cfg,which,cases,wait=0.6):
     fe,ap=free(),free()
     text=open(cfg).read().replace('FEPORT',str(fe)).replace('APPPORT',str(ap))
@@ -20,6 +22,9 @@ def run(cfg,which,cases,wait=0.6):
     hl=open(f'{D}/{which}.ha.log','w')
     ha=subprocess.Popen([BIN[which],'-db','-f',f'{D}/{which}.cfg'],stdout=hl,stderr=hl)
     time.sleep(wait)
+    for _ in range(100):  # a busy machine takes longer to start it; looking does not connect
+        if listening(fe) or ha.poll() is not None: break
+        time.sleep(0.1)
     res=[]
     try:
         def one(req):
