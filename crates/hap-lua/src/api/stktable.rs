@@ -282,6 +282,8 @@ fn dump(lua: &mut Lua, data: &Shared) -> Outcome {
         _ => return failed(lua, "filter table expected"),
     };
     let result = lua.create_table(0, 0)?;
+    // What is made for an entry is held by `result` once it is in it: not to be pinned as well.
+    let pinned = lua.pinned.len();
     let mut last: Option<EntryRef> = None;
     let mut walked = 0u32;
     let process = world(data);
@@ -317,6 +319,8 @@ fn dump(lua: &mut Lua, data: &Shared) -> Outcome {
         let held = lua.create_table(0, 0)?;
         values(lua, held, entry, now)?;
         lua.raw_set(result, key, Value::Table(held))?;
+        lua.pinned.truncate(pinned);
+        lua.collect_if_due();
     }
     returns(lua, Value::Table(result))
 }

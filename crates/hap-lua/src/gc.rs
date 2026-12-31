@@ -14,7 +14,7 @@ use crate::heap::{Arena, Function, Heap, Upvalue, UserData, WHITE};
 use crate::table::Table;
 use crate::value::{TableRef, ThreadRef, Value};
 use crate::vm::thread::{FrameKind, THREAD_BYTES, Thread};
-use crate::vm::{Event, Lua, Working};
+use crate::vm::{Event, Lua, PINNED_KEPT, Working};
 
 /// Smallest size at which a collection starts.
 const MIN_THRESHOLD: usize = 256 * 1024;
@@ -571,6 +571,10 @@ impl Lua {
     fn atomic(&mut self) {
         let stepped = self.heap.marking;
         self.mark_roots(false);
+        // A host function which made many values leaves their room behind.
+        if self.pinned.capacity() > 4096 && self.pinned.len() < self.pinned.capacity() / 4 {
+            self.pinned.shrink_to(self.pinned.len().max(PINNED_KEPT));
+        }
         let current = self.thread_ref.index();
         let again = std::mem::take(&mut self.heap.cycle.again);
         self.marking(false, |marker| {

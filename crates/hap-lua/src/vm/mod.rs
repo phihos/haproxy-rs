@@ -469,6 +469,14 @@ impl Lua {
         }
     }
 
+    /// What C does at every allocation of its API: for a library function which makes many objects and runs
+    /// no instructions. All that the caller still needs must be on the stack, pinned or in a table.
+    pub(crate) fn collect_if_due(&mut self) {
+        if self.heap.total > self.heap.threshold && !self.gc_stopped && !self.in_finalizer() {
+            self.collect_some();
+        }
+    }
+
     /// Runs the pending finalizers which are functions of the host: they need nothing of it, so they
     /// need not wait for the next instructions.
     pub(crate) fn finalize_host_objects(&mut self) {
