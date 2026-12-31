@@ -1,0 +1,17 @@
+title = "Clock reads, counts, locks and drops of a kept request"
+status = "ready"
+priority = 5
+depends_on = ["request-lines"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/fcgi/"]
+subsystems = []
+upstream = ["src/clock.c: clock_update_local_date()", "src/http_ana.c: http_process_req_common()"]
+vtc = []
+details = """
+From the split of CPU by request-lines (31 December, docs/analysis/runtime-cost.md): at 400 connections 9.7 us of user time against 8.3 in C, at 40 7.3 and 6.6. What ours has more of, us a request at 40 and 400:
+1. Clock reads 0.27 and 0.23, C 0.02 and 0.01: C reads the clock once a turn of its loop and uses that date. The order and rounding of what a log, a timeout or `%T` shows stay as in C.
+2. `parking_lot` locks 0.59 and 0.62: counter mutexes (`runtime/counters.rs`, 32 locked instructions a request), `server/state.rs`, the `doing` lock in `stream/mod.rs`.
+3. Drops of our values 0.48 and 0.56, and about 100 locked instructions for counts of `Arc` in `ptr/mod.rs`, `stream/mod.rs`, `log/stream.rs`, `stream/queue.rs`: hold one for the life of the connection and lend it, or free as a whole.
+4. Our own async functions 2.0 and 3.1, C 1.9 and 2.2: 5 polls of a connection's task a request; which find nothing to do? 160 indirect calls against 35.
+5. `tokio::io::split` in `fcgi/task.rs` (h2/ belongs to h2-download-rest): `h1/split.rs` does it without a lock.
+`locked.py`, `split.py`, `icount.py` for each step, optimised builds with a twin for the item. Counters stay exact with four threads. Inside we need not work as C does.
+"""

@@ -241,3 +241,18 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `filters-last` (quick builds, C and ours): a small GET through `bwlim` costs 6.1k instructions above one without a filter in C, 16.9k in ours; 1 MB through it 788 and 1024 us of CPU, without a filter 603 and 644 (`filter-cost`).
 
 31 December, `thread-load` (optimised build, us of CPU a request, C and two copies of ours): HTTP/1 with 40 connections 16.4, 17.7 and 17.2 at one thread, 17.2, 19.3 and 18.7 at four; `leastconn` over 20 servers at four 37.7, 21.9 and 21.7; `maxconn 8` with a queue at four 285, 34 and 34. A new connection 17.3 and 18.0 at one thread, 26.4 and 23.6 at four. Nothing in ours grows with the number of threads more than in C: at four threads there is no futex, yield or wake-up write to speak of, and locked instructions take the same share of samples as at one (41.8% and 39.2%, C 26.4%).
+
+31 December, `request-lines`: locks and counts off the way of a kept request, 361 locked instructions to 285 (C 210). Optimised builds, one thread, us of CPU, C, before, twin, after: 1 connection 44.5, 41.9, 41.3, 37.5; 40: 13.9, 15.1, 14.9, 14.4; 400: 15.7, 17.7, 17.5, 17.3; at four threads within the spread. Where the CPU goes, ours and C, us a request:
+
+| part | 40 connections | 400 connections |
+|---|---|---|
+| kernel | 7.1 / 7.7 | 7.4 / 7.6 |
+| our async functions / C's stream, balancing, queue | 2.0 / 1.9 | 3.1 / 2.2 |
+| parsing, rules, messages | 1.5 / 1.9 | 1.7 / 2.0 |
+| tokio, all of it / C's poller, scheduler, timers | 1.1 / 0.9 | 1.4 / 0.9 |
+| locks | 0.6 / - | 0.6 / - |
+| drops | 0.5 / - | 0.6 / - |
+| allocator | 0.4 / 0.7 | 1.0 / 1.8 |
+| clock reads | 0.3 / 0.0 | 0.2 / 0.0 |
+
+So the gap is in user space and in no single part. An own event loop can save at most the whole of tokio's row; if it costs what C's does, 0.3 to 0.5 us. 150 more lines of memory touched a request cost 0.3 us in C and 0.7 in ours when the misses overlap, 3.6 and 5.1 when each depends on the last. The code depends on tokio in 149 files: 156 task starts, 149 `select!` (78 with a fixed order), 114 `yield_now` whose order in the queue is behaviour, `Instant` in 109 files, `AsyncFd` in 6 files of hap-net.
