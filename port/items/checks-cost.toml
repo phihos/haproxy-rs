@@ -1,0 +1,13 @@
+title = "CPU and wake-ups of many checked servers"
+status = "ready"
+priority = 13
+depends_on = ["timers-last", "thread-load"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/"]
+subsystems = []
+upstream = ["src/check.c: process_chk_conn()", "include/haproxy/polling.h: compute_poll_timeout()"]
+vtc = []
+details = """
+Left by timers-last (`wake.py`, `times.py` of compare-checks; quick builds, C and ours).
+1. CPU of a check 1.2 to 1.5 times C's: 1000 servers every 100 ms 135 and 176 ms a second, every 2 s 29 and 34. First where, with the shipped build.
+2. 100 servers every 100 ms on one thread: 32 `epoll_wait` a second in C, 96 to 147 in ours. C sleeps for `next - now_ms` with the `now_ms` of the last poll, so it oversleeps by the work of the turn and batches fall together; ours sleeps from the clock. One timer a thread for the checks, armed from the time of the turn.
+"""
