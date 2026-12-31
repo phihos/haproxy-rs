@@ -1,0 +1,17 @@
+title = "Answers which still differ: chunks of the statistics page, statuses below 100, clients which shut early at a Lua service, QMux aborts"
+status = "ready"
+priority = 11
+depends_on = ["ends-told"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/service", "crates/hap-proxy/src/lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_action()", "src/h1_htx.c: h1_postparse_res_hdrs()"]
+vtc = []
+details = """
+Split off ends-told: what differs in the answer or in which rule runs, not in how an end is told.
+1. `timeline.py` as sample_runtime.py calls it, `--seed 81101 --cases 14 --areas http1-exchange`, case 8: statistics page, `option httpclose`, a POST with a broken chunk, every run.
+2. From many-headers: (a) the statistics page as the answer to a request with `option httpclose` (timeline.py "stats [option httpclose] GET 1.1 cl CLOSE", seed 9052 of sample_runtime.py): the first chunk is 0x3B44 bytes from C and 0x3B1C from ours, on every run; what does C count which ours does not?
+(b) A response with a status below 100: ours marks the end of the message, C's `h1_postparse_res_hdrs` asks for `code >= 200 || code == 101`. Find what a client, the log and the server's connection see in both, and do as C does.
+3. From lua-service-memory: (f) a client which shuts its side right behind the request to a Lua service with a large answer gets a 200 from ours in 30 to 50% of cases, from C in 0 to 2 of 780: `compare-with-liblua/scripts/service_memory.py BIN PORT half 100 1 8 distinct`. When does C look at the client's end there, before the service has said anything?
+4. From lua-calls-rest, on main before it too: (k) a Lua action which loops on `core.msleep` while the client aborts (`curl -m 3`): both say "unable to yield, aborted Lua execution", then C goes on with the next rule (`http-request return`) and logs `200 LR`, ours `-1 CR` (C: hlua_action(), `err_yield` gives ACT_RET_CONT).
+5. (i) `qmux_pairs.py` with ours as the client: `abort0` and `abort20000` answer 502 or 503 now and then.
+"""
