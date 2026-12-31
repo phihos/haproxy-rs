@@ -120,5 +120,4 @@ for kind in kinds:
         counts = [len(s) for s in servers]
         last = [(s[-1][0] - s[0][0]) * 1000 / max(1, len(s) - 1) for s in servers]
         line += f" checks {sum(counts) / len(counts):8.1f} a server, mean gap {sum(last) / len(last):8.2f}"
-        if build != order[0] or True:
-            print(line, flush=True)
+        print(line, flush=True)
