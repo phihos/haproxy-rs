@@ -517,3 +517,17 @@ fn a_full_read_within_a_frame_is_followed_by_another() {
     reads.read(10, 100, 200);
     assert!(!reads.reads_on(true));
 }
+
+#[test]
+fn a_read_which_had_to_wait_is_noted() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let mut waited = false;
+        super::noting_waits(async {}, &mut waited).await;
+        assert!(!waited);
+        super::noting_waits(tokio::task::yield_now(), &mut waited).await;
+        assert!(waited);
+    });
+}

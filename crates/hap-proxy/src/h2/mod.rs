@@ -13,8 +13,9 @@ mod stream;
 mod tests;
 
 use std::cell::RefCell;
+use std::future::{Future, poll_fn};
 use std::os::fd::AsRawFd;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -29,6 +30,7 @@ use hap_net::Transport;
 use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
+use tokio::task::coop::has_budget_remaining;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
@@ -44,6 +46,7 @@ use crate::watchdog::watched_in_place;
 
 pub(crate) use backend::Ties;
 pub(crate) use conn::State as StreamState;
+use conn::Writer;
 pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Turn};
 use conn::{ErrorCode, OUTPUT_KEPT, retire};
 pub(crate) use demux::{Demux, Events, Parsing};
@@ -224,6 +227,20 @@ async fn stopped_for(shared: &Shared, frontend: usize, time: Option<Duration>) {
     }
 }
 
+/// `read`, noting in `waited` that it did not have what it wanted at once. A
+/// task which has used up its turn is told so too, which says nothing about the
+/// socket.
+async fn noting_waits<F: Future>(read: F, waited: &mut bool) -> F::Output {
+    let mut read = pin!(read);
+    poll_fn(|context| {
+        let had_turn = has_budget_remaining();
+        let polled = read.as_mut().poll(context);
+        *waited |= had_turn && polled.is_pending();
+        polled
+    })
+    .await
+}
+
 /// A time below `limit`, any of them.
 pub(crate) fn within(limit: Duration) -> Duration {
     let millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
@@ -390,7 +407,9 @@ fn serve(
             }
         }
         let wake = link.borrow().wake.clone();
-        let (mut reader, mut writer) = tokio::io::split(transport);
+        let (mut reader, writer) = tokio::io::split(transport);
+        let mut writer = Writer::new(writer);
+        link.borrow_mut().writer = writer.shared();
         let state = shared.state.subscribe();
         let mut watching = true;
         // The client has closed its side, or the connection broke.
@@ -478,9 +497,12 @@ fn serve(
                 // at once; else it goes on.
                 let dropped = link.borrow_mut().silent_drop.take();
                 if let Some(ttl) = dropped {
-                    let mut transport = reader.unsplit(writer);
+                    let mut transport = reader.unsplit(writer.into_half());
                     repaired = transport.mute(ttl);
-                    (reader, writer) = tokio::io::split(transport);
+                    let halves = tokio::io::split(transport);
+                    reader = halves.0;
+                    writer = Writer::new(halves.1);
+                    link.borrow_mut().writer = writer.shared();
                 }
                 let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
                 let mut lines = 0;
@@ -587,6 +609,7 @@ fn serve(
                 let yielded = events.yielded;
                 drop(events);
                 let room = read_room(config.bufsize, demux.buffer.len());
+                let mut waited = false;
                 let reading =
                     !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
                 let writing = written < output.len();
@@ -606,7 +629,7 @@ fn serve(
                     // Frames are left over: the rest of the thread gets a turn first.
                     () = yield_now(), if yielded && !reads.spent => Event::Woken,
                     () = back_of_queue(), if reads.spent => Event::Turn,
-                    read = read_lent(&mut reader, &mut demux.buffer, room, limit), if reading => {
+                    read = noting_waits(read_lent(&mut reader, &mut demux.buffer, room, limit), &mut waited), if reading => {
                         if read.is_err() {
                             link.borrow_mut().broken = true;
                         }
@@ -629,6 +652,7 @@ fn serve(
                         conn.goaway_failed |= conn.err_pending;
                     }
                     Event::Read(n) => {
+                        link.borrow_mut().read_waited = waited;
                         looks = true;
                         reads.read(n, room, config.bufsize);
                     }
@@ -650,14 +674,9 @@ fn serve(
                     }
                     // What has arrived is still read and dealt with.
                     Event::Wrote(0) => {
-                        let mut conn = link.borrow_mut();
-                        conn.note(event::SND_ERR);
-                        conn.err_pending = true;
-                        conn.out.clear();
-                        conn.writing = 0;
+                        link.borrow_mut().send_failed();
                         output.clear();
                         written = 0;
-                        conn.wake_sender();
                     }
                     Event::Wrote(n) => {
                         written += n;
@@ -684,6 +703,11 @@ fn serve(
                     }
                     Event::TimedOut => {
                         let expiry = link.borrow_mut().ping.expired();
+                        // What is said below goes out over several waits: no
+                        // stream may write into it.
+                        if !matches!(expiry, Expiry::Ping) {
+                            link.borrow_mut().writer = std::sync::Weak::new();
+                        }
                         match expiry {
                             Expiry::Ping => {
                                 let mut conn = link.borrow_mut();
@@ -732,11 +756,11 @@ fn serve(
             output.drain(..written);
             output.append(&mut conn.out);
             conn.writing = output.len();
-            let transport = reader.unsplit(writer);
+            let transport = reader.unsplit(writer.into_half());
             crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
             return;
         }
-        let mut transport = reader.unsplit(writer);
+        let mut transport = reader.unsplit(writer.into_half());
         if repaired {
             // In repair mode C closes it when its socket is looked at again.
             flush_counts(&shared, session.frontend, &link);

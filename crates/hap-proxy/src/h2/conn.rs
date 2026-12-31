@@ -5,9 +5,12 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
+use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
 
 use hap_config::global::H2LogErrors;
 use hap_core::term_events::{Place, TermLog, event};
@@ -15,7 +18,10 @@ use hap_http::h1::Hardening;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
 use hap_http::hpack::Decoder;
 use hap_http::message::Message;
+use hap_net::Transport;
 use hap_quic::streams::Elasticity;
+use parking_lot::Mutex;
+use tokio::io::{AsyncWrite, WriteHalf};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -175,6 +181,47 @@ pub enum Phase {
     Error,
     /// It has been sent, or will not be.
     Failed,
+}
+
+/// The connection's side of its output, which the streams reach too through
+/// [`Conn::writer`]. It is locked for one poll at a time. A lock, not a
+/// `RefCell`: a [`Conn`] goes to another thread when it turns around.
+pub struct Writer(Arc<Mutex<WriteHalf<Transport>>>);
+
+impl Writer {
+    pub fn new(half: WriteHalf<Transport>) -> Writer {
+        Writer(Arc::new(Mutex::new(half)))
+    }
+
+    pub fn shared(&self) -> Weak<Mutex<WriteHalf<Transport>>> {
+        Arc::downgrade(&self.0)
+    }
+
+    /// The half itself. Nothing holds it beside this: the others look and let go
+    /// within one call.
+    pub fn into_half(self) -> WriteHalf<Transport> {
+        Arc::into_inner(self.0)
+            .expect("no stream holds the output")
+            .into_inner()
+    }
+}
+
+impl AsyncWrite for Writer {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.0.lock()).poll_write(cx, data)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0.lock()).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0.lock()).poll_shutdown(cx)
+    }
 }
 
 /// The state of a stream (`enum h2_ss`).
@@ -427,6 +474,13 @@ pub struct Conn {
     /// Whether the peer's SETTINGS turn the connection around
     /// ([`crate::rhttp`]).
     pub turn: Turn,
+    /// The connection's output, for a stream which writes what it has made itself
+    /// ([`Conn::write_now`]).
+    pub writer: Weak<Mutex<WriteHalf<Transport>>>,
+    /// The last bytes read of the peer had to be waited for: the runtime has
+    /// looked at the sockets since, as C does in each round of its loop, and has
+    /// heard what else had happened by then.
+    pub read_waited: bool,
     /// What a client's connection holds of `tune.streams-elasticity`.
     pub committed: Option<Committed>,
     /// `idle-ping`.
@@ -498,6 +552,8 @@ impl Conn {
             stream_output: false,
             counts: [0; H2_COUNTERS],
             server: None,
+            writer: Weak::new(),
+            read_waited: false,
             turn: Turn::No,
             committed: None,
             ping: Default::default(),
@@ -565,6 +621,57 @@ impl Conn {
     /// Bytes which wait for the client.
     pub fn pending(&self) -> usize {
         self.out.len() + self.writing
+    }
+
+    /// Writes what waits at once, as the stream which has made it does in C, so
+    /// that the first answer of a thread's turn does not wait for the last
+    /// stream of it. Only for a connection with one stream and with nothing on
+    /// its way out: what many streams of one have made still leaves in one
+    /// write, by the connection's own task, which also finishes what is left
+    /// here.
+    /// C: h2_snd_buf, h2_send
+    pub fn write_now(&mut self) {
+        if self.attached != 1
+            || self.writing != 0
+            || self.out.is_empty()
+            || self.phase != Phase::Open
+            || self.turn != Turn::No
+            || self.goaway_sent
+            || self.goaway_failed
+            || self.err_pending
+            || self.broken
+            || self.silent_drop.is_some()
+        {
+            return;
+        }
+        let Some(writer) = self.writer.upgrade() else {
+            return;
+        };
+        let Some(mut writer) = writer.try_lock() else {
+            return;
+        };
+        // Where the socket takes nothing the connection's task waits for it.
+        let mut context = Context::from_waker(Waker::noop());
+        match Pin::new(&mut *writer).poll_write(&mut context, &self.out) {
+            Poll::Ready(Ok(0) | Err(_)) => self.send_failed(),
+            Poll::Ready(Ok(written)) => {
+                self.out.drain(..written);
+                if self.out.is_empty() {
+                    self.stream_output = false;
+                }
+                self.wake_sender();
+            }
+            Poll::Pending => {}
+        }
+    }
+
+    /// Notes that the connection takes nothing more.
+    pub fn send_failed(&mut self) {
+        self.note(event::SND_ERR);
+        self.err_pending = true;
+        self.out.clear();
+        self.writing = 0;
+        self.wake_sender();
     }
 
     /// Forgets what was to be written once a write has failed.

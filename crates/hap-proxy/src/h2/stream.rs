@@ -992,6 +992,9 @@ impl H2Response<'_> {
                 self.sent.done = true;
             }
         }
+        if self.sent.done {
+            self.link.borrow_mut().write_now();
+        }
         Ok(())
     }
 

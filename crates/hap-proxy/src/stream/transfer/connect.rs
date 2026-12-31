@@ -226,7 +226,13 @@ pub(super) async fn connected<C: Client>(
         key: &key,
         thread,
         first: stream.first,
-        unlooked: !matches!(stream.session.mux, crate::session::ClientMux::H1(_)),
+        unlooked: match &stream.session.mux {
+            crate::session::ClientMux::H1(_) => false,
+            // A request of HTTP/2 whose connection had to wait for it came out of
+            // a look at the sockets too.
+            crate::session::ClientMux::H2(link, _) => !link.borrow().read_waited,
+            _ => true,
+        },
     };
     stream.websocket = is_websocket(&stream.request);
     let found = if !stream.websocket
