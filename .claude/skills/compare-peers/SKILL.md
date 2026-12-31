@@ -21,6 +21,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `load.py` | Many connections counting requests in a shared table: both nodes must hold the exact number of every key. |
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
+| `lesson_waits.py` | Where the time of a lesson goes: CPU, wait for a core, sleeps and the teacher's `TCP_INFO` (segments, stopped by the window), pairings in turns (release builds, root). |
 | `resync.py` | What a teacher sends a newcomer while entries expire, and what each holds over time (release builds). |
 
 ## Cost
@@ -70,6 +71,13 @@ comparisons, both a matter for any task which talks over a `Transport`:
   started again (`coll=1` in the newcomer's `show peers`), in the reference too (`speed.py` with `CC`, 30 runs).
 
 ## Facts which cost time
+
+- A lesson of a million entries is as long as the newcomer's CPU: the teacher takes a third of it and is stopped by the
+  newcomer's receive window for most of it, in every pairing (`lesson_waits.py`). Look for time in `peers/learn.rs`,
+  `peers/turn.rs` and `Table::insert`, not in the sockets.
+- To see lines under callgrind: `CARGO_PROFILE_QUICK_DEBUG=line-tables-only CARGO_PROFILE_QUICK_STRIP=none cargo build
+  --profile quick` (6 minutes the first time), then `callgrind_annotate --auto=yes`. Totals of `instr.py` move by a third
+  with how much of the lesson is sent again: compare a function's instructions over its calls.
 
 - A lesson is followed by all of the table once more: the acknowledgements which come while it is taught count for
   nothing, so the confirm sets the teacher back to what was acknowledged before the request, and it sends from there as
