@@ -389,10 +389,12 @@ impl Txn for CliStream<'_> {
         set
     }
 
-    fn declare_var(&mut self, var: &VarDesc) {
+    fn declare_var(&mut self, var: &VarDesc) -> bool {
+        let mut declared = false;
         self.with_vars(&mut |scopes, limits| {
-            scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
+            declared = scopes.set(var, None, cond::CREATEONLY | cond::PERMANENT, limits);
         });
+        declared
     }
 
     fn unset_var(&mut self, name: &[u8]) -> bool {

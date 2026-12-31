@@ -165,7 +165,12 @@ pub(crate) fn variable_arg(
         return Err(Some("unexpected argument type".into()));
     };
     let desc = VarDesc::parse(name)?;
-    if desc.scope == vars::Scope::Proc && !env.vars.declare(&desc, &env.var_limits) {
+    let declared = desc.scope != vars::Scope::Proc
+        || match &mut env.process {
+            Some(process) => process(&desc),
+            None => env.vars.declare(&desc, &env.var_limits),
+        };
+    if !declared {
         return Err(None);
     }
     args[at] = Arg::Var(desc);

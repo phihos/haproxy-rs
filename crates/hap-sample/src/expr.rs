@@ -8,7 +8,7 @@ use crate::late::Late;
 use crate::pattern::{Parser, PatternStore, Reader, Resolver};
 use crate::registry::{Conv, Fetch, Keywords, LUA_PREFIX};
 use crate::sample::{Cast, Sample, SmpType};
-use crate::vars::{VarLimits, Vars};
+use crate::vars::{VarDesc, VarLimits, Vars};
 use hap_core::msg;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -173,6 +173,8 @@ pub struct ParseEnv<'a> {
     /// to as far as `var_limits` allows.
     pub vars: Vars,
     pub var_limits: VarLimits,
+    /// Where they are declared instead once the process serves; false when there is no room.
+    pub process: Option<&'a mut dyn FnMut(&VarDesc) -> bool>,
     /// The ACLs of the current proxy.
     pub acls: AclSet,
     /// What is used that the runtime cannot answer yet.
@@ -227,6 +229,7 @@ impl<'a> ParseEnv<'a> {
             patterns: PatternStore::default(),
             vars: Vars::default(),
             var_limits: VarLimits::default(),
+            process: None,
             acls: AclSet::default(),
             unanswered: Vec::new(),
             connection_secrets: Vec::new(),

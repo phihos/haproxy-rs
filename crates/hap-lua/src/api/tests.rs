@@ -150,8 +150,9 @@ impl Txn for Stream {
         self.vars.insert(name.to_vec(), value);
         true
     }
-    fn declare_var(&mut self, var: &hap_sample::vars::VarDesc) {
+    fn declare_var(&mut self, var: &hap_sample::vars::VarDesc) -> bool {
         self.edits.push(format!("declare {:?}", var.scope));
+        &*var.name != b"full"
     }
     fn unset_var(&mut self, name: &[u8]) -> bool {
         self.vars.remove(name);
@@ -1486,6 +1487,19 @@ fn a_panic_under_a_keyword_or_an_action_is_an_error_of_that_call() {
     );
     assert!(matches!(outcomes[..], [Outcome::Panic(_)]), "{outcomes:?}");
     assert!(stream.logs.is_empty());
+}
+
+/// `vars_check_arg` fails where the process has no room, and its caller says so in its own words.
+#[test]
+fn a_process_variable_without_room_fails_the_check_of_the_argument() {
+    let (_, stream) = run(
+        &action(
+            "core.log(1, tostring(select(2, pcall(txn.c.concat, txn.c, 'x', '', 'proc.full'))))",
+        ),
+        Settings::default(),
+        true,
+    );
+    assert_eq!(stream.edits, ["declare Proc"]);
 }
 
 /// `vars_check_arg`
