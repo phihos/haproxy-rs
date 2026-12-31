@@ -213,3 +213,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `smart-accept`: `bind` lines of HTTP frontends no longer acknowledge each packet at once, and a request whose body is still to come has it acknowledged at once. A client with Nagle's algorithm which writes head and body apart waited 44 ms for each request behind our proxy and waits 0.1 ms now, as with C.
 
 31 December, `lua-long-work`: heaps of Lua above 4 MiB are collected in steps. Light requests beside a script which keeps a million tables and makes garbage, one thread: p99 80 ms before, 7.6 now, 118 in C; the longest 102, 15 and 157. The price is memory: 783 MB instead of 576 after repeated dumps of 500k entries (C 351), see `lua-memory`.
+
+31 December, `cache-bodies`: bodies in the cache lie in 16 kB pieces which the next ones use again. Clients which give up amid bodies of 3 kB to 5 MB while entries expire (cache of 64 MB, 4 threads, 2 minutes): 98 MB and flat, as C; before 140 to 168. Instructions of a hit of 5 MB 3.01M before, 2.93M now, 2.22M in C (`cache-forward`).

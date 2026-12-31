@@ -1,0 +1,17 @@
+title = "Large cache hits past the stream, and the small hit's 135 instructions"
+status = "ready"
+priority = 11
+depends_on = ["cache-bodies"]
+touches = ["crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-http/src/message/", "crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/cache.c: http_cache_fastfwd()", "src/applet.c: appctx_fastfwd()"]
+vtc = []
+details = """
+Left by cache-bodies; measure with its `bodycost.py` and compare with its `cache_hits.py`.
+1. Hits of 1 MB and 5 MB take 27% and 32% more instructions than C (627k and 2.93M against 492k and 2.22M): 9.5k for each 16 kB against 7.1k. C's cache hands the bytes to the client's multiplexer past the stream. A way from a service's `Body` piece to the client's output (h1 first, then h2) without the stream's response between; the filters, `tune.*zero-copy*` settings, timeouts, counters and the log stay as they are. CPU was level with C at 100 kB and 1 MB and 16% above at 5 MB.
+2. Hits of 1 kB and 16 kB cost 0.3% more than before cache-bodies: `Message::status_line` in stream/service.rs (36; `self.sent` can answer it), `Delivery::run` (36), `service::run` (49).
+3. With `tune.disable-zero-copy-forwarding` or `tune.applet.zero-copy-forwarding off` C's chunks hold 16328 bytes and ours 16336 in about 9 of 60 rounds (`GLOBAL=... cache_hits.py`, seeds 771 to 773).
+4. The sizes of DATA frames of a hit over HTTP/2 while C fast-forwards are not compared yet.
+5. `applet_zero_copy`, `h1_zero_copy_send` are read now, but still sit in `no_effect` of hap-config's settings: move them out and mend the comment.
+Compression's misses were looked at (1508 data misses a request against 1087, instruction misses 5106 against 3344, spread over the general functions): nothing of its own to mend.
+"""
