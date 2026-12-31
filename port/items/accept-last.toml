@@ -1,5 +1,5 @@
 title = "Accepting with several threads: the last differences"
-status = "ready"
+status = "active"
 priority = 12
 depends_on = ["accept-inline"]
 touches = ["crates/hap-proxy/src/listener/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/cli/sessions/", "crates/hap-net/src/transport.rs"]
