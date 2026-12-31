@@ -1,5 +1,5 @@
 title = "What it costs to answer each request of a burst at once"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["burst-latency"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/connect.rs"]
