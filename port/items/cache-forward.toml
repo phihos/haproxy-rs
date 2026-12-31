@@ -1,5 +1,5 @@
 title = "Large cache hits past the stream, and the small hit's 135 instructions"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["cache-bodies"]
 touches = ["crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-http/src/message/", "crates/hap-proxy/src/h1/"]

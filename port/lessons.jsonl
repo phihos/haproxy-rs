@@ -353,3 +353,4 @@
 {"item": "env-last", "refusals": {}, "lesson": "Scenarios run side by side on the same ports talk to each other: a network namespace each, or their differences mean nothing."}
 {"item": "burst-latency", "refusals": {}, "lesson": "A change of latency is judged on two optimised builds which differ in it alone, each measured twice in turns: development builds showed the same direction but not the cost at 200 connections."}
 {"item": "accept-order", "refusals": {}, "lesson": "The item's title said what C was thought to do; strace of C first showed that it does not. A counter of a loop which sleeps has to say whose it is: of one wake or of the task's life."}
+{"item": "cache-forward", "refusals": {}, "lesson": "Splitting the cost of one 16 kB piece before building showed that the copy was a sixth of it: the way through the stream was the price. Compare what a client reads, what the log says and the counters together; the log had a byte of its own."}
