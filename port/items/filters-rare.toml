@@ -14,4 +14,5 @@ Left by filters-last, 31 December; `random_filters.py` and `counters.py` of comp
 4. A request body of one byte with a trailer through `forward`: 504 `sH` over HTTP/3 and 500 `IH` over HTTP/1 in C, the reverse in ours.
 5. From compressed-chunks: 300,000 chunks of one byte through gzip (58 chunks of 138 bytes, ours 116 of 110, 104 and 31); a Lua filter with a limit in front of compression, chunked with trailers.
 6. Retries of compressed large bodies of HTTP/2 and HTTP/3 clients were not compared.
+7. `random_filters.py` seed 88211000 case 0, every run: a Lua filter `bodies limit 3` on a chunked response of 20063 bytes with `connection: close`: the client gets the same bytes, C logs `SD`, ours `--`.
 """
