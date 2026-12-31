@@ -14,5 +14,6 @@ Left by ends-told (scripts of the skills term-events and compare-http-exchanges)
 5. `cli_ends.py` `/part` with an HTTP/2 server: C `{f2f1,m2m1,e2e1,S2S1s2s1,E2E1,,}`, ours `{,,e1,S2S1s1,E2E1,,}`.
 6. `close_order.py` tcpcli: one `shutdown` of the server too many in mode tcp.
 7. `server_ends.py`: 31 to 40 of 558 differ, mostly `S2s1` against `S2S1s1` or `s1S1` with HTTP/2 and FastCGI servers: which of them differ in every run?
+8. HTTP/3: `sample_runtime.py` seed 99001000, cases 1, 3 and 14 of `exchanges.py`: in some runs ours answers 502 where C gives the server's 200 (also before timer-rounding): a server which answers and closes, probably, whose answer is lost to its reset. A client sees this one: first.
 Read the limit of a change from `icount.py`: 0.1% of the instructions of a request.
 """

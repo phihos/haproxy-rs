@@ -1,0 +1,15 @@
+title = "Timers: the files which still ask tokio, and fewer wakes with many checked servers"
+status = "ready"
+priority = 11
+depends_on = ["timer-rounding", "lua-args-last", "table-insert"]
+touches = ["crates/hap-proxy/src/lua/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime", "crates/haproxy/src/master/"]
+subsystems = []
+upstream = ["src/task.c: wake_expired_tasks()", "src/check.c", "src/clock.c: compute_poll_timeout()"]
+vtc = []
+details = """
+Left by timer-rounding (`timers.py`, skill compare-http-exchanges; `first_check.py`, compare-checks).
+1. These still take their timers from tokio and ring a millisecond late: `lua/{command,events,socket,task}.rs`, `peers/{sync,session}.rs`, `server/tls.rs`, `crates/haproxy/src/master/{applet,mod}.rs`. Move them to `runtime::timer` and empty `LEFT` of its test. Measure `core.msleep(1)`, `core.sleep`, a cosocket's `settimeout`, the peers' heartbeat and reconnect, `timeout connect` of a TLS server, `wait` of the master CLI.
+2. 100 servers checked every 100 ms: `epoll_wait` returns 259 times a second, 68 in C (332 before). Presumably C's checks fall into a few batches, as all which a poll wakes are armed again from one `now_ms`, and ours stay on milliseconds of their own. Confirm it, then bring the figure near C's: count with 100 and 1000 servers, CPU included, and that the times of the checks at the servers still look like C's (spread at the start, `spread-checks`).
+3. Half the way of a wait which the poll oversleeps: `q.py`-like measurement under 8 busy processes closed sooner than C at p75 (5.9 against 7.9 ms). Is C's loop later, and is that seen anywhere else? Only look; ours being sooner is no fault.
+4. The 200k limit through a stick table takes 0.35 s of CPU for 1.2 MB, C 0.20: where?
+"""

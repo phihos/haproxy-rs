@@ -203,3 +203,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `lua-calls`: methods cost 6% fewer instructions, the other scripts within 0.6% (pcall, varargs, metamethods 4 to 6% more time with the same instructions). Light requests beside 3 services which count, one thread, dev builds, median: C 0.6 ms, ours 1.3 before and after; the first version, which did not look at the sockets between two rounds, 16.
 
 31 December, `lua-host-calls` (`host_calls.py`, release, us a call, C, before, after): `sf:path` 0.18, 0.32, 0.26; `src_port` 0.13, 0.28, 0.22; `get_var` 0.17, 0.33, 0.31. The boundary boxed a closure and copied the arguments, and fetches locked the state twice. Left: the interpreter's call path, copies in hap-sample's arguments and variables, header edits.
+
+31 December, `timer-rounding`: every wait took a millisecond longer than in C (a 1 ms pause 2.33 ms at the median, now 1.39, C 1.28), as tokio and epoll each rounded up; deadlines are now armed at the millisecond C's `now_ms` names. Instructions of a request +0.3%. `epoll_wait` with 100 servers checked ten times a second 332 a second before, 259 now, 68 in C.
