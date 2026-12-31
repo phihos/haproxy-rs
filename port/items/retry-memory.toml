@@ -1,0 +1,14 @@
+title = "Memory of a request kept for a retry, and retry conditions not compared yet"
+status = "ready"
+priority = 11
+depends_on = ["retry-rest", "h2-download", "request-lines"]
+touches = ["crates/hap-proxy/src/stream/transfer/"]
+subsystems = []
+vtc = []
+details = """
+Left by retry-rest, 31 December.
+1. 300 requests held for a retry add 17 MB to ours and 7 MB to C, 57 and 23 kB each: C keeps the one buffer which was sent (`l7_buffer`). Which buffers does ours hold beside it while it waits for the response, and for how long?
+2. `retry_matrix.py` (compare-http-exchanges) has no `0rtt-rejected`, no TLS or HTTP/2 servers, and of the statuses only 503 and 404.
+3. Filters are asked about a body which arrives in the queue when it arrives in C, when the server is there in ours; the trace filter shows the order. The decision to retry is the same.
+4. Short gaps between head and body (up to 50 us, loopback): ours still takes both in one read more often than C (50 to 59 of 60, C 17 to 35), as it wakes later. Measure with an optimised build whether that is latency which can be saved.
+"""
