@@ -442,7 +442,7 @@ fn show_proc(procs: &[Proc], now: i64, debug: bool, out: &mut Vec<u8>) {
         [&title, "<type>", "<reloads>", "<uptime>", "<version>"],
         ["<ipc_fd[0]>".into(), "<ipc_fd[1]>".into()],
     );
-    if let Some(master) = procs.iter().find(|p| !p.is_worker()) {
+    if let Some(master) = super::procs::own(procs) {
         row(
             [
                 &std::process::id().to_string(),
@@ -493,7 +493,8 @@ mod tests {
 
     #[test]
     fn show_proc_lists_workers_of_both_generations() {
-        let master = Proc::new(Kind::Master, 1, 0);
+        let mut master = Proc::new(Kind::Master, 1, 0);
+        master.own = true;
         let worker = |pid, leaving| {
             let mut p = Proc::new(Kind::Worker, pid, 100);
             p.leaving = leaving;

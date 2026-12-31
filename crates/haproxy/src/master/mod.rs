@@ -75,6 +75,11 @@ pub use worker::Worker;
 use logs::SharedLog;
 use procs::{Kind, Proc};
 
+/// Set in a program which a master became by a reload. C asks its environment
+/// for it wherever it matters, so `unsetenv` and `resetenv` of a global section
+/// take it away.
+pub const REEXEC: &[u8] = b"HAPROXY_MWORKER_REEXEC";
+
 /// `maxconn` of the master's command line.
 const MAX_CLIENTS: usize = 10;
 
@@ -113,7 +118,7 @@ impl Start {
     ) -> Option<Start> {
         use std::os::unix::ffi::OsStrExt;
         let arguments: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
-        let reexec = env.get(b"HAPROXY_MWORKER_REEXEC").is_some();
+        let reexec = env.get(REEXEC).is_some();
         let mut procs = Vec::new();
         if reexec {
             let list = env.get(b"HAPROXY_PROCESSES").map(procs::deserialize);
@@ -225,10 +230,10 @@ pub fn fork(
     env: &mut Environment,
     diag: &mut Diagnostics,
 ) -> Side {
-    if !start.reexec {
-        start
-            .procs
-            .push(Proc::new(Kind::Master, std::process::id() as i32, now()));
+    // Asked again: the global section may have dropped the variable, and then
+    // the entries of the masters before stay beside this one.
+    if !start.reexec || env.get(REEXEC).is_none() {
+        procs::add_own(&mut start.procs, std::process::id() as i32, now());
     }
     let Ok(pair) = lasting_pair() else {
         diag.alert("Cannot create worker master CLI socketpair.");
@@ -470,6 +475,8 @@ impl Master {
         // The ends which C accepts on: of each worker's socket pair and of
         // the one for reloads.
         let pairs: Vec<RawFd> = (self.procs.borrow().iter())
+            // C accepts on no pair of an entry which is not its own.
+            .filter(|p| p.is_worker() || p.own)
             .map(|p| p.ipc[usize::from(!p.is_worker())])
             .filter(|&fd| fd >= 0)
             .collect();
@@ -501,7 +508,7 @@ impl Master {
         let recovery = log.is_none();
         // The pair on which the next program finds the client that reloads.
         if !lines.is_empty()
-            && let Some(own) = start.procs.iter_mut().find(|p| !p.is_worker())
+            && let Some(own) = start.procs.iter_mut().find(|p| p.own)
             && own.ipc[1] == -1
         {
             let Ok(pair) = lasting_pair() else {
@@ -548,7 +555,7 @@ impl Master {
         }
         let names = crate::listeners::environment_list(listeners.iter().map(Receiver::endpoint));
         let _ = env.set(b"HAPROXY_MASTER_CLI", &names, true);
-        if let Some(master) = start.procs.iter_mut().find(|p| !p.is_worker()) {
+        if let Some(master) = start.procs.iter_mut().find(|p| p.own) {
             // C forgets the failures as it enters its loop, also the one
             // which made a recovery.
             master.failed_reloads = 0;
@@ -556,6 +563,7 @@ impl Master {
         let tune = &global.tune;
         let bufsize = tune.bufsize as usize;
         let max_rewrite = usize::try_from(tune.max_rewrite).map_or(1024, |n| n.min(bufsize / 2));
+        let (diag_quiet, diag_verbose) = (diag.quiet, diag.verbose);
         let master = Master {
             counted: Default::default(),
             connected: Cell::new(0),
@@ -593,6 +601,16 @@ impl Master {
             debug: debug::Debug::new(global, settings.options, &start, listeners.len()),
             start,
         };
+        // `step_init_4()`
+        if env.get(REEXEC).is_none() {
+            if diag_quiet && !diag_verbose {
+                privileges::detach_stdio(privileges::null_device().as_ref());
+            }
+        } else if master.daemon {
+            let mut diag = master.diag.borrow_mut();
+            diag.quiet = true;
+            diag.verbose = false;
+        }
         process::die_on_broken_pipe(false);
         // After the worker has left, which keeps what the process was bound
         // to; a reload inherits this, as C's does.
@@ -676,7 +694,7 @@ impl Master {
     /// reload has failed.
     pub(super) fn prompt_state(&self) -> (u64, bool) {
         let procs = self.procs.borrow();
-        let failed = procs.iter().any(|p| !p.is_worker() && p.failed_reloads > 0);
+        let failed = procs::own(&procs).is_some_and(|p| p.failed_reloads > 0);
         (self.started.elapsed().as_secs(), failed)
     }
 
@@ -743,7 +761,7 @@ impl Master {
             std::process::id()
         ));
         self.armed.set(true);
-        if self.daemon && !self.start.reexec {
+        if self.daemon && self.env.get(REEXEC).is_none() {
             let mut diag = self.diag.borrow_mut();
             if !diag.quiet || diag.verbose {
                 privileges::detach_stdio(privileges::null_device().as_ref());
@@ -765,12 +783,7 @@ impl Master {
     /// `client` is to be answered by it. Returns only if that fails.
     pub(super) fn reload(&self, hard: bool, client: Option<RawFd>) {
         if let Some(client) = client {
-            let reload = self
-                .procs
-                .borrow()
-                .iter()
-                .find(|p| !p.is_worker())
-                .map(|p| p.ipc[0]);
+            let reload = self.procs.borrow().iter().find(|p| p.own).map(|p| p.ipc[0]);
             if let Some(reload) = reload {
                 let _ = hap_net::send_fd(reload, &client);
             }
@@ -792,7 +805,7 @@ impl Master {
         for value in env.refused_names() {
             self.warning(refused(value));
         }
-        let _ = env.set(b"HAPROXY_MWORKER_REEXEC", b"1", true);
+        let _ = env.set(REEXEC, b"1", true);
         let _ = env.set(b"HAPROXY_MASTER_ID", &self.master_id, true);
         let _ = env.set(b"HAPROXY_PROCESSES", &procs::serialize(&procs), true);
         let mut argv = vec![self.start.invoked.clone()];
@@ -876,11 +889,8 @@ impl Master {
                 stop.notify_one();
             }
             close(child.ipc[0]);
-            let first = self
-                .procs
-                .borrow()
-                .iter()
-                .any(|p| !p.is_worker() && p.reloads == 0);
+            // Also after a reload which made an entry of its own.
+            let first = procs::own(&self.procs.borrow()).is_some_and(|p| p.reloads == 0);
             if first {
                 self.exit(status);
             }
@@ -1151,7 +1161,7 @@ fn listen_reload(master: &Rc<Master>) {
         .procs
         .borrow()
         .iter()
-        .find(|p| !p.is_worker())
+        .find(|p| p.own)
         .map_or(-1, |p| p.ipc[1]);
     if let Some(receiver) = pair_listener(channel) {
         spawn_local(accept(master.clone(), receiver, Source::Reload));

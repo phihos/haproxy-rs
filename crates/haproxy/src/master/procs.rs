@@ -16,6 +16,10 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proc {
     pub kind: Kind,
+    /// The master's entry which stands for this process (`proc_self`). There
+    /// are others once the configuration drops `HAPROXY_MWORKER_REEXEC`.
+    /// Not handed on.
+    pub own: bool,
     pub pid: i32,
     /// Forked and not yet ready (`PROC_O_INIT`).
     pub init: bool,
@@ -37,6 +41,7 @@ impl Proc {
     pub fn new(kind: Kind, pid: i32, started: i64) -> Proc {
         Proc {
             kind,
+            own: false,
             pid,
             init: false,
             leaving: false,
@@ -103,6 +108,11 @@ pub fn deserialize(text: &[u8]) -> Option<Vec<Proc>> {
             }
         }
         if p.pid > 0 {
+            // The last master listed stands for this process.
+            if p.kind == Kind::Master {
+                procs.iter_mut().for_each(|p: &mut Proc| p.own = false);
+                p.own = true;
+            }
             p.leaving = p.reloads > 0 && p.is_worker();
             procs.push(p);
         }
@@ -112,6 +122,20 @@ pub fn deserialize(text: &[u8]) -> Option<Vec<Proc>> {
         .iter()
         .any(|p| p.kind == Kind::Master)
         .then_some(procs)
+}
+
+/// The entry of this master (`proc_self`).
+pub fn own(procs: &[Proc]) -> Option<&Proc> {
+    procs.iter().find(|p| p.own)
+}
+
+/// Adds the entry of a master which has none yet or has dropped the mark of a
+/// reload (`mworker_prepare_master`); it stands for this process from now on.
+pub fn add_own(procs: &mut Vec<Proc>, pid: i32, started: i64) {
+    procs.iter_mut().for_each(|p| p.own = false);
+    let mut master = Proc::new(Kind::Master, pid, started);
+    master.own = true;
+    procs.push(master);
 }
 
 /// The worker that `@1` means: that of the current configuration, else the
@@ -237,6 +261,11 @@ mod tests {
         assert_eq!(order, [12, 11, 10]);
         assert!(!procs[0].leaving && procs[1].leaving && !procs[2].leaving);
         assert_eq!(deserialize(&serialize(&procs)), Some(procs));
+        let mut procs = master_and_two_workers();
+        add_own(&mut procs, 20, 9);
+        let again = deserialize(&serialize(&procs)).expect("masters");
+        let own: Vec<i32> = again.iter().filter(|p| p.own).map(|p| p.pid).collect();
+        assert_eq!(own, [20]);
         assert_eq!(deserialize(b"|type=w;pid=1"), None);
     }
 

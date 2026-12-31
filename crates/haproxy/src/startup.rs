@@ -512,8 +512,17 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
 
     // C's `devnullfd`, opened before any chroot.
     let null = privileges::null_device();
-    if diag.quiet && !diag.verbose {
-        privileges::detach_stdio(null.as_ref());
+    // `step_init_4()`: a worker of a reloaded master has the mark again unless
+    // the configuration takes it away.
+    let marked = env.get(crate::master::REEXEC).is_some();
+    let background = options.daemon || global.daemon;
+    if !marked {
+        if diag.quiet && !diag.verbose {
+            privileges::detach_stdio(null.as_ref());
+        }
+    } else if background {
+        diag.quiet = true;
+        diag.verbose = false;
     }
     if limits::check_descriptors(&input, &limits, &mut OpenFiles, program, diag).is_none() {
         return 1;
@@ -634,6 +643,11 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     if global.set_dumpable
         && privileges::make_dumpable(global.strict_limits, invoked, diag).is_none()
     {
+        return 1;
+    }
+    // A process on its own which did not go to the background, but is to run
+    // there, fails to tell its launcher (C's message goes unseen: it is quiet).
+    if marked && background && worker.is_none() {
         return 1;
     }
     if let Some(readiness) = readiness

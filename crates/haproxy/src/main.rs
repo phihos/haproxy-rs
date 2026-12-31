@@ -168,7 +168,10 @@ fn start(
 
     // Neither mode which only reads starts a worker.
     let mut master = None;
-    if options.master_worker && !options.check && options.dump_config.is_none() {
+    // A process started with the mark of a reload takes itself for a master,
+    // whatever its arguments say.
+    let marked = env.get(master::REEXEC).is_some();
+    if marked || (options.master_worker && !options.check && options.dump_config.is_none()) {
         master = master::Start::new(invoked, args, env, diag);
         if master.is_none() {
             return 1;
@@ -199,7 +202,9 @@ fn start(
         return 1;
     }
     if read::read(&files, &mut parser, env, diag, true).is_err() {
-        return match master.filter(|m| m.reexec) {
+        // A global section which dropped the mark ends the master here.
+        let kept = env.get(master::REEXEC).is_some();
+        return match master.filter(|m| m.reexec && kept) {
             Some(master) => keep_workers(master, "parse", options, &mut parser, env, diag),
             None => 1,
         };
@@ -231,7 +236,10 @@ fn start(
     let daemon = options.daemon || parser.global.daemon;
     // Before the second reading, whose errors the launcher then reports, and
     // before any thread exists.
-    let reloaded = master.as_ref().is_some_and(|m| m.reexec);
+    // A master which the global section has taken the mark from goes to the
+    // background again. One which only the configuration marks on its first
+    // start goes there as usual.
+    let reloaded = env.get(master::REEXEC).is_some() && master.as_ref().is_none_or(|m| m.reexec);
     let mut readiness = if daemon && !options.check && !reloaded {
         match process::daemonize(&program(invoked), diag) {
             Ok(readiness) => Some(readiness),
