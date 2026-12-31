@@ -1,0 +1,13 @@
+title = "SSLKEYLOGFILE leaves the environment, as in C"
+status = "ready"
+priority = 13
+depends_on = ["smart-accept"]
+touches = ["crates/haproxy/src/"]
+subsystems = []
+upstream = ["src/haproxy.c:3638", "src/haproxy.c:3700"]
+vtc = []
+details = """
+Found by smart-accept. Without `ssl-workaround-bogus-keylogfile` C removes `SSLKEYLOGFILE` from the environment once the global options are known, and again in a worker after `restore_env()`; ours keeps it. `SSLKEYLOGFILE=x`, `http-request return ... lf-string "${SSLKEYLOGFILE} %[env(SSLKEYLOGFILE)]"`: two empty values in C, `x` twice in ours.
+Find where in the order of start C does it (which sections still see the variable, `-c`, `-cc`, `.if defined(...)`, `setenv SSLKEYLOGFILE`, `presetenv`, `resetenv`, defaults of the discovery mode) and do the same: external checks, programs, Lua's `os.getenv`, a reload and a worker included.
+While there: compare the whole environment which children, scripts and `%[env()]` see in both programs, for a plain start, `-W`, `-Ws` and after a reload (`HAPROXY_*`, `LISTEN_*`, `NOTIFY_SOCKET`).
+"""

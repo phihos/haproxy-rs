@@ -209,3 +209,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `table-insert`: keys of stick tables are found by hash and put in order when a table is walked. Bytes per entry 174 to 330 against 207 to 335 in C; a lesson of a million shuffled keys 1.31 s, 1.50 before. `clear table` and filtered walks give way after a millisecond: with one thread and 1M entries the slowest of 2,000 requests a second waited 632 ms during a clear before, 9 now, 516 in C. The first walk of a table never walked takes 0.7 to 1.0 s for a million, during which requests are served.
 
 31 December, `lua-args-last` (instructions a call, C, before, after): `c:add` 2083, 3866, 3348; `req_hdr` 2588, 4675, 4137; `get_var` 1579, 2632, 2452; add and delete a header 5403, 6902, 6172. About 400 of each are the interpreter's own call, twice liblua's.
+
+31 December, `smart-accept`: `bind` lines of HTTP frontends no longer acknowledge each packet at once, and a request whose body is still to come has it acknowledged at once. A client with Nagle's algorithm which writes head and body apart waited 44 ms for each request behind our proxy and waits 0.1 ms now, as with C.
