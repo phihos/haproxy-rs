@@ -273,7 +273,10 @@ fn pieces_go_in_as_one() {
                 let pieces = std::iter::once(&data[..first]).chain(data[first..].chunks(13));
                 assert_eq!(parts.push_pieces(len, pieces, false), took);
             }
-            assert!(whole.blocks().eq(parts.blocks()), "{capacity} {first} {len}");
+            assert!(
+                whole.blocks().eq(parts.blocks()),
+                "{capacity} {first} {len}"
+            );
             assert_eq!(whole.used(), parts.used());
         }
     }

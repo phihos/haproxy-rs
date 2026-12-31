@@ -573,7 +573,8 @@ pub(super) async fn run<C: Client>(
             };
             let came = async {
                 if reads {
-                    let left = timeout.map(|t| t.saturating_sub(now.saturating_duration_since(active)));
+                    let left =
+                        timeout.map(|t| t.saturating_sub(now.saturating_duration_since(active)));
                     request.receive(&mut chunk, left).await
                 } else {
                     request.gone(None).await;

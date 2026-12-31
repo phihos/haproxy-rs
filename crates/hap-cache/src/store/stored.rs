@@ -70,7 +70,8 @@ impl Body {
     /// Room for `length` bytes to come, as far as the first piece goes.
     pub(crate) fn expect(&mut self, length: usize) {
         self.first.reserve_exact(length.min(PIECE));
-        self.more.reserve_exact(length.div_ceil(PIECE).saturating_sub(1));
+        self.more
+            .reserve_exact(length.div_ceil(PIECE).saturating_sub(1));
     }
 
     pub(crate) fn push(&mut self, mut data: &[u8]) {
