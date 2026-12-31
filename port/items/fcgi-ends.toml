@@ -1,5 +1,5 @@
 title = "FastCGI servers: how their ends are told, and memory with hostile ones"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["zero-timeouts"]
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-http/src/fcgi"]
