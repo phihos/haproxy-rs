@@ -30,11 +30,11 @@ use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 use std::future::poll_fn;
 use std::hint::cold_path;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
@@ -785,7 +785,10 @@ pub(super) fn receive_response<'r>(
             } else {
                 let record = errors_of_response(
                     &stream.shared,
-                    stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
+                    stream
+                        .server_conn
+                        .as_ref()
+                        .and_then(|c| c.glitches.as_ref()),
                     stream,
                     progress,
                     back,
@@ -797,12 +800,15 @@ pub(super) fn receive_response<'r>(
                 parked!(yield_now().await);
                 let left = room.saturating_sub(stream.response.used().saturating_sub(used_before));
                 let record = errors_of_response(
-                &stream.shared,
-                stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
-                stream,
-                progress,
-                back,
-            );
+                    &stream.shared,
+                    stream
+                        .server_conn
+                        .as_ref()
+                        .and_then(|c| c.glitches.as_ref()),
+                    stream,
+                    progress,
+                    back,
+                );
                 parsed = source.parse(&mut stream.response, left, record);
             }
             if stream.response.used() > before || source.is_done() && !was_done {
@@ -851,12 +857,15 @@ pub(super) fn receive_response<'r>(
                 let room = (shared.payload_limit() + stream.response.grown())
                     .saturating_sub(stream.response.used());
                 let record = errors_of_response(
-                &stream.shared,
-                stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
-                stream,
-                progress,
-                back,
-            );
+                    &stream.shared,
+                    stream
+                        .server_conn
+                        .as_ref()
+                        .and_then(|c| c.glitches.as_ref()),
+                    stream,
+                    progress,
+                    back,
+                );
                 source
                     .parse(&mut stream.response, room, record)
                     .map_err(|()| ResponseError::Invalid)?;

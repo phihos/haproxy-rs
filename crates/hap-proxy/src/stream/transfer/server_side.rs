@@ -1,8 +1,8 @@
 //! The server's side of one exchange: its connection, or its stream of one.
 
-use crate::h1::split::{ReadHalf, WriteHalf};
 use super::connect::Upstream;
 use crate::h1::Glitched;
+use crate::h1::split::{ReadHalf, WriteHalf};
 use crate::h1::{Reader, Want, Writer};
 use crate::runtime::counters::H1Stream;
 use crate::server;

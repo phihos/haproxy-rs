@@ -1,9 +1,9 @@
 //! Sending the request and its body, and reading it from the client.
 
-use crate::h1::split::WriteHalf;
 use super::Signal;
 use crate::filters::{Filters, Step};
 use crate::h1::spare;
+use crate::h1::split::WriteHalf;
 use crate::h1::{Passage, WriteError};
 use crate::log;
 use crate::runtime::Shared;

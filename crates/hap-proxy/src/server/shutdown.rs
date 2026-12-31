@@ -4,7 +4,7 @@
 //! C: server.c: srv_shutdown_streams
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering, AtomicUsize};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Waker};
 

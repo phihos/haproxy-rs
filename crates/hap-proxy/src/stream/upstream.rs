@@ -1,8 +1,8 @@
 //! The server's side of an exchange, whichever protocol it speaks: where the
 //! request is written to and where the response is read from.
 
-use crate::h1::split::{ReadHalf, WriteHalf};
 use crate::h1::Glitched;
+use crate::h1::split::{ReadHalf, WriteHalf};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
