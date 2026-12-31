@@ -644,6 +644,8 @@ impl Lua {
         if self.heap.total > self.heap.threshold && !self.gc_stopped {
             self.thread.collect_top = Some(dead_from);
             self.collect_some();
+            // A step which has not looked at this thread must not leave that for a later one to go by.
+            self.thread.collect_top = None;
         }
         if self.heap.to_finalize.is_empty() {
             return None;
