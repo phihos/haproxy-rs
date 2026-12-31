@@ -201,3 +201,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `tls-resume-name`: a client which comes back under another server name is resumed: 400 at once took 595 ms and 567 ms of CPU before, 198 and 184 now (dev builds), 173 and 101 in a release build, C 262 and 180.
 
 31 December, `lua-calls`: methods cost 6% fewer instructions, the other scripts within 0.6% (pcall, varargs, metamethods 4 to 6% more time with the same instructions). Light requests beside 3 services which count, one thread, dev builds, median: C 0.6 ms, ours 1.3 before and after; the first version, which did not look at the sockets between two rounds, 16.
+
+31 December, `lua-host-calls` (`host_calls.py`, release, us a call, C, before, after): `sf:path` 0.18, 0.32, 0.26; `src_port` 0.13, 0.28, 0.22; `get_var` 0.17, 0.33, 0.31. The boundary boxed a closure and copied the arguments, and fetches locked the state twice. Left: the interpreter's call path, copies in hap-sample's arguments and variables, header edits.

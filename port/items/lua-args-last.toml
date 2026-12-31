@@ -1,0 +1,14 @@
+title = "Lua: arguments and variables without copies, odd arguments as C takes them"
+status = "ready"
+priority = 11
+depends_on = ["lua-host-calls"]
+touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_lua2arg_check(), hlua_run_sample_fetch(), hlua_run_sample_conv(), hlua_set_var()", "src/vars.c", "src/sample.c", "src/arg.c"]
+vtc = []
+details = """
+Left by lua-host-calls; `host_calls.py` and `fetch_calls.py` of compare-with-liblua measure both parts.
+1. Faults, all found by `fetch_calls.py` (seeds 11, 23 and 4471) and older than that item: strings from Lua with a NUL byte in `query`, `var`, `distcc_body`, `hdr_val`, `req_hdr_val`, `req_fhdr_cnt`, `iif`, `json_query`, `be2hex`; `http_date` of a string which is no number (year 1900 in C); `ipv4('58')` (`3.0.0.0` in C); `ipmask` with huge numbers. Take each as C does. Which of these does a configuration show as well, without Lua? Three unused seeds with 250 batches must then differ in nothing which is not chance.
+2. A call which panics takes down more than itself: `dump_all_vars()` did so until that item, and every later answer of the process was empty. Look for what a panic in a fetch, converter or Lua function leaves behind (a poisoned lock, a worker thread gone) and make sure that the process serves on, with a unit test which panics on purpose. Search hap-sample for other places which index arguments (`args[0]`) in a check function or in `run`: a call from Lua may give fewer than a configuration can.
+3. Cost, CPU per call in us, C and ours: `c:add` .24 and .39, `f:req_hdr('host')` .26 and .46, `get_var` .17 and .31, `set_var` .20 and .29, `map:lookup` .17 and .33, `applet:add_header` .25 and .45, `applet:get_var` .16 and .31. `args_from_values` copies each string again and grows a vector, `ParseEnv::new` runs for every converter with a check, `VarDesc::new` allocates the name, reading a variable clones its data, `add_header`, `del_header` and the applet's methods still box and copy, the methods of a txn lock the state to find their class. The same code runs for the rules of a configuration: say what `http-request set-var` and a rule with converters gain (`rules_cost.py`, `icount.py`).
+"""
