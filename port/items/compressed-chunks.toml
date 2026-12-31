@@ -1,5 +1,5 @@
 title = "Compressed responses cut into C's chunks; what `show cache` leaves out"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["cache-cost", "log-then-release"]
 touches = ["crates/hap-proxy/src/filters/compression.rs", "crates/hap-proxy/src/filters/chain.rs", "crates/hap-proxy/src/stream/transfer", "crates/hap-proxy/src/cli/cache.rs", "crates/hap-core/src/slz"]
