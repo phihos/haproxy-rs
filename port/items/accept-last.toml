@@ -1,0 +1,16 @@
+title = "Accepting with several threads: the last differences"
+status = "ready"
+priority = 12
+depends_on = ["accept-inline"]
+touches = ["crates/hap-proxy/src/listener/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/cli/sessions/", "crates/hap-net/src/transport.rs"]
+subsystems = []
+upstream = ["src/listener.c: listener_accept(), accept_queue_process()", "src/session.c: session_accept_fd()", "src/ev_epoll.c: _do_poll()"]
+vtc = []
+details = """
+Left by accept-inline (`reconnect.py`, `newconn.py`, `accept_rules.py`, skill compare-http-exchanges).
+1. With 4 threads ours counts the connection just ended at the accept of the next more often than C ([2/1]: HTTP/1 12% against 3.8, HTTP/2 24 against 15; HTTP/2 [2/2] 5.5 against 3.7), `reconnect.py BIN 3000 h1:4 h2:4`. A trace showed the old connection's thread seeing the FIN late, at times while blocked on `shared.accepting` (200 us). Without that lock, with a queue for local accepts and with a yield in serve_queue nothing changed. Next idea: which thread is given the connection (C: the least loaded of two, by `li_per_thr` and the length of the accept queue), and what wakes it.
+2. 1.83 `sched_yield` a connection at 4 threads come from `shared.accepting.lock()`; C takes none (`tune.listener.multi-queue`, the poller's exclusive wake-up). Can the lock go, or be held for the accept alone?
+3. `show sess all`: `fd.state` 121 in C, 21 in ours for a plain connection whose request had to be waited for (late, split, the next on a kept one, `mode tcp`): needs a note in hap-net's transport that the poller told of input. The same in `show fd`.
+4. Least-conn among listeners, `conn_rate` beside a client which comes back: not compared.
+5. Instructions of a new plain connection 31.2k against 26.5k in C (release): serve_request 4.3k, malloc and free 3.8k, Context::park 1.3k.
+"""
