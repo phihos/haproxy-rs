@@ -1,5 +1,5 @@
 title = "Bodies of the cache reach the client without a copy per chunk"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["cache-cost-rest", "response-order"]
 touches = ["crates/hap-http/src/message/store", "crates/hap-cache/", "crates/hap-proxy/src/service", "crates/hap-proxy/src/stream/transfer"]
