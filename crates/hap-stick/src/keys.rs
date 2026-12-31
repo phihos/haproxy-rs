@@ -133,9 +133,17 @@ impl Keys {
         // In order they go in with far fewer misses, and the start of most
         // keys sorts them without reading the entry again.
         new.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.key.cmp(&*b.1.key)));
-        for (_, entry) in new {
+        // Many at once are built into a set of their own and merged, which
+        // fills its nodes: put in one by one in order they stay half empty.
+        let many = new.len() > self.ordered.len() / 8;
+        let new = new.into_iter().map(|(_, entry)| {
             entry.ordered.store(true, Ordering::Relaxed);
-            self.ordered.insert(ByKey(entry));
+            ByKey(entry)
+        });
+        if many {
+            self.ordered.append(&mut new.collect());
+        } else {
+            self.ordered.extend(new);
         }
     }
 
