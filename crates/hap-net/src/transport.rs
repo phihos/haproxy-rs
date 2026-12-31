@@ -1074,3 +1074,52 @@ impl Drop for Transport {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    use tokio::io::AsyncReadExt as _;
+
+    use super::*;
+
+    fn pair() -> (Transport, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().expect("pair");
+        ours.set_nonblocking(true).expect("nonblocking");
+        let transport = Transport::new(Socket::from(OwnedFd::from(ours)), false);
+        (transport.expect("registered"), theirs)
+    }
+
+    #[tokio::test]
+    async fn input_which_was_there_at_once_says_nothing_of_the_poller() {
+        let (mut transport, mut peer) = pair();
+        peer.write_all(b"a").expect("written");
+        let mut got = [0; 8];
+        assert_eq!(transport.read(&mut got).await.expect("read"), 1);
+        assert!(!polled_in(transport.as_raw_fd()));
+        // The next has to be waited for.
+        let (read, ()) = tokio::join!(transport.read(&mut got), async {
+            tokio::task::yield_now().await;
+            peer.write_all(b"b").expect("written");
+        });
+        assert_eq!(read.expect("read"), 1);
+        assert!(polled_in(transport.as_raw_fd()));
+        // It stays with the connection on another runtime.
+        let fd = transport.as_raw_fd();
+        let moved = transport.detach().attach().expect("attached");
+        assert!(polled_in(fd) && moved.as_raw_fd() == fd);
+    }
+
+    #[tokio::test]
+    async fn a_read_which_found_nothing_says_that_input_was_waited_for() {
+        let (mut transport, mut peer) = pair();
+        let mut got = [0; 8];
+        assert!(transport.try_read(&mut got).is_err());
+        peer.write_all(b"a").expect("written");
+        transport.readable().await.expect("readable");
+        assert_eq!(transport.try_read(&mut got).expect("read"), 1);
+        assert!(polled_in(transport.as_raw_fd()));
+    }
+}
