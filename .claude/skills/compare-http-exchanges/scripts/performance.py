@@ -143,15 +143,17 @@ def measure(process):
 
 def memory(binary):
     process = start(binary, proxy_cfg, KEEP)
-    first = rss(process)
-    kept = []
-    for _ in range(2000):
+    # The first requests page in the program's code, which is no connection's (it was a kilobyte of each in ours).
+    first, kept = 0, []
+    for n in range(2200):
+        if n == 200:
+            first = rss(process)
         client = socket.create_connection(("127.0.0.1", KEEP))
         client.sendall(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
         client.recv(4096)
         kept.append(client)
     time.sleep(1)
-    each = (rss(process) - first) / len(kept)
+    each = (rss(process) - first) / (len(kept) - 200)
     for client in kept:
         client.close()
     stop(process)
