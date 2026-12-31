@@ -888,7 +888,7 @@ pub(super) async fn run(
             },
         );
     }
-    if !client_multiplexed {
+    if !client_multiplexed || matches!(server, Server::H2(..)) {
         stream.ends.steps = activity.steps.get();
     }
     stream.ends.tunnelled = true;

@@ -446,6 +446,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let mut server_stalled = false;
     if timed_out {
         timed_out_ends(&mut ends, !shared);
+        // The connection of a multiplexed client keeps its own account.
+        if multiplexed {
+            ends.client_mux = TermLog::default();
+        }
     } else if ends.silenced && outline.upgraded.is_some() {
         silenced_ends(&mut ends, multiplexed, h2.is_some());
     } else if let Some(server_first) = outline.upgraded {
@@ -781,6 +785,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     }
     // The tunnel has noted the shutdowns as it made them.
     if timed_out
+        && !multiplexed
         && let Some(probe) = socket
         && !probe.events().has(event::SHUTW)
     {
