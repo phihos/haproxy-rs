@@ -907,15 +907,30 @@ fn conclude_tcp(
     (server_eos, server_reset): (bool, bool),
     connected: bool,
 ) {
-    let [cause, _] = outline.termination;
-    let unreached = matches!(&outline.termination, b"SC" | b"sC");
-    let timeout = matches!(cause, b'c' | b's') && outline.termination != *b"sC";
+    let [cause, state] = outline.termination;
+    // The queue's time is none of the stream's (`timeout queue`); a client
+    // which has ended by then is told as one which ends now.
+    let queued = cause == b's' && state == b'Q';
+    let unreached = matches!(&outline.termination, b"SC" | b"sC") || queued && !eos && !reset;
+    let timeout = matches!(cause, b'c' | b's') && outline.termination != *b"sC" && !queued;
     let mut stream = |server: bool, event: u8| ends.stream.report(Place::Stream, server, event);
     let mut client_mux = TermLog::default();
     let mut server_mux = TermLog::default();
-    if timeout {
-        stream(false, event::TIMEOUT);
+    if timeout && cause == b's' && eos && !server_eos {
+        // The client had ended, and the server then ran out of time.
+        stream(false, event::SHUTR);
+        stream(true, event::SHUTW);
         stream(true, event::TIMEOUT);
+        stream(false, event::SHUTW);
+        client_mux.report(Place::Mux, false, event::SHUTR);
+        client_mux.report(Place::Mux, false, event::SHUTW);
+        server_mux.report(Place::Mux, true, event::SHUTW);
+    } else if timeout {
+        stream(false, event::TIMEOUT);
+        // Only a connected server has a time of its own to run.
+        if connected {
+            stream(true, event::TIMEOUT);
+        }
         stream(true, event::SHUTW);
         stream(false, event::SHUTW);
         client_mux.report(Place::Mux, false, event::SHUTW);
@@ -943,7 +958,10 @@ fn conclude_tcp(
         let server = outline.server_first;
         stream(server, event::SHUTR);
         stream(!server, event::SHUTW);
-        stream(!server, event::SHUTR);
+        // A server which was never there ends nothing.
+        if connected {
+            stream(!server, event::SHUTR);
+        }
         stream(server, event::SHUTW);
         let (first, second) = if server {
             (&mut server_mux, &mut client_mux)
