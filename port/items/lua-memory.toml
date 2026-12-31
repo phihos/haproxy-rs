@@ -1,5 +1,5 @@
 title = "Memory of large Lua heaps, and small differences left"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["lua-long-work"]
 touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/log/needs.rs", "crates/hap-proxy/src/stream/context.rs"]
