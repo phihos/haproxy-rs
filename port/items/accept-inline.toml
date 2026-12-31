@@ -1,5 +1,5 @@
 title = "Accept and count connections with several threads in C's order"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["accept-order"]
 touches = ["crates/hap-proxy/src/listener", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/runtime"]
