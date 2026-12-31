@@ -398,6 +398,8 @@ struct Ring {
 /// The keys tickets are made with, which `set ssl tls-key` moves on.
 pub struct TicketKeys {
     ring: RwLock<Ring>,
+    /// Tells these keys from any other ones of the process.
+    number: u64,
 }
 
 impl std::fmt::Debug for TicketKeys {
@@ -408,9 +410,23 @@ impl std::fmt::Debug for TicketKeys {
 
 impl TicketKeys {
     fn of(keys: Vec<TicketKey>, current: usize) -> TicketKeys {
+        static MADE: AtomicU64 = AtomicU64::new(0);
         TicketKeys {
             ring: RwLock::new(Ring { keys, current }),
+            number: MADE.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    /// The context of the sessions of a line with `allow-0rtt` and tickets.
+    /// C's are tickets of these keys and open for no other line; ours are
+    /// kept in the cache, which all lines share.
+    pub(super) fn bound(&self, context: ContextId) -> ContextId {
+        let mut hash = Sha256::new();
+        hash.update(&context);
+        hash.update(&self.number.to_be_bytes());
+        let mut bound = ContextId::default();
+        bound.copy_from_slice(&hash.finish().as_ref()[..8]);
+        bound
     }
 
     fn ring(&self) -> RwLockReadGuard<'_, Ring> {

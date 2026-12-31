@@ -7,7 +7,7 @@ another (or the same) line under another name, and what the client and the fetch
 
 A line with `!!` is a case which only we resume: there must be none.
 """
-import atexit, concurrent.futures, os, random, shutil, subprocess, sys, tempfile, time
+import atexit, concurrent.futures, os, random, re, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -142,7 +142,7 @@ def run(port, version, name, extra, session_out=None, session_in=None):
             out.append(line.split(",")[0])
         elif line.startswith("R="):
             # s_client writes beside the response.
-            out.append(line.replace("---", "").removesuffix("closed").strip())
+            out.append(re.sub(r"(P=TLSv1\.[23]).*", r"\1", line))
         elif line.startswith("Early data was"):
             out.append(line)
     return " ".join(dict.fromkeys(out))

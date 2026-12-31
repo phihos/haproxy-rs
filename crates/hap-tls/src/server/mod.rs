@@ -893,6 +893,8 @@ struct Asked {
     /// Whether an older one is; true when unknown.
     below13: bool,
     certificate_signatures: Option<Vec<u16>>,
+    /// The server name as it was written.
+    name: Option<Vec<u8>>,
     /// The groups a key share was sent for.
     shares: Vec<u16>,
 }
@@ -909,6 +911,7 @@ impl Asked {
             tls13: crate::hello::offers_tls13(&hello),
             below13: crate::hello::offers_below_tls13(&hello),
             certificate_signatures: crate::hello::certificate_signatures(&hello),
+            name: crate::hello::server_name(&hello),
             shares: crate::hello::key_shares(&hello),
         })
     }
@@ -1496,17 +1499,15 @@ impl Server {
         };
         let keys = Arc::new(Keys::default());
         config.key_log = keys.clone();
-        let kept = resume::Kept {
+        let sent = asked.name.as_deref().or(server_name);
+        let mut kept = resume::Kept {
             // Of a generated certificate the context is empty.
             context: generated_key
                 .as_ref()
                 .map_or(instance.id, |_| ContextId::default()),
             group: agreed.unwrap_or(0),
             found: verification.clone(),
-            name: resume::Name::new(
-                server_name,
-                received.and_then(crate::hello::server_name).as_deref().or(server_name),
-            ),
+            name: resume::Name::new(server_name, sent),
         };
         // A client of TLS 1.3 on a line with `allow-0rtt`: rustls takes early
         // data only with sessions which it keeps in the cache.
@@ -1519,6 +1520,12 @@ impl Server {
             // QUIC has its own limit: the flow control of the streams.
             config.max_early_data_size = if quic { u32::MAX } else { *most };
         }
+        if early.is_some() && context.tickets {
+            kept.context = self.ticket_keys.bound(kept.context);
+        }
+        let verifies = context.verify != Verify::None;
+        // OpenSSL caches no session of an empty context which was verified.
+        let uncached = generated_key.is_some() && verifies;
         let sessions = if early.is_some() && self.sessions.size() == 0 {
             let lifetime = self.sessions.lifetime();
             let made = || Arc::new(Sessions::new(EARLY_SESSIONS, lifetime));
@@ -1530,7 +1537,10 @@ impl Server {
         config.session_storage = Arc::new(resume::View {
             sessions: sessions.clone(),
             kept: kept.clone(),
-            allowed: allowed.clone(),
+            allowed: match uncached {
+                true => Arc::new(|| false),
+                false => allowed.clone(),
+            },
             early_age: early
                 .as_ref()
                 .and_then(|(_, hello)| crate::hello::ticket_age(hello)),
@@ -1544,7 +1554,6 @@ impl Server {
                 allowed,
             });
         }
-        let verifies = context.verify != Verify::None;
         if let Some(hello) = received.and_then(crate::hello::client_hello)
             && generated_key.is_some()
             && verifies
