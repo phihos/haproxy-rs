@@ -310,6 +310,7 @@ fn setupvalue(lua: &mut Lua) -> Outcome {
             name
         }
         Some(UpvalueAt::Host(f, i, _)) => {
+            lua.heap.written(function);
             if let Some(Function::Host { upvalues, .. }) = lua.heap.functions.get_mut(f.index()) {
                 upvalues[i] = value;
             }
@@ -357,6 +358,7 @@ fn upvaluejoin(lua: &mut Lua) -> Outcome {
         Some(Function::Lua { upvalues, .. }) => upvalues[j],
         _ => return Err(lua.arg_error(3, "Lua function expected")),
     };
+    lua.heap.written(Value::Function(first));
     // The cell must not be taken for one only its thread holds.
     if let Some(Upvalue::Open(..) | Upvalue::Closed(_)) = lua.heap.upvalues.get(cell.index())
         && let Some(Function::Lua { upvalues, .. }) = lua.heap.functions.get_mut(first.index())

@@ -547,3 +547,41 @@ fn a_panic_of_a_host_function_ends_its_coroutine_only() {
     );
     assert_eq!(lua.resume(thread, &[]), Resume::Done(vec![Value::Int(1)]));
 }
+
+/// A heap of some MB is collected in steps while the script goes on writing to what was looked at already.
+#[test]
+fn a_large_heap_collected_in_steps_keeps_what_is_reachable() {
+    let mut lua = Lua::new();
+    let script = br#"
+        local keep = {}
+        for i = 1, 30000 do keep[i] = { name = "entry " .. i } end
+        local old = setmetatable({}, { __mode = "v" })
+        for round = 1, 12 do
+            for i = 1, 30000, 7 do
+                local entry = keep[i]
+                entry.seen = { round, "round " .. round .. " of " .. i }
+                if i % 3 == 0 then entry.get = function() return entry.seen[1] end end
+                old[i] = { entry }
+                local garbage = { { "g" .. i }, { "h" .. round } }
+            end
+            local co = coroutine.wrap(function(x) local held = { x } held[2] = coroutine.yield() return held[1].v end)
+            co({ v = round })
+            for i = 1, 30000 do
+                local entry = keep[i]
+                assert(entry.name == "entry " .. i, i)
+                if entry.seen then assert(entry.seen[2] == "round " .. entry.seen[1] .. " of " .. i, i) end
+                if entry.get then assert(entry.get() == entry.seen[1], i) end
+            end
+            assert(co({}) == round)
+        end
+        collectgarbage()
+        assert(next(old) == nil)
+        return collectgarbage("count")
+    "#;
+    let function = lua.load(script, b"=steps").unwrap();
+    let held = lua.call(function, &[]).unwrap();
+    let Value::Float(kilobytes) = held[0] else {
+        panic!("{held:?}");
+    };
+    assert!((4_000.0..30_000.0).contains(&kilobytes), "{kilobytes}");
+}

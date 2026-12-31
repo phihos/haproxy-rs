@@ -227,6 +227,7 @@ impl Lua {
         let (Value::Table(table), Value::Str(key)) = (table, key) else {
             return false;
         };
+        self.heap.written(Value::Table(table));
         let table = self.heap.tables.get_mut(table.index());
         table.is_some_and(|table| table.replace_str(key, value))
     }
@@ -642,7 +643,7 @@ impl Lua {
     fn safepoint(&mut self, pc: usize, dead_from: usize) -> Option<Stepped> {
         if self.heap.total > self.heap.threshold && !self.gc_stopped {
             self.thread.collect_top = Some(dead_from);
-            self.collect_garbage();
+            self.collect_some();
         }
         if self.heap.to_finalize.is_empty() {
             return None;

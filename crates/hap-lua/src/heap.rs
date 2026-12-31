@@ -7,19 +7,30 @@
 //! The sizes counted are those C Lua would use for the same objects, approximately.
 
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
 use crate::bytecode::Proto;
+use crate::gc::Cycle;
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, UpvalRef, UserDataRef, Value};
 use crate::vm::{HostFn, Thread};
 
+/// Not reached by the collector.
+pub(crate) const WHITE: u8 = 0;
+/// Reached: waiting to be traversed, or traversed.
+pub(crate) const MARKED: u8 = 1;
+/// Reached, and written to since: to be traversed once more before the sweep.
+pub(crate) const AGAIN: u8 = 2;
+
 pub(crate) struct Arena<T> {
     pub slots: Vec<Option<T>>,
-    pub marks: Vec<bool>,
+    pub marks: Vec<Cell<u8>>,
     pub free: Vec<u32>,
+    /// The sweep is under way: what is made now is not to be taken by it.
+    pub black: bool,
 }
 
 impl<T> Default for Arena<T> {
@@ -28,18 +39,21 @@ impl<T> Default for Arena<T> {
             slots: Vec::new(),
             marks: Vec::new(),
             free: Vec::new(),
+            black: false,
         }
     }
 }
 
 impl<T> Arena<T> {
     pub fn insert(&mut self, object: T) -> u32 {
+        let mark = Cell::new(if self.black { MARKED } else { WHITE });
         if let Some(i) = self.free.pop() {
             self.slots[i as usize] = Some(object);
+            self.marks[i as usize] = mark;
             i
         } else {
             self.slots.push(Some(object));
-            self.marks.push(false);
+            self.marks.push(mark);
             (self.slots.len() - 1) as u32
         }
     }
@@ -53,18 +67,37 @@ impl<T> Arena<T> {
     }
 
     /// Marks slot `i`; true when it was not marked before.
-    pub fn mark(&mut self, i: usize) -> bool {
-        match self.marks.get_mut(i) {
-            Some(m) if !*m => {
-                *m = true;
+    pub fn mark(&self, i: usize) -> bool {
+        match self.marks.get(i) {
+            Some(m) if m.get() == WHITE => {
+                m.set(MARKED);
                 true
             }
             _ => false,
         }
     }
 
+    /// Forgets all marks, those a cycle which was not ended has left included.
+    pub fn whiten(&mut self) {
+        self.black = false;
+        for mark in &self.marks {
+            mark.set(WHITE);
+        }
+    }
+
     pub fn marked(&self, i: usize) -> bool {
-        self.marks.get(i).copied().unwrap_or(false)
+        self.marks.get(i).is_some_and(|m| m.get() != WHITE)
+    }
+
+    /// Whether slot `i` was marked and is to be traversed once more from now on.
+    fn again(&self, i: usize) -> bool {
+        match self.marks.get(i) {
+            Some(m) if m.get() == MARKED => {
+                m.set(AGAIN);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -252,9 +285,42 @@ pub(crate) struct Heap {
     pub finalizable: Vec<Value>,
     /// Unreachable objects whose finalizer has not run yet.
     pub to_finalize: VecDeque<Value>,
+    /// The collection under way, if it is one done in steps.
+    pub cycle: Cycle,
 }
 
 impl Heap {
+    /// `object` has been given a reference: while a collection marks in steps, one which has been looked at is to
+    /// be looked at again (`luaC_barrierback`). Threads are looked at again in any case, and so are upvalues.
+    #[inline]
+    pub fn written(&mut self, object: Value) {
+        if self.cycle.marking() {
+            self.revisit(object);
+        }
+    }
+
+    #[cold]
+    fn revisit(&mut self, object: Value) {
+        let again = match object {
+            Value::Table(t) => self.tables.again(t.index()),
+            Value::Function(f) => self.functions.again(f.index()),
+            Value::UserData(u) => self.userdata.again(u.index()),
+            _ => false,
+        };
+        if again {
+            self.cycle.again.push(object);
+        }
+    }
+
+    /// A string which is found by its bytes may be one nothing holds, which the sweep has not come to yet.
+    #[inline]
+    fn found(&self, s: StrRef) -> StrRef {
+        if self.strings.black {
+            self.strings.mark(s.index());
+        }
+        s
+    }
+
     /// Bytes that can still be allocated.
     pub fn room(&self) -> usize {
         match self.limit {
@@ -288,7 +354,7 @@ impl Heap {
     pub fn intern(&mut self, bytes: &[u8]) -> Result<StrRef, OutOfMemory> {
         let short = bytes.len() <= MAX_HASHED;
         if short && let Some(&i) = self.interned.short.get(bytes) {
-            return Ok(StrRef(i));
+            return Ok(self.found(StrRef(i)));
         }
         self.charge(25 + bytes.len())?;
         let data: Arc<[u8]> = Arc::from(bytes);
@@ -302,7 +368,7 @@ impl Heap {
 
     /// The short string of `bytes`, or the long one which is a key, if there is one.
     pub fn existing(&self, bytes: &[u8]) -> Option<StrRef> {
-        self.interned.get(bytes)
+        self.interned.get(bytes).map(|s| self.found(s))
     }
 
     /// Whether two strings have the same bytes.
@@ -373,6 +439,7 @@ impl Heap {
         t: TableRef,
         change: impl FnOnce(&mut Table) -> R,
     ) -> Option<R> {
+        self.written(Value::Table(t));
         let table = self.tables.get_mut(t.index())?;
         let before = table.size_bytes();
         let result = change(table);

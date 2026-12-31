@@ -600,6 +600,7 @@ impl Lua {
 
     /// Sets the metatable of a table or userdata, or that of all values of another type.
     pub fn set_metatable(&mut self, value: Value, metatable: Option<TableRef>) {
+        self.heap.written(value);
         match value {
             Value::Table(t) => {
                 if let Some(table) = self.heap.tables.get_mut(t.index()) {
@@ -734,6 +735,7 @@ impl Lua {
                 .charge(bytes)
                 .map_err(|OutOfMemory| self.memory_error())?;
         }
+        self.heap.written(userdata);
         if let Some(u) = self.heap.userdata.get_mut(u.index()) {
             if index >= u.user_values.len() {
                 u.user_values.resize(index + 1, Value::Nil);

@@ -249,7 +249,7 @@ impl Lua {
             Resume::Error(error) => self.pinned.push(error.value),
             Resume::Preempted => {}
         }
-        self.collect_garbage();
+        self.collect_some();
         self.finalize_host_objects();
         self.pinned.truncate(kept);
     }

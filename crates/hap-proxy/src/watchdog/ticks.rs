@@ -139,9 +139,13 @@ mod tests {
         let mut ticks = Ticks::new(100 * MS, 0);
         for tick in 1..40 {
             ticks.grace(tick * 100 * MS);
-            assert!(!matches!(ticks.at(tick * 100 * MS, false, false), Tick::Panic { .. }));
+            assert!(!matches!(
+                ticks.at(tick * 100 * MS, false, false),
+                Tick::Panic { .. }
+            ));
         }
-        let end = (40..60).find(|&tick| matches!(ticks.at(tick * 100 * MS, false, false), Tick::Panic { .. }));
+        let end = (40..60)
+            .find(|&tick| matches!(ticks.at(tick * 100 * MS, false, false), Tick::Panic { .. }));
         assert_eq!(end, Some(50));
     }
 

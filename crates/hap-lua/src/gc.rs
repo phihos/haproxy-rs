@@ -1,9 +1,16 @@
 //! Mark and sweep, with weak tables, ephemerons and finalizers as the manual and `lgc.c` have them.
+//!
+//! A small heap is collected in one piece. A large one is collected in steps while the script allocates, as C does it:
+//! the marking goes on a little at a time, and an object which was looked at and is written to afterwards is noted
+//! ([`Heap::written`]). One step (the atomic one) ends the marking: it looks at the roots, the threads, the upvalues and
+//! the noted objects again, and deals with weak tables and finalizers. Then the sweep goes a run of slots at a time;
+//! what is made meanwhile is made marked. Where all of it is asked for (`collectgarbage()`, a memory limit) a cycle
+//! under way is dropped and a whole one is done.
 
 use std::sync::atomic::Ordering;
 
 use crate::bytecode::Proto;
-use crate::heap::{Arena, Function, Heap, Upvalue, UserData};
+use crate::heap::{Arena, Function, Heap, MARKED, Upvalue, UserData, WHITE};
 use crate::table::Table;
 use crate::value::{TableRef, ThreadRef, Value};
 use crate::vm::thread::{FrameKind, THREAD_BYTES, Thread};
@@ -11,6 +18,57 @@ use crate::vm::{Event, Lua, Working};
 
 /// Smallest size at which a collection starts.
 const MIN_THRESHOLD: usize = 256 * 1024;
+
+/// From this many bytes in use on, a collection is done in steps.
+const STEPS_FROM: usize = 4 << 20;
+/// What may be allocated between two steps.
+const STEP: usize = 64 << 10;
+/// What a step marks, in the bytes of the objects it looks at: enough more than [`STEP`] that a cycle is over before
+/// the heap has grown by much, and little enough to be done within a millisecond.
+const WORK: usize = 256 << 10;
+/// How many arenas the sweep goes through.
+const ARENAS: usize = 6;
+
+/// The collection which is done in steps.
+#[derive(Default)]
+pub(crate) struct Cycle {
+    phase: Phase,
+    /// Marked and not yet traversed.
+    gray: Vec<Value>,
+    /// To be traversed (once more) by the atomic step: written to after it was marked, or a weak table.
+    pub again: Vec<Value>,
+    /// Bytes of the prototypes seen.
+    protos: usize,
+    /// Bytes in use when the cycle began.
+    start: usize,
+}
+
+impl Cycle {
+    #[inline]
+    pub fn marking(&self) -> bool {
+        matches!(self.phase, Phase::Mark)
+    }
+}
+
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Mark,
+    Sweep(Sweeping),
+}
+
+#[derive(Default, Clone, Copy)]
+struct Sweeping {
+    arena: usize,
+    at: usize,
+    /// The slots each arena had when the marking ended: those added since are marked.
+    ends: [usize; ARENAS],
+    /// Bytes of what stays.
+    live: usize,
+    /// Bytes in use when the marking ended.
+    base: usize,
+}
 
 /// Whether the collector manages what `v` refers to.
 fn is_object(v: Value) -> bool {
@@ -39,6 +97,8 @@ struct Marker<'a> {
     protos: usize,
     mode: Value,
     working: Working,
+    /// A step before the atomic one: weak tables are left to that one.
+    stepping: bool,
 }
 
 impl Marker<'_> {
@@ -139,6 +199,10 @@ impl Marker<'_> {
 
     fn traverse_table(&mut self, t: TableRef) {
         let weak = self.weakness(t);
+        if weak.is_some() && self.stepping {
+            self.heap.cycle.again.push(Value::Table(t));
+            return;
+        }
         let Some(mut table) = self.heap.tables.get_mut(t.index()).map(std::mem::take) else {
             return;
         };
@@ -257,6 +321,31 @@ impl Marker<'_> {
         }
     }
 
+    /// How large the object is which a step has just looked at.
+    fn weight(&self, v: Value) -> usize {
+        let weight = match v {
+            Value::Table(t) => self.heap.table(t).map(Table::size_bytes),
+            Value::Function(f) => self.heap.functions.get(f.index()).map(Function::size_bytes),
+            Value::UserData(u) => self.heap.userdata.get(u.index()).map(UserData::size_bytes),
+            Value::Thread(t) => self.heap.threads.get(t.index()).map(Thread::size_bytes),
+            _ => None,
+        };
+        weight.unwrap_or(0).max(32)
+    }
+
+    /// Traverses until `budget` bytes have been looked at; true when nothing is left to do.
+    fn some(&mut self, mut budget: usize) -> bool {
+        while let Some(v) = self.gray.pop() {
+            self.traverse(v);
+            let weight = self.weight(v);
+            if weight >= budget {
+                return self.gray.is_empty();
+            }
+            budget -= weight;
+        }
+        true
+    }
+
     /// Propagates, including values of weak-keyed tables whose keys turned out to be reachable.
     fn propagate(&mut self) {
         loop {
@@ -311,38 +400,116 @@ impl Marker<'_> {
     }
 }
 
-/// Frees the unmarked objects of an arena and returns the bytes of the others.
+/// Frees the unmarked objects among the slots `from..to` and returns the bytes of the others. Stops before `to` once
+/// `budget` is used up; gives the slot it has come to.
 fn sweep<T>(
     arena: &mut Arena<T>,
+    (from, to): (usize, usize),
+    budget: &mut usize,
     size: impl Fn(&T) -> usize,
     mut freed: impl FnMut(T, usize),
     working: &Working,
-) -> usize {
+) -> (usize, usize) {
     let mut total = 0;
-    for i in 0..arena.slots.len() {
+    let to = to.min(arena.slots.len());
+    for i in from..to {
+        if *budget == 0 {
+            return (i, total);
+        }
         working.at(i);
-        let marked = std::mem::replace(&mut arena.marks[i], false);
+        let marked = arena.marks[i].replace(WHITE) >= MARKED;
         match &arena.slots[i] {
-            Some(object) if marked => total += size(object),
+            Some(object) if marked => {
+                let size = size(object);
+                total += size;
+                *budget = budget.saturating_sub(size);
+            }
             Some(_) => {
                 if let Some(object) = arena.slots[i].take() {
                     freed(object, i);
                 }
                 arena.free.push(i as u32);
+                *budget = budget.saturating_sub(64);
             }
-            None => {}
+            None => *budget = budget.saturating_sub(16),
         }
     }
-    total
+    (to, total)
 }
 
 impl Lua {
     /// A full collection cycle. Finalizers found due are queued, not run.
     pub(crate) fn collect_garbage(&mut self) {
-        self.heap.epoch = self.heap.epoch.wrapping_add(1).max(1);
+        self.begin_cycle();
+        self.atomic();
+        self.sweep_some(usize::MAX);
+    }
+
+    /// What is done when more has been allocated than the threshold: all of a collection while the heap is small,
+    /// else a step of one.
+    pub(crate) fn collect_some(&mut self) {
+        let total = self.heap.total;
+        // Near a limit the garbage has to go as soon as it can.
+        if self.heap.limit != 0 && total >= self.heap.limit / 2 {
+            return self.collect_garbage();
+        }
+        match self.heap.cycle.phase {
+            Phase::Idle if total < STEPS_FROM => return self.collect_garbage(),
+            Phase::Idle => {
+                self.begin_cycle();
+                self.start_marking();
+                self.mark_some();
+            }
+            // The script allocates faster than the steps keep up with.
+            _ if total / 3 > self.heap.cycle.start => return self.collect_garbage(),
+            Phase::Mark => self.mark_some(),
+            Phase::Sweep(_) => self.sweep_some(2 * WORK),
+        }
+        if !matches!(self.heap.cycle.phase, Phase::Idle) {
+            // What one allocation has put far past the threshold is made up for by a few steps, not all at once.
+            let next = self.heap.threshold.saturating_add(STEP);
+            self.heap.threshold = next.max(self.heap.total.saturating_sub(4 * STEP));
+        }
+    }
+
+    /// Drops whatever cycle is under way and makes everything white.
+    fn begin_cycle(&mut self) {
+        let heap = &mut self.heap;
+        heap.epoch = heap.epoch.wrapping_add(1).max(1);
+        heap.cycle = Cycle {
+            start: heap.total,
+            ..Cycle::default()
+        };
+        heap.tables.whiten();
+        heap.functions.whiten();
+        heap.upvalues.whiten();
+        heap.userdata.whiten();
+        heap.threads.whiten();
+        heap.strings.whiten();
+    }
+
+    /// Runs `mark` with a marker which goes on where the last step stopped.
+    fn marking<R>(&mut self, stepping: bool, mark: impl FnOnce(&mut Marker<'_>) -> R) -> R {
         let mode = self.event_names[Event::Mode as usize];
-        let mut current = std::mem::take(&mut self.thread);
-        let current_ref: ThreadRef = self.thread_ref;
+        let gray = std::mem::take(&mut self.heap.cycle.gray);
+        let protos = self.heap.cycle.protos;
+        let mut marker = Marker {
+            heap: &mut self.heap,
+            gray,
+            weak: Vec::new(),
+            protos,
+            mode,
+            working: self.working.clone(),
+            stepping,
+        };
+        let done = mark(&mut marker);
+        let (gray, protos) = (marker.gray, marker.protos);
+        self.heap.cycle.gray = gray;
+        self.heap.cycle.protos = protos;
+        done
+    }
+
+    fn roots(&self) -> Vec<Value> {
         let mut roots = vec![
             Value::Table(self.globals),
             Value::Table(self.loaded),
@@ -359,54 +526,92 @@ impl Lua {
         roots.extend(self.event_names.iter().copied());
         roots.extend(self.heap.to_finalize.iter().copied());
         roots.extend(self.pinned.iter().copied());
-        let mut marker = Marker {
-            heap: &mut self.heap,
-            gray: Vec::new(),
-            weak: Vec::new(),
-            protos: 0,
-            mode,
-            working: self.working.clone(),
-        };
-        // The running thread is not in its slot: mark the slot and traverse the thread here.
-        marker.heap.threads.mark(current_ref.index());
-        marker.heap.threads.mark(0);
-        marker.mark_thread(&mut current);
-        if current_ref.index() != 0 {
-            marker.traverse(Value::Thread(ThreadRef(0)));
-        }
         roots.push(Value::Thread(self.root));
-        for v in roots {
-            marker.mark(v);
-        }
-        marker.propagate();
-        marker.clear(0, true);
-        let cleared = marker.weak.len();
-        // Unreachable objects with finalizers are resurrected and queued, the newest first.
-        let mut due = Vec::new();
-        let finalizable = std::mem::take(&mut marker.heap.finalizable);
-        let mut kept = Vec::with_capacity(finalizable.len());
-        for object in finalizable {
-            if marker.is_dead(object) {
-                due.push(object);
-            } else {
-                kept.push(object);
-            }
-        }
-        marker.heap.finalizable = kept;
-        for &object in due.iter().rev() {
-            marker.heap.set_finalizable(object, false);
-            marker.heap.to_finalize.push_back(object);
-            marker.mark(object);
-        }
-        marker.propagate();
-        marker.clear(0, false);
-        marker.clear(cleared, true);
-        let protos = marker.protos;
-        self.thread = current;
-        self.sweep(protos);
+        roots
     }
 
-    fn sweep(&mut self, protos: usize) {
+    /// Marks the roots, the running threads among them.
+    fn mark_roots(&mut self, stepping: bool) {
+        let mut current = std::mem::take(&mut self.thread);
+        let current_ref: ThreadRef = self.thread_ref;
+        let roots = self.roots();
+        self.marking(stepping, |marker| {
+            // The running thread is not in its slot: mark the slot and traverse the thread here.
+            marker.heap.threads.mark(current_ref.index());
+            marker.heap.threads.mark(0);
+            marker.mark_thread(&mut current);
+            if current_ref.index() != 0 {
+                marker.traverse(Value::Thread(ThreadRef(0)));
+            }
+            for v in roots {
+                marker.mark(v);
+            }
+        });
+        self.thread = current;
+    }
+
+    fn start_marking(&mut self) {
+        self.heap.cycle.phase = Phase::Mark;
+        self.mark_roots(true);
+    }
+
+    fn mark_some(&mut self) {
+        if self.marking(true, |marker| marker.some(WORK)) {
+            self.atomic();
+        }
+    }
+
+    /// Ends the marking and prepares the sweep.
+    fn atomic(&mut self) {
+        let stepped = self.heap.cycle.marking();
+        self.mark_roots(false);
+        let current = self.thread_ref.index();
+        let again = std::mem::take(&mut self.heap.cycle.again);
+        self.marking(false, |marker| {
+            if stepped {
+                // Stacks change without being noted, and so do upvalues.
+                for i in 0..marker.heap.threads.slots.len() {
+                    if i != current && marker.heap.threads.marked(i) {
+                        marker.traverse(Value::Thread(ThreadRef(i as u32)));
+                    }
+                }
+                for i in 0..marker.heap.upvalues.slots.len() {
+                    if marker.heap.upvalues.marked(i) {
+                        marker.mark_upvalue(i);
+                    }
+                }
+            }
+            for v in again {
+                marker.traverse(v);
+            }
+            marker.propagate();
+            marker.clear(0, true);
+            let cleared = marker.weak.len();
+            // Unreachable objects with finalizers are resurrected and queued, the newest first.
+            let mut due = Vec::new();
+            let finalizable = std::mem::take(&mut marker.heap.finalizable);
+            let mut kept = Vec::with_capacity(finalizable.len());
+            for object in finalizable {
+                if marker.is_dead(object) {
+                    due.push(object);
+                } else {
+                    kept.push(object);
+                }
+            }
+            marker.heap.finalizable = kept;
+            for &object in due.iter().rev() {
+                marker.heap.set_finalizable(object, false);
+                marker.heap.to_finalize.push_back(object);
+                marker.mark(object);
+            }
+            marker.propagate();
+            marker.clear(0, false);
+            marker.clear(cleared, true);
+        });
+        self.begin_sweep();
+    }
+
+    fn begin_sweep(&mut self) {
         // Upvalues still open on a thread that dies keep their last value.
         for i in 0..self.heap.upvalues.slots.len() {
             if let Some(&Upvalue::Open(thread, slot)) = self.heap.upvalues.get(i)
@@ -430,31 +635,133 @@ impl Lua {
             .retain(|&(_, u)| upvalues.marked(u.index()));
         for (i, thread) in self.heap.threads.slots.iter_mut().enumerate() {
             if let Some(thread) = thread
-                && self.heap.threads.marks[i]
+                && self.heap.threads.marks[i].get() != WHITE
             {
                 thread.open.retain(|&(_, u)| upvalues.marked(u.index()));
             }
         }
-        // The slot of the running thread holds an empty placeholder.
-        let mut total = protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
         let heap = &mut self.heap;
-        total += sweep(&mut heap.tables, Table::size_bytes, |_, _| {}, &self.working);
-        total += sweep(&mut heap.functions, Function::size_bytes, |_, _| {}, &self.working);
-        total += sweep(&mut heap.upvalues, |_| 40, |_, _| {}, &self.working);
-        total += sweep(&mut heap.userdata, UserData::size_bytes, |_, _| {}, &self.working);
-        total += sweep(&mut heap.threads, Thread::size_bytes, |_, _| {}, &self.working);
-        let interned = &mut heap.interned;
-        total += sweep(
-            &mut heap.strings,
-            |s| 25 + s.len(),
-            |s, i| {
-                interned.remove(&s, i);
-            },
-            &self.working,
-        );
-        self.heap.total = total;
-        self.heap.check_limit();
+        let ends = [
+            heap.tables.slots.len(),
+            heap.functions.slots.len(),
+            heap.upvalues.slots.len(),
+            heap.userdata.slots.len(),
+            heap.threads.slots.len(),
+            heap.strings.slots.len(),
+        ];
+        heap.tables.black = true;
+        heap.functions.black = true;
+        heap.upvalues.black = true;
+        heap.userdata.black = true;
+        heap.threads.black = true;
+        heap.strings.black = true;
+        // The slot of the running thread holds an empty placeholder.
+        let live =
+            heap.cycle.protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
+        heap.cycle.phase = Phase::Sweep(Sweeping {
+            ends,
+            live,
+            base: heap.total,
+            ..Sweeping::default()
+        });
+    }
+
+    fn sweep_some(&mut self, mut budget: usize) {
+        let working = self.working.clone();
+        let heap = &mut self.heap;
+        let Phase::Sweep(mut at) = heap.cycle.phase else {
+            return;
+        };
+        while at.arena < ARENAS && budget != 0 {
+            let run = (at.at, at.ends[at.arena]);
+            let budget = &mut budget;
+            let (to, bytes) = match at.arena {
+                0 => sweep(
+                    &mut heap.tables,
+                    run,
+                    budget,
+                    Table::size_bytes,
+                    |_, _| {},
+                    &working,
+                ),
+                1 => sweep(
+                    &mut heap.functions,
+                    run,
+                    budget,
+                    Function::size_bytes,
+                    |_, _| {},
+                    &working,
+                ),
+                2 => sweep(&mut heap.upvalues, run, budget, |_| 40, |_, _| {}, &working),
+                3 => sweep(
+                    &mut heap.userdata,
+                    run,
+                    budget,
+                    UserData::size_bytes,
+                    |_, _| {},
+                    &working,
+                ),
+                4 => sweep(
+                    &mut heap.threads,
+                    run,
+                    budget,
+                    Thread::size_bytes,
+                    |_, _| {},
+                    &working,
+                ),
+                _ => {
+                    let interned = &mut heap.interned;
+                    sweep(
+                        &mut heap.strings,
+                        run,
+                        budget,
+                        |s| 25 + s.len(),
+                        |s, i| {
+                            interned.remove(&s, i);
+                        },
+                        &working,
+                    )
+                }
+            };
+            at.live += bytes;
+            at.at = to;
+            if to
+                >= at.ends[at.arena].min(match at.arena {
+                    0 => heap.tables.slots.len(),
+                    1 => heap.functions.slots.len(),
+                    2 => heap.upvalues.slots.len(),
+                    3 => heap.userdata.slots.len(),
+                    4 => heap.threads.slots.len(),
+                    _ => heap.strings.slots.len(),
+                })
+            {
+                match at.arena {
+                    0 => heap.tables.black = false,
+                    1 => heap.functions.black = false,
+                    2 => heap.upvalues.black = false,
+                    3 => heap.userdata.black = false,
+                    4 => heap.threads.black = false,
+                    _ => heap.strings.black = false,
+                }
+                (at.arena, at.at) = (at.arena + 1, 0);
+            }
+        }
+        if at.arena < ARENAS {
+            heap.cycle.phase = Phase::Sweep(at);
+            return;
+        }
+        heap.cycle = Cycle::default();
+        // What stays, and what was allocated while the sweep went on.
+        heap.total = (at.live + heap.total)
+            .saturating_sub(at.base)
+            .min(heap.total);
+        heap.check_limit();
         self.set_threshold();
+        // As C does it (`setpause`), the next cycle goes by what was found alive, not by what has been added
+        // while the sweep went on.
+        let heap = &mut self.heap;
+        let due = at.live.saturating_mul(2).max(heap.total + STEP);
+        heap.threshold = heap.threshold.min(due);
     }
 
     pub(crate) fn set_threshold(&mut self) {
