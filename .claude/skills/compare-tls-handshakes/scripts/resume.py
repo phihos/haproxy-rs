@@ -22,7 +22,7 @@ BODY = ("R=%[ssl_fc_is_resumed] S=%[ssl_fc_sni] H=%[ssl_fc_has_sni] CU=%[ssl_c_u
         "V=%[ssl_c_verify] F=%[ssl_f_s_dn] A=%[ssl_fc_alpn] P=%[ssl_fc_protocol]")
 # The `openssl` with `s_client -quic`, when the bind lines are QUIC ones.
 QUIC = None
-NAMES = [None, "default.example", "a.test", "b.test", "c.test", "x.example.com", "A.Test"]
+NAMES = [None, "default.example", "a.test", "b.test", "c.test", "x.example.com", "A.Test", "a.test."]
 
 
 def certificates(d):
@@ -233,7 +233,7 @@ def cases():
 def drawn(seed, count):
     r = random.Random(seed)
     lines = [v for v in VARIANTS if v != "lifetime"]
-    names = NAMES + ["g1.gen", "g2.gen", "y.example.com", "no.example.com", "a.test.", "DEFAULT.example"]
+    names = NAMES + ["g1.gen", "g2.gen", "y.example.com", "no.example.com", "192.0.2.1", "DEFAULT.example"]
     out = []
     for _ in range(count):
         first = r.choice(lines)

@@ -1198,6 +1198,10 @@ impl Server {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
         let client = self.client(hello);
+        // What rustls takes the name for, which its sessions are compared by.
+        // C picks by the bytes sent: with a trailing dot, or an address.
+        let compared = server_name;
+        let server_name = asked.name.as_deref().or(compared);
         // `generate-certificates`, for a name that no certificate has. The
         // key is that of the default one, whichever the client can use.
         let generated_one = self
@@ -1510,7 +1514,6 @@ impl Server {
         };
         let keys = Arc::new(Keys::default());
         config.key_log = keys.clone();
-        let sent = asked.name.as_deref().or(server_name);
         let mut kept = resume::Kept {
             // Of a generated certificate the context is empty.
             context: generated_key
@@ -1518,7 +1521,7 @@ impl Server {
                 .map_or(instance.id, |_| ContextId::default()),
             group: agreed.unwrap_or(0),
             found: verification.clone(),
-            name: resume::Name::new(server_name, sent),
+            name: resume::Name::new(compared, server_name),
         };
         // A client of TLS 1.3 on a line with `allow-0rtt`: rustls takes early
         // data only with sessions which it keeps in the cache.
