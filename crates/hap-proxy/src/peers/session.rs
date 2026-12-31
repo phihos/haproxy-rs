@@ -162,15 +162,22 @@ fn version(text: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Ends the connection so that what was said arrives: a socket closed with
-/// unread input is reset. What still comes is read and dropped until the peer
-/// closes too, as the stream of C does, and no longer than it is waited for.
-async fn close(transport: &mut Transport) {
-    let drain = async {
+/// unread input is reset. The stream of C shuts its side, takes what the peer
+/// sends next, a buffer at most, and is gone: what is left or comes later is
+/// refused.
+async fn close(transport: &mut Transport, room: usize) {
+    let _ = timeout(IDLE_TIMEOUT, async {
         let _ = transport.shutdown().await;
-        let mut unread = [0; 4096];
-        while matches!(transport.read(&mut unread).await, Ok(1..)) {}
-    };
-    let _ = timeout(IDLE_TIMEOUT, drain).await;
+        hear(transport, room).await;
+    })
+    .await;
+}
+
+/// Waits for the peer to send or close, and takes what it has sent, up to
+/// `room` bytes. True if it has sent something.
+async fn hear(transport: &mut Transport, room: usize) -> bool {
+    let mut unread = vec![0; room];
+    matches!(transport.read(&mut unread).await, Ok(1..))
 }
 
 /// The handshake of a peer which has connected to us: which of the peers it
@@ -332,7 +339,7 @@ async fn serve(
             );
             terminated(gone);
             gone.run_ends();
-            close(&mut transport).await;
+            close(&mut transport, input.room).await;
             return;
         }
     };
@@ -355,7 +362,7 @@ async fn serve(
             terminated(gone);
             gone.run_ends();
             say(&mut transport, &status_line(status)).await;
-            close(&mut transport).await;
+            close(&mut transport, input.room).await;
             return;
         }
     };
@@ -376,13 +383,6 @@ async fn serve(
         let mut asking = Applet::new(id, true, St::GetPeer);
         asking.st1 = minor;
         if peer.session.is_some() && section.peers[at].local {
-            Of::peer(&shared, &section, at, peer, flags)
-                .with(asking)
-                .state(
-                    event::IO | event::END,
-                    "src/peers.c:3206",
-                    "local connection, retry",
-                );
             let exit = Applet {
                 state: St::Exit,
                 st1: wire::TRY_AGAIN as u32,
@@ -391,10 +391,24 @@ async fn serve(
             Of::peer(&shared, &section, at, peer, flags)
                 .with(exit)
                 .state(
+                    event::IO | event::END,
+                    "src/peers.c:3206",
+                    "local connection, retry",
+                );
+            Of::peer(&shared, &section, at, peer, flags)
+                .with(exit)
+                .state(
                     event::IO | event::ERR,
                     "src/peers.c:3432",
                     "send status error message",
                 );
+            let of = new.on(id, true, St::Exit);
+            of.proto(
+                event::IO | event::TX | event::PROTO_ERR,
+                "src/peers.c:1388",
+                "send status error message",
+            );
+            of.sent();
             let gone = Applet {
                 state: St::End,
                 ..exit
@@ -452,7 +466,7 @@ async fn serve(
     };
     if !taken {
         say(&mut transport, &status_line(wire::TRY_AGAIN)).await;
-        close(&mut transport).await;
+        close(&mut transport, input.room).await;
         return;
     }
     // C is connected as soon as the status is in its buffer: the section's
@@ -1220,6 +1234,7 @@ async fn messages(
     };
     let limit = sleep_until(limit);
     let mut limit = pin!(limit);
+    let room = input.room;
     let mut transport = reader.unsplit(writer);
     let last = async {
         if let Some(kind) = message {
@@ -1232,15 +1247,14 @@ async fn messages(
             let _ = timeout(IDLE_TIMEOUT, said).await;
         }
         if matches!(ending, End::Expired | End::Broken) {
-            return false;
+            return;
         }
         let _ = transport.shutdown().await;
         // What the peer does next wakes the stream.
-        let mut unread = [0; 4096];
-        matches!(transport.read(&mut unread).await, Ok(1..))
+        hear(&mut transport, room).await;
     };
-    let more = tokio::select! {
-        more = last => more,
+    let woken = tokio::select! {
+        () = last => false,
         () = notify.notified(), if lasts => true,
         () = &mut limit => false,
     };
@@ -1256,9 +1270,10 @@ async fn messages(
         }
         release(shared, section, at, id, accepted, left);
     }
-    if more {
+    // The applet has been woken, and the stream goes on waiting for the peer.
+    if woken {
         tokio::select! {
-            () = close(&mut transport) => {}
+            () = close(&mut transport, input.room) => {}
             () = &mut limit => {}
         }
     }

@@ -89,7 +89,10 @@ comparisons, both a matter for any task which talks over a `Transport`:
   resync, which takes a little more than 5 s from the start: signal well before or well after that, or the two differ by 6 s.
 - With `grace`, a peers section is told of the stop when the grace ends, and runs no resync meanwhile.
 - A stream timeout (the hello, a silent session) closes at once; a status line which refuses is followed by a wait for the
-  peer's close, and the connection holds its slot of the frontend's `maxconn` (3 per `peer` line) until then.
+  peer to send or close, and the connection holds its slot of the frontend's `maxconn` (3 per `peer` line) until then.
+  What the peer sends is taken once, a buffer at most, and the socket closed: a sender which goes on is reset, and with
+  it what it had not read yet. A probe which sends at set gaps after the refusal, and one which sends more than two
+  buffers and half-closes, show both (`trace peers` differed by the first: the script stopped at its own send error).
 - While output does not go, the stream's write timeout runs from the last byte that went, however the session ends.
 - A soft stop empties the tables of stopped proxies (`manage_proxy`), but a table of a section is first looked at
   again after a second, and with only a local peer is released after about 7 s: watch at least that long.
