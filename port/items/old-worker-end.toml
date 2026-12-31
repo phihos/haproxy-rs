@@ -1,0 +1,13 @@
+title = "When an old worker ends after a reload, and SSL_CERT_DIR in the rest of the configuration"
+status = "ready"
+priority = 14
+depends_on = ["env-last"]
+touches = ["crates/haproxy/src/", "crates/hap-config/src/proxy/server/validate.rs", "crates/hap-config/src/bind/checks.rs", "crates/hap-proxy/src/runtime"]
+subsystems = []
+upstream = ["src/mworker.c", "src/haproxy.c: deinit()", "src/ssl_ckch.c:1561"]
+vtc = []
+details = """
+Left by env-last.
+1. An old worker with no connection left ends later in ours than in C after a reload. In 100 runs each of `max-reloads` and `bad-global-section` (compare-master-worker's `scenarios.py`, each in a network namespace) the commonest output came 85 and 91 times from C, 74 and 77 from ours; in a reload with `quiet` in global C's answer already held `Former worker (N) exited with code 0`, ours did not. Measure the time from the signal to the worker's exit and to the master's line, on optimised builds, C and ours, 200 times each with 0, 1 and 100 idle connections; say where ours goes (runtime ending, joining threads, freeing) and shorten it.
+2. `prepare_peer_tls` (proxy/server/validate.rs:352) and bind/checks.rs:426 pass a fixed directory for `@system-ca` where C asks its environment for `SSL_CERT_DIR`. Compare `ca-file @system-ca` on server, bind, peers, `default-server`, crt-store, `ssl-default-*` lines under setenv, unsetenv, resetenv, with -c and running.
+"""
