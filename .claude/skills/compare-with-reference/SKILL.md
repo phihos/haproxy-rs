@@ -450,3 +450,11 @@ namespace and `setpriv --securebits` reach failures which look like they need a 
   script file (on the command line of the tool, SIGINT ends the shell too), with names of its own for two sides at once.
 - A `stats socket` in the scratchpad exceeds the 107 bytes of a UNIX socket path: use a short `mktemp -d /tmp/x.XXXXXX`.
 - No IPv6 in the sandbox (`::1` does not bind) and no kernel TLS (`CONFIG_TLS` is not set: `TCP_ULP "tls"` gives `ENOENT`).
+
+## An upstream fix which the reference does not have yet
+
+Others compare against `../upstream/ref`, so it stays as it is. Copy it with `cp -a` into a directory of your own,
+apply the commit's C part there (`git -C ../upstream/haproxy show <commit> -- src/x.c | patch -p1`) and run `make -j2`
+with the options of `haproxy -vv`, plus `SSL_INC=` and `SSL_LIB=` of `../upstream/openssl-*`. With the copied objects
+only what changed is compiled, in seconds. Scripts which take a reference directory or binary take the copy
+(`sample_runtime.py --ref`). Keep a build of ours from before the change: it shows that a comparison reaches the fix.
