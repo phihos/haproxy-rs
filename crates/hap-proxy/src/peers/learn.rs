@@ -286,10 +286,14 @@ fn learn_data(
     );
     let bufsize = entry.table().settings().bufsize as u64;
     let mut values = entry.values_mut();
-    for kind in DataType::ALL {
-        if data.sent & (1 << kind as u32) == 0 {
-            continue;
-        }
+    // Only those which are there, lowest bit first, which is the order of the
+    // types: this is run for every entry of a lesson.
+    let mut sent = data.sent;
+    while sent != 0 {
+        let Some(&kind) = DataType::ALL.get(sent.trailing_zeros() as usize) else {
+            break;
+        };
+        sent &= sent - 1;
         // What only one process can count is taken by a table which only
         // receives. A `write-to` table takes what cannot be added up.
         let as_is = matches!(
@@ -581,6 +585,13 @@ pub(super) fn table_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_number_of_a_data_type_is_its_place() {
+        for (at, kind) in DataType::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, at);
+        }
+    }
 
     #[test]
     fn what_a_lesson_taught_and_was_not_acknowledged_before_it_is_sent_again() {
