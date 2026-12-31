@@ -605,6 +605,8 @@ pub async fn run(
         ..AcceptOptions::default()
     };
     let mut state = shared.state.subscribe();
+    // Accepted since the listener last waited: C counts `tune.maxaccept` in one
+    // call of `listener_accept()`.
     let mut burst = 0;
     loop {
         state.borrow_and_update();
@@ -662,16 +664,19 @@ pub async fn run(
             }
             Taken::Gone => return,
             Taken::Nothing => {
+                burst = 0;
                 if listener.is_stale() {
                     registered = None;
                 }
                 continue;
             }
             Taken::Limited(wait) => {
+                burst = 0;
                 limited(&shared, &socket, wait, &mut state).await;
                 continue;
             }
             Taken::Full => {
+                burst = 0;
                 tokio::select! {
                     () = released => {}
                     _ = state.changed() => {}
@@ -953,7 +958,8 @@ pub async fn serve_queue(
             },
             () = &mut ended => break,
         }
-        burst += 1;
+        // C: accept_queue_process(), whose count ends with an empty queue.
+        burst = if inbox.0.is_empty() { 0 } else { burst + 1 };
         if burst >= shared.max_accept {
             burst = 0;
             yield_now().await;
