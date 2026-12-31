@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use hap_config::proxy::Proxy;
 use hap_sample::Direction;
-use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
 use super::handshake::lists;
@@ -106,7 +105,7 @@ pub async fn inspect_request<C: Client>(
                 tokio::select! {
                     biased;
                     () = request.gone(None) => failed = Some(Decision::ClientGone),
-                    () = yield_now() => {}
+                    () = crate::lua::turn() => {}
                 }
                 continue;
             }

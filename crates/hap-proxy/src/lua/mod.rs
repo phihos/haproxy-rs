@@ -15,6 +15,7 @@ mod httpclient;
 mod service;
 mod socket;
 mod task;
+mod turn;
 mod world;
 
 use std::collections::HashMap;
@@ -36,6 +37,7 @@ use host::StreamHost;
 pub(crate) use host::{FilterView, pipe_side};
 pub(crate) use service::service;
 pub(crate) use socket::STREAM_FRONTEND;
+pub(crate) use turn::turn;
 pub use world::{Mailers, mailers};
 
 use crate::http_rules::Target;

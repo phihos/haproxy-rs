@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::Direction;
-use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::client::{Client, Request, RequestError, Response};
@@ -550,7 +549,7 @@ pub(super) async fn run<C: Client>(
             let turn = async {
                 let time = async {
                     match until {
-                        Some(at) if at <= Instant::now() => yield_now().await,
+                        Some(at) if at <= Instant::now() => crate::lua::turn().await,
                         Some(at) => sleep_until(at).await,
                         None => std::future::pending().await,
                     }

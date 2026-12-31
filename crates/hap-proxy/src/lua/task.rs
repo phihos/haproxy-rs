@@ -9,12 +9,12 @@ use hap_lua::api::{
     Applet, CertificateUpdate, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome,
     PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Txn, Wake,
 };
-use tokio::task::{spawn_local, yield_now};
+use tokio::task::spawn_local;
 use tokio::time::sleep;
 
 use super::cli_stream::CliStream;
 use super::events::{self, Waker};
-use super::{host, send_error, send_line};
+use super::{host, send_error, send_line, turn};
 use crate::runtime::Shared;
 use hap_sample::pattern::{File, lookup_name};
 
@@ -152,7 +152,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
         };
         let failure: &[u8] = match outcome {
             Outcome::Again(Wake::Now) => {
-                yield_now().await;
+                turn().await;
                 continue;
             }
             Outcome::Again(Wake::After(millis)) => {

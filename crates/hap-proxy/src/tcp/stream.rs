@@ -236,7 +236,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                 match woken_at(&at) {
                     // A function which only gives up its turn.
                     Some(None) => {
-                        yield_now().await;
+                        crate::lua::turn().await;
                         client.sync_receive(Side::Client);
                     }
                     until => {
@@ -403,7 +403,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                 }
                 match woken_at(&at) {
                     Some(None) => {
-                        yield_now().await;
+                        crate::lua::turn().await;
                         server.sync_receive(Side::Server);
                     }
                     until => {

@@ -20,7 +20,6 @@ use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
 use hap_stick::Event;
-use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::analyse;
@@ -814,7 +813,7 @@ async fn stream_wait<'a, C: Client>(
             return Ok(tokio::select! {
                 biased;
                 () = request.gone(None) => Woken::Gone,
-                () = yield_now() => Woken::Turn,
+                () = crate::lua::turn() => Woken::Turn,
             });
         }
         Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),

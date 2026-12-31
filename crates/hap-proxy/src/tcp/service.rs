@@ -107,7 +107,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
             Step::Done => break true,
             Step::Failed => break false,
             Step::Yield => {
-                yield_now().await;
+                crate::lua::turn().await;
                 pipe.step(Some(Instant::now())).await;
             }
             // Progress of either direction is what it may wait for.

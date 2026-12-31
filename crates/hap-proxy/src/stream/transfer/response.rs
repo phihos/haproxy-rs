@@ -1412,7 +1412,7 @@ pub(super) fn receive_response<'r>(
                 }
                 let until = match wake {
                     Wake::Now => {
-                        parked!(yield_now().await);
+                        parked!(crate::lua::turn().await);
                         woken = true;
                         continue;
                     }

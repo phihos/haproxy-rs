@@ -14,11 +14,11 @@ use hap_lua::api::{
 };
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, spawn_local, yield_now};
+use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::sleep;
 
 use super::task::TaskHost;
-use super::{Job, host, send_error};
+use super::{Job, host, send_error, turn};
 use crate::checks::Kind;
 use crate::checks::status::Status;
 use crate::runtime::{Shared, State};
@@ -485,7 +485,7 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
         };
         let failure: &[u8] = match outcome {
             Outcome::Again(Wake::Now) => {
-                yield_now().await;
+                turn().await;
                 continue;
             }
             // An event which comes wakes the function too.
@@ -517,7 +517,7 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
             state.finish(coroutine);
         }
         // Others run between two events.
-        yield_now().await;
+        turn().await;
     }
     if let Some(ending) = ending {
         ending.abort();

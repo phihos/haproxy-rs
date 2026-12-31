@@ -6,13 +6,12 @@ use std::time::Duration;
 
 use hap_lua::api::{Applet, Call, Outcome, ResponseHead, ServiceCall, StreamContext, Wake};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::cli_stream::{CliStream, CliVars};
 use super::events::Waker;
 use super::task::TaskHost;
-use super::{Engine, send_error};
+use super::{Engine, send_error, turn};
 use crate::h1::write_all;
 use crate::runtime::Shared;
 use crate::stream::registry::Entry;
@@ -226,13 +225,13 @@ where
         };
         let time = match wake {
             Wake::Now => {
-                yield_now().await;
+                turn().await;
                 continue;
             }
             Wake::After(millis) => Some(Duration::from_millis(millis)),
             // There is room again for what it could not write.
             Wake::Sent | Wake::Event if wrote => {
-                yield_now().await;
+                turn().await;
                 continue;
             }
             Wake::Sent | Wake::Event => None,
