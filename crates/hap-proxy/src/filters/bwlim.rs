@@ -68,7 +68,11 @@ impl Limit {
     fn wait(&mut self, now: u64, ms: u32) {
         let ms = u64::from(ms.max(1));
         self.until = Some(now + ms);
-        self.wake = Some(Instant::now() + Duration::from_millis(ms));
+        // C polls for the whole wait from the moment it polls, so a turn of a
+        // limit is never shorter than that. A timer of this runtime rings at
+        // the start of the millisecond, which is sooner and makes the turns
+        // shorter and more: one more millisecond.
+        self.wake = Some(Instant::now() + Duration::from_millis(ms + 1));
     }
 
     /// Whether the wait is over at `now`.
