@@ -5,8 +5,9 @@
 //! is the same task whichever is waited for.
 
 use std::cell::Cell;
-use std::future::{Future, poll_fn};
-use std::task::{Poll, Waker};
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 
 /// What may be told, each to one waiter.
 #[derive(Clone, Copy)]
@@ -65,21 +66,44 @@ impl Signals {
     }
 
     /// Waits for the permit and takes it. One wait for a signal at a time.
-    pub(super) fn notified(&self, signal: Signal) -> impl Future<Output = ()> + '_ {
-        let bit = 1 << signal as u8;
-        poll_fn(move |context| {
-            if self.given.get() & bit != 0 {
-                self.given.set(self.given.get() & !bit);
-                return Poll::Ready(());
-            }
-            let waiter = match self.waiter.take() {
-                Some(waiter) if waiter.will_wake(context.waker()) => waiter,
-                _ => context.waker().clone(),
-            };
-            self.waiter.set(Some(waiter));
-            self.waited.set(self.waited.get() | bit);
-            Poll::Pending
-        })
+    pub(super) fn notified(&self, signal: Signal) -> Notified<'_> {
+        Notified {
+            signals: self,
+            bit: 1 << signal as u8,
+        }
+    }
+}
+
+/// [`Signals::notified`]. One which is dropped is waited for no more, so that
+/// a signal is missed only by who still waits for it.
+pub(super) struct Notified<'a> {
+    signals: &'a Signals,
+    bit: u8,
+}
+
+impl Future for Notified<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+        let Notified { signals, bit } = *self;
+        if signals.given.get() & bit != 0 {
+            signals.given.set(signals.given.get() & !bit);
+            return Poll::Ready(());
+        }
+        let waiter = match signals.waiter.take() {
+            Some(waiter) if waiter.will_wake(context.waker()) => waiter,
+            _ => context.waker().clone(),
+        };
+        signals.waiter.set(Some(waiter));
+        signals.waited.set(signals.waited.get() | bit);
+        Poll::Pending
+    }
+}
+
+impl Drop for Notified<'_> {
+    fn drop(&mut self) {
+        let waited = &self.signals.waited;
+        waited.set(waited.get() & !self.bit);
     }
 }
 
@@ -89,7 +113,7 @@ mod tests {
     use std::pin::pin;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::task::{Context, Wake};
+    use std::task::Wake;
 
     struct Woken(AtomicUsize);
 
@@ -118,6 +142,18 @@ mod tests {
             assert_eq!(woken.0.load(Ordering::Relaxed), 2);
             assert!(other.as_mut().poll(&mut context).is_ready());
         }
+        // One which is dropped is not waited for.
+        {
+            let mut dropped = pin!(signals.notified(Signal::Answered));
+            assert!(dropped.as_mut().poll(&mut context).is_pending());
+        }
+        let ((), missed) = signals.held(|| signals.notify_one(Signal::Answered));
+        assert!(!missed);
+        assert!(
+            pin!(signals.notified(Signal::Answered))
+                .poll(&mut context)
+                .is_ready()
+        );
         // Held: the permit is given, the caller is told and nobody is woken.
         let mut wait = pin!(signals.notified(Signal::Changed));
         assert!(wait.as_mut().poll(&mut context).is_pending());
