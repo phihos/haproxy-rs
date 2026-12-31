@@ -258,6 +258,22 @@ pub trait Response {
     /// That many are on their way.
     fn pass_body(&mut self, _n: u64) {}
 
+    /// How many bytes of the body [`Response::send_body`] takes now; `None` where all of it has to
+    /// go through a message. Only HTTP/1 has any.
+    fn body_room(&self) -> Option<u64> {
+        None
+    }
+
+    /// Writes bytes of the body from where they lie, no more than [`Response::body_room`].
+    /// C: the `fastfwd` of an applet into `h1_nego_ff` and `h1_done_ff`
+    async fn send_body(
+        &mut self,
+        _data: &[u8],
+        _inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        Err(SendError::Gone)
+    }
+
     /// Writes what `message` holds, which is left empty. `announced` is as
     /// [`Request::announced`], for the sender of the response.
     async fn send(

@@ -61,6 +61,15 @@ pub(crate) trait Service {
         0
     }
 
+    /// Of a service which [forwards](Service::forwards): what lies together of the body it has not
+    /// written yet, once the head is written.
+    fn body(&self) -> &[u8] {
+        &[]
+    }
+
+    /// That many of [`Service::body`] have gone to the client without the stream's response.
+    fn passed(&mut self, _count: usize) {}
+
     /// Goes on as far as it can. `stream` answers what it asks about its stream.
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
 }

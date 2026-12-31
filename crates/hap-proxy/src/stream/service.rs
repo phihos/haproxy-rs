@@ -9,7 +9,7 @@ use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::Direction;
 use tokio::time::Instant;
 
-use super::client::{Client, Request, RequestError, Response};
+use super::client::{Client, Request, RequestError, Response, SendError};
 use super::phases::{self, ResponseRules};
 use super::transfer;
 use super::{Outcome, Stream};
@@ -323,6 +323,25 @@ impl Outgoing<'_> {
         Ok(true)
     }
 
+    /// Whether nothing is left of the response which the stream or a filter has to see before what
+    /// the service has still to write of its body.
+    fn passes(&self, stream: &Stream<'_>, io: &Io) -> bool {
+        self.sent
+            && self.head_done
+            && !self.ended
+            && !self.waits
+            && self.rules.done
+            && self.content.done()
+            && (self.filtered_head || self.filters.is_none())
+            && io.response.is_empty()
+            && stream.response.is_empty()
+            && !stream.response.eom()
+            && !self
+                .filters
+                .as_ref()
+                .is_some_and(|f| f.filters_data(Direction::Response))
+    }
+
     /// The whole response has gone to the client.
     fn finish<'r>(&mut self, stream: &mut Stream<'_>) -> Result<(), End<'r>> {
         let Some(filters) = &self.filters else {
@@ -340,6 +359,28 @@ impl Outgoing<'_> {
         filters.completed(Direction::Response, stream.assigned);
         Ok(())
     }
+}
+
+/// The longest body piece of a service's which goes past the stream in one.
+const LARGEST_PASSED: usize = 16 * 1024;
+
+/// Writes the next of the service's body past the stream, where the client's side takes it and more
+/// is left behind it: the end of a response goes through the stream. How many bytes went, and how.
+async fn pass_body(
+    service: &mut dyn Service,
+    client: &mut impl Response,
+    most: usize,
+    timeout: Option<Duration>,
+) -> Option<(u64, Result<(), SendError>)> {
+    let room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
+    let piece = service.body();
+    let count = piece.len().min(most).min(room);
+    if count == 0 || count as u64 >= service.to_forward() {
+        return None;
+    }
+    let written = client.send_body(&piece[..count], timeout).await;
+    service.passed(count);
+    Some((count as u64, written))
 }
 
 /// Puts the default `500` in the place of a response which has not begun (`http_err_chunks`).
@@ -433,6 +474,9 @@ pub(super) async fn run<C: Client>(
         && global.tune.zero_copy_forwarding
         && global.no_effect.applet_zero_copy
         && global.no_effect.h1_zero_copy_send;
+    // How much goes past the stream at a time: what C's buffer of the client's side takes. A larger
+    // one than a stored piece is filled through the stream.
+    let passes = (fast_forwards && bufsize <= LARGEST_PASSED).then_some(bufsize);
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
     let mut chunk = Message::new(capacity);
@@ -486,53 +530,73 @@ pub(super) async fn run<C: Client>(
                 }
             }
             let mut step = None;
-            // C wakes an applet once all of what it wrote has left its buffer.
-            if !out.ended && (!out.sent || io.response.is_empty()) {
-                let mut now = {
-                    let _pieces = service
-                        .made_in_pieces()
-                        .then(crate::watchdog::InPieces::new);
-                    service.run(&mut io, stream)
-                };
-                let none = !out.head_done && io.response.status_line().is_none();
-                if matches!(now, Step::Done | Step::Failed) && none {
-                    internal_error(&shared, &mut io);
-                    now = Step::Done;
+            // Past the first buffer, the body goes from where it lies to the client's socket.
+            let passed = match passes {
+                Some(most) if out.passes(stream, &io) => {
+                    pass_body(&mut *service, &mut response, most, timeout).await
                 }
-                if now == Step::Done {
-                    out.ended = true;
-                    io.response.set_eom();
-                    // Those of C's own applets.
-                    if service.name().starts_with(b"<") {
-                        let how = crate::trace::applet::End::Taken;
-                        crate::trace::applet::ended(&shared, service.name(), true, how);
-                    }
-                }
-                step = Some(now);
-            }
-            let early = !io.input_ended && !request.complete();
-            // What a buffer the service has just filled leaves unwritten. What was left over in its own
-            // buffer goes through C's stream and is announced to nobody.
-            let follows = match fast_forwards && step.is_some() {
-                true => service.to_forward(),
-                false => 0,
+                _ => None,
             };
-            let delivered = out
-                .deliver(
-                    &shared,
-                    stream,
-                    &mut response,
-                    &mut io,
-                    (
-                        timeout,
-                        early && facts.method == hap_http::method::Method::Connect,
-                    ),
-                    follows,
-                )
-                .await;
-            let delivered = match delivered {
-                Ok(delivered) => delivered,
-                Err(end) => break Some(end),
+            let delivered = if let Some((count, written)) = passed {
+                // The request's body is of no interest to it.
+                let unread = io.input().len();
+                io.consume(unread);
+                stream.record.bytes_out += count;
+                stream.sent.res_out += count;
+                if written.is_err() {
+                    break Some(End::Broken);
+                }
+                step = Some(Step::Wait(None));
+                true
+            } else {
+                // C wakes an applet once all of what it wrote has left its buffer.
+                if !out.ended && (!out.sent || io.response.is_empty()) {
+                    let mut now = {
+                        let _pieces = service
+                            .made_in_pieces()
+                            .then(crate::watchdog::InPieces::new);
+                        service.run(&mut io, stream)
+                    };
+                    let none = !out.head_done && io.response.status_line().is_none();
+                    if matches!(now, Step::Done | Step::Failed) && none {
+                        internal_error(&shared, &mut io);
+                        now = Step::Done;
+                    }
+                    if now == Step::Done {
+                        out.ended = true;
+                        io.response.set_eom();
+                        // Those of C's own applets.
+                        if service.name().starts_with(b"<") {
+                            let how = crate::trace::applet::End::Taken;
+                            crate::trace::applet::ended(&shared, service.name(), true, how);
+                        }
+                    }
+                    step = Some(now);
+                }
+                let early = !io.input_ended && !request.complete();
+                // What a buffer the service has just filled leaves unwritten. What was left over in its own
+                // buffer goes through C's stream and is announced to nobody.
+                let follows = match fast_forwards && step.is_some() {
+                    true => service.to_forward(),
+                    false => 0,
+                };
+                let delivered = out
+                    .deliver(
+                        &shared,
+                        stream,
+                        &mut response,
+                        &mut io,
+                        (
+                            timeout,
+                            early && facts.method == hap_http::method::Method::Connect,
+                        ),
+                        follows,
+                    )
+                    .await;
+                match delivered {
+                    Ok(delivered) => delivered,
+                    Err(end) => break Some(end),
+                }
             };
             // One look at the clock for all that follows.
             let now = Instant::now();

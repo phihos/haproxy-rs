@@ -511,6 +511,15 @@ impl Service for Delivery {
         (self.hit.stored.body().len() - sent) as u64
     }
 
+    fn body(&self) -> &[u8] {
+        self.sent
+            .map_or(&[], |sent| self.hit.stored.body().piece(sent))
+    }
+
+    fn passed(&mut self, count: usize) {
+        self.sent = self.sent.map(|sent| sent + count);
+    }
+
     fn run(&mut self, io: &mut Io, _: &mut dyn Target) -> Step {
         // The request's body is of no interest.
         let unread = io.input().len();

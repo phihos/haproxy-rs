@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::runtime::timer::timeout_at;
@@ -797,6 +797,51 @@ impl Drop for H1Response<'_> {
     }
 }
 
+/// Writes `data` from `sent` on as far as it goes without waiting.
+fn poll_out<W: AsyncWrite + Unpin>(
+    io: &mut W,
+    context: &mut Context<'_>,
+    data: &[u8],
+    sent: &mut usize,
+) -> Poll<io::Result<()>> {
+    while *sent < data.len() {
+        match Pin::new(&mut *io).poll_write(context, &data[*sent..]) {
+            Poll::Ready(Ok(0)) => {
+                return Poll::Ready(Err(io::Error::from(ErrorKind::WriteZero)));
+            }
+            Poll::Ready(Ok(written)) => *sent += written,
+            Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+            Poll::Pending => break,
+        }
+    }
+    Poll::Ready(Ok(()))
+}
+
+/// [`write_all`] of bytes which stay where they are.
+// Not `async fn`, which would hold the arguments twice in the future of every response.
+#[expect(clippy::manual_async_fn)]
+fn write_past<W: AsyncWrite + Unpin>(
+    io: &mut W,
+    data: &[u8],
+    inactivity: Option<Duration>,
+) -> impl Future<Output = io::Result<()>> {
+    async move {
+        let mut sent = 0;
+        poll_fn(|context| poll_out(io, context, data, &mut sent)).await?;
+        if sent == data.len() {
+            return Ok(());
+        }
+        rarely(write_all(io, &data[sent..], inactivity)).await
+    }
+}
+
+fn send_error(error: io::Error) -> SendError {
+    match error.kind() {
+        ErrorKind::TimedOut => SendError::TimedOut,
+        _ => SendError::Gone,
+    }
+}
+
 /// [`write_all`] of what `buffer` holds. One which has to wait for its peer
 /// keeps no more room than the rest needs: a slow reader holds it for long.
 // Not `async fn`, which would hold the arguments twice in the future of every response.
@@ -808,20 +853,7 @@ fn write_out<W: AsyncWrite + Unpin>(
 ) -> impl Future<Output = io::Result<()>> {
     async move {
         let mut sent = 0;
-        poll_fn(|context| {
-            while sent < buffer.len() {
-                match Pin::new(&mut *io).poll_write(context, &buffer[sent..]) {
-                    Poll::Ready(Ok(0)) => {
-                        return Poll::Ready(Err(io::Error::from(ErrorKind::WriteZero)));
-                    }
-                    Poll::Ready(Ok(written)) => sent += written,
-                    Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-                    Poll::Pending => break,
-                }
-            }
-            Poll::Ready(Ok(()))
-        })
-        .await?;
+        poll_fn(|context| poll_out(io, context, buffer, &mut sent)).await?;
         if sent == buffer.len() {
             return Ok(());
         }
@@ -856,6 +888,38 @@ impl Response for H1Response<'_> {
     fn pass_body(&mut self, n: u64) {
         self.note_stop();
         self.writer.pass_body(n);
+    }
+
+    fn body_room(&self) -> Option<u64> {
+        // What the source `h1` traces is what the writer is given.
+        if self.broken.get() || self.writer.cut || self.writer.trace.is_some() {
+            return None;
+        }
+        self.writer.body_room(self.exchange)
+    }
+
+    // Not `async fn`, which would hold the arguments twice in the future of every response.
+    #[expect(clippy::manual_async_fn)]
+    fn send_body(
+        &mut self,
+        data: &[u8],
+        inactivity: Option<Duration>,
+    ) -> impl Future<Output = Result<(), SendError>> {
+        async move {
+            // A client which reads slowly keeps no buffer of ours.
+            spare::give(spare::Use::Head, std::mem::take(&mut self.buffer));
+            self.note_stop();
+            self.writer.pass_body(data.len() as u64);
+            if let Some(more) = self.more {
+                let wait = !*self.no_delay && self.writer.expects_more(self.exchange);
+                more.store(wait, Ordering::Relaxed);
+            }
+            let sent = write_past(self.io, data, inactivity).await;
+            if let Some(more) = self.more {
+                more.store(false, Ordering::Relaxed);
+            }
+            sent.map_err(send_error)
+        }
     }
 
     // Not `async fn`, which would hold the arguments twice in the future of every response.
@@ -908,10 +972,7 @@ impl Response for H1Response<'_> {
             if let Some(more) = self.more {
                 more.store(false, Ordering::Relaxed);
             }
-            sent.map_err(|error| match error.kind() {
-                ErrorKind::TimedOut => SendError::TimedOut,
-                _ => SendError::Gone,
-            })?;
+            sent.map_err(send_error)?;
             written.map_err(|error| match error {
                 WriteError::Unwritable => SendError::Unwritable,
                 WriteError::Short => SendError::Short,
@@ -952,7 +1013,7 @@ impl Response for H1Response<'_> {
 mod tests {
     use std::future::Future;
     use std::pin::pin;
-    use std::task::{Context, Waker};
+    use std::task::Waker;
 
     use tokio::io::AsyncReadExt;
 
