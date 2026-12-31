@@ -171,7 +171,10 @@ fn records_of_an_unfinished_message_wait_for_more_of_it() {
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         more.store(false, Ordering::Relaxed);
         transport.write_all(b"rest").await.expect("write");
-        assert_eq!(client.join().expect("client"), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            client.join().expect("client"),
+            std::io::ErrorKind::WouldBlock
+        );
     });
 }
 
