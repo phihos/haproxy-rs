@@ -93,6 +93,8 @@ pub(crate) struct Io {
     pub response: Message,
     /// What the data of the response leaves free for the rules (`tune.maxrewrite`).
     pub reserve: usize,
+    /// No filter looks at the response's body, so the stream takes all that the response holds at once.
+    pub taken_whole: bool,
     /// What a TCP service has written, and how much more of it there is room for.
     pub output: Vec<u8>,
     pub room: usize,
@@ -112,6 +114,7 @@ impl Io {
             limit,
             response: Message::new(capacity),
             reserve: capacity.saturating_sub(limit),
+            taken_whole: false,
             output: Vec::new(),
             room: 0,
             http,

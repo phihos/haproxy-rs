@@ -1056,4 +1056,16 @@ mod tests {
         }
         assert!(buffer.capacity() < 32768);
     }
+
+    #[tokio::test]
+    async fn a_body_written_past_the_writer_arrives_whole() {
+        let (mut near, mut far) = tokio::io::duplex(1024);
+        let body: Vec<u8> = (0..16384u32).map(|at| at as u8).collect();
+        let mut got = vec![0; body.len()];
+        let (written, read) =
+            tokio::join!(write_past(&mut near, &body, None), far.read_exact(&mut got));
+        written.unwrap();
+        read.unwrap();
+        assert_eq!(got, body);
+    }
 }

@@ -546,12 +546,12 @@ impl Service for Delivery {
         let left = body.len() - sent;
         let piece = body.piece(sent);
         // C appends a stored response to its message a block of the cache at a time, and each
-        // time the room of one more block of the message is kept free. Behind the head that
-        // does not show.
+        // time the room of one more block of the message is kept free. That shows behind the
+        // head, where nothing but the client's side takes what was appended.
         // C: htx_cache_dump_data_blk, htx_add_data_type
         let room = match self.sent {
-            None => io.response.free(),
-            Some(_) => io.response.free_data().saturating_sub(BLOCK_OVERHEAD),
+            Some(_) if io.taken_whole => io.response.free_data().saturating_sub(BLOCK_OVERHEAD),
+            _ => io.response.free(),
         };
         let count = left.min(room);
         let taken = match count {

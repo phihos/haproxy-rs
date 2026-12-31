@@ -552,6 +552,9 @@ pub(super) async fn run<C: Client>(
             } else {
                 // C wakes an applet once all of what it wrote has left its buffer.
                 if !out.ended && (!out.sent || io.response.is_empty()) {
+                    io.taken_whole = filters
+                        .as_ref()
+                        .is_none_or(|f| !f.filters_data(Direction::Response));
                     let mut now = {
                         let _pieces = service
                             .made_in_pieces()
