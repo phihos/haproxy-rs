@@ -378,6 +378,13 @@ pub(super) fn forward<C: Client>(
             if matches!(error, ResponseError::Status)
                 && {
                     server.take_what_is_read(&mut parser, stream.response.capacity());
+                    // C's multiplexer has read what the head says of the connection
+                    // before the status is looked at.
+                    let status = stream.response.status_line().map_or(0, |line| line.status);
+                    let stopping = shared.closes(stream.backend);
+                    written
+                        .exchange
+                        .server_response(status, parser.flags(), stopping);
                     server.serves_again(&parser, written.exchange.want)
                 }
                 && progress.request_done.get()
