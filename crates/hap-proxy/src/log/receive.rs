@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::runtime::timer::{timeout, timeout_at};
 use hap_config::bind::BindLine;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::logging::Logger;
@@ -19,7 +20,7 @@ use hap_core::addr::Address;
 use hap_net::{Datagrams, Receiver, Transport, UnixDatagrams, recv_netscaler_cip, recv_proxy};
 use tokio::io::AsyncReadExt;
 use tokio::task::yield_now;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::Instant;
 
 use super::trash::{self, Received};
 use super::{Clock, Metadata, Source, Target, syslog};

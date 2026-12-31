@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_http::message::Message;
@@ -21,7 +22,7 @@ use hap_sample::Direction;
 use hap_sample::vars::Vars;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 use super::filtering;
 use super::handshake::{content_lists, lists};
@@ -165,7 +166,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
     let mut looked = false;
     loop {
         stream.rules_waited |= std::mem::replace(&mut looked, true);
-        let expired = deadline.is_some_and(|d| d <= Instant::now());
+        let expired = deadline.is_some_and(crate::runtime::timer::is_over);
         let last = delay.is_none() || expired;
         prefetch::request(stream);
         let Some(client) = pipe(stream) else {
@@ -325,7 +326,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
     let mut deadline = None;
     let mut at = Position::default();
     loop {
-        let expired = deadline.is_some_and(|d| d <= Instant::now());
+        let expired = deadline.is_some_and(crate::runtime::timer::is_over);
         let Some(server) = pipe(stream) else {
             return Next::End;
         };
@@ -446,7 +447,7 @@ impl ServiceRules {
         }
         stream.enter_response_scope();
         let delay = millis(proxy.tcp.response_inspect_delay);
-        let last = delay.is_none() || self.deadline.is_some_and(|d| d <= Instant::now());
+        let last = delay.is_none() || self.deadline.is_some_and(crate::runtime::timer::is_over);
         let full = stream.pipe.as_ref().is_some_and(|p| p.full(Side::Server));
         let verdict = rules::run(
             response,

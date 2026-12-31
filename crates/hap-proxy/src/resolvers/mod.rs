@@ -232,7 +232,7 @@ impl Resolvers {
             sections,
             members,
             services,
-            started: Instant::now(),
+            started: crate::runtime::timer::on_grid(Instant::now()),
             families,
             failed: AtomicU64::new(0),
         }
@@ -673,7 +673,7 @@ async fn run(shared: Arc<Shared>, section: usize) {
             let left = |at: u64| at.saturating_sub(shared.resolvers.now()).max(1);
             let sleep = async {
                 match expire {
-                    Some(at) => tokio::time::sleep(Duration::from_millis(left(at))).await,
+                    Some(at) => crate::runtime::timer::sleep(Duration::from_millis(left(at))).await,
                     None => std::future::pending().await,
                 }
             };

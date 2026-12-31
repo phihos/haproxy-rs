@@ -25,12 +25,13 @@ use hap_net::{Detached, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 
+use crate::runtime::timer::sleep_until;
 use crate::server::tls;
 use crate::spop::conn as spop;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::spawn_local;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::keeper::Ticket;
@@ -1220,7 +1221,10 @@ async fn purge_due(shared: Arc<Shared>, thread: usize) {
         sleep_until(next).await;
         let now = Instant::now();
         while let Some((place, delay)) = PURGES.with_borrow_mut(|purges| {
-            let first = purges.due.first_entry().filter(|e| e.key().0 <= now)?;
+            let first = purges
+                .due
+                .first_entry()
+                .filter(|e| crate::runtime::timer::is_over(e.key().0))?;
             Some(first.remove())
         }) {
             let mut lists = pool(&shared, place).lists.lock();

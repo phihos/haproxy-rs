@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep_until, timeout};
 use hap_core::term_events::event;
 use hap_http::h2::PREFACE;
 use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::Instant;
 
 use super::super::conn::{Config, Conn, ErrorCode, Link, Phase, retire};
 use super::super::demux::{Demux, Events, Parsing};
@@ -899,7 +900,7 @@ async fn run(
                 break;
             }
             Event::TimedOut => {
-                if ping_at.is_none_or(|at| at > Instant::now()) {
+                if !ping_at.is_some_and(crate::runtime::timer::is_over) {
                     break;
                 }
                 let mut conn = link.borrow_mut();

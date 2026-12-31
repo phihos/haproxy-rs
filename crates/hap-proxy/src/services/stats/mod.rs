@@ -384,7 +384,10 @@ impl Page {
             let backend = &self.shared.proxies[stream.backend_index()];
             self.form_deadline = millis(backend.timeouts.http_request).map(|t| now + t);
         }
-        if self.form_deadline.is_some_and(|at| at <= now) {
+        if self
+            .form_deadline
+            .is_some_and(crate::runtime::timer::is_over)
+        {
             if let Some(message) = stream.error_message(408) {
                 io.response = message;
             }

@@ -1,6 +1,7 @@
 //! A request on a stream of a multiplexed server connection, new or shared.
 
 use crate::checks::Observed;
+use crate::runtime::timer::{sleep, timeout};
 use crate::server;
 use crate::server::handle::Handle;
 use crate::server::idle::Lease;
@@ -15,7 +16,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::{sleep, timeout};
 
 use super::connect::{Connected, Upstream, connect_failed};
 use super::reply::{Local, answer, refuse};

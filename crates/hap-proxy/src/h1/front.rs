@@ -10,13 +10,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout_at;
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, MsgFlags, Options, ParseError, Parser};
 use hap_http::message::BLOCK_OVERHEAD;
 use hap_http::message::Message;
 use hap_net::{HangUp, SpliceHandle, Transport};
 use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::time::timeout_at;
 
 use super::{
     Exchange, GlitchLimit, Glitched, H1s, ReadError, Reader, Want, WriteError, Writer, announced,

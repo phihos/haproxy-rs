@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::Direction;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::client::{Client, Request, RequestError, Response};
 use super::phases::{self, ResponseRules};
@@ -549,7 +550,7 @@ pub(super) async fn run<C: Client>(
             let turn = async {
                 let time = async {
                     match until {
-                        Some(at) if at <= Instant::now() => crate::lua::turn().await,
+                        Some(at) if crate::runtime::timer::is_over(at) => crate::lua::turn().await,
                         Some(at) => sleep_until(at).await,
                         None => std::future::pending().await,
                     }
@@ -578,7 +579,7 @@ pub(super) async fn run<C: Client>(
                     if out
                         .rules
                         .waiting()
-                        .is_some_and(|w| w.deadline.is_some_and(|d| d <= Instant::now()))
+                        .is_some_and(|w| w.deadline.is_some_and(crate::runtime::timer::is_over))
                     {
                         if out.rules.waiting().is_some_and(|w| w.no_fail) {
                             out.rules.end_waiting();

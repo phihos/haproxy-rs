@@ -189,7 +189,7 @@ impl Task {
             NOTICE,
             &[b"acme: ", name, b": ", challenge, waiting.as_bytes()],
         );
-        tokio::time::sleep(self.delay()).await;
+        crate::runtime::timer::sleep(self.delay()).await;
         Ok(Step::Next(match cond & ready::DNS {
             0 => State::Challenge,
             _ => State::Lookup,
@@ -219,7 +219,7 @@ impl Task {
             config.dns_delay as i32
         );
         log(shared, NOTICE, &[b"acme: ", self.name(), delay.as_bytes()]);
-        tokio::time::sleep(self.delay()).await;
+        crate::runtime::timer::sleep(self.delay()).await;
         Ok(Step::Next(State::Lookup))
     }
 

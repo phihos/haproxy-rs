@@ -770,13 +770,13 @@ impl Stream<'_> {
         // Boxed: only a stream which is counted while it runs has any.
         let mut wakes = self.wakes.take().unwrap_or_default();
         let changed = std::mem::replace(&mut wakes.seen, events) != events;
-        let due = |at: Option<Instant>| at.is_none_or(|at| at <= now);
+        let due = |at: Option<Instant>| at.is_none_or(crate::runtime::timer::is_over);
         let filtered = self.filters.as_ref().is_some_and(|chain| {
             chain.filters_data(Direction::Request) || chain.filters_data(Direction::Response)
         });
         if !changed
             && !filtered
-            && let Some(next) = wakes.next.filter(|&at| at > now)
+            && let Some(next) = wakes.next.filter(|&at| !crate::runtime::timer::is_over(at))
         {
             self.wakes = Some(wakes);
             return (false, next);
@@ -788,7 +788,7 @@ impl Stream<'_> {
             .fold(REFRESH, Duration::min)
             .max(Duration::from_millis(1));
         let analyser = match wakes.analyser {
-            Some(at) if !raw && at > now => at,
+            Some(at) if !raw && !crate::runtime::timer::is_over(at) => at,
             _ => now + REFRESH,
         };
         wakes.analyser = Some(analyser);
@@ -957,7 +957,7 @@ pub(crate) fn counting<F: Future>(
             return work.await;
         }
         // In a box: few proxies count while the exchange runs, and every one would hold the timer's place.
-        let mut timer = Box::pin(tokio::time::sleep(REFRESH));
+        let mut timer = Box::pin(crate::runtime::timer::sleep(REFRESH));
         std::future::poll_fn(|cx| {
             let done = work.as_mut().poll(cx);
             while let Some(next) = count() {

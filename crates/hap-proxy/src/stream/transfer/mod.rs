@@ -242,7 +242,7 @@ impl Progress {
     /// server meanwhile started the time anew.
     fn server_has_time(&self, limit: Option<Duration>) -> bool {
         self.server_due(limit)
-            .is_some_and(|due| due > crate::clock::now())
+            .is_some_and(|due| !crate::runtime::timer::is_over(due))
     }
 }
 

@@ -434,7 +434,7 @@ impl Conn {
         let pending = !state.out.is_empty();
         state.deadline = state
             .deadline
-            .filter(|at| !pending && *at + grace > now)
+            .filter(|at| !pending && !crate::runtime::timer::is_over(*at + grace))
             .or_else(|| self.timeouts.idle.map(|t| now + t));
         if state.phase == Phase::Closed {
             // It stays open for that long, which nothing but the time bounds.
@@ -960,7 +960,7 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
             }) => Woken::Claimed(claim),
             () = async {
                 match deadline {
-                    Some(at) => tokio::time::sleep_until(at).await,
+                    Some(at) => crate::runtime::timer::sleep_until(at).await,
                     None => std::future::pending().await,
                 }
             } => Woken::Expired,
@@ -1071,7 +1071,8 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
     }
     let rest: Vec<u8> = conn.state.borrow_mut().out.drain(..).flatten().collect();
     if !rest.is_empty() {
-        let _ = tokio::time::timeout(Duration::from_millis(100), writer.write_all(&rest)).await;
+        let _ = crate::runtime::timer::timeout(Duration::from_millis(100), writer.write_all(&rest))
+            .await;
     }
     // What has arrived is taken, so that the end is not one more reset than it
     // has to be.

@@ -546,7 +546,7 @@ async fn read_datagrams(
 /// (`dns_process_idle_exp()`).
 async fn close_idle(stream: Rc<Stream>) {
     loop {
-        tokio::time::sleep(IDLE_PERIOD).await;
+        crate::runtime::timer::sleep(IDLE_PERIOD).await;
         let mut pool = stream.pool.borrow_mut();
         let active = pool.sessions.len() - pool.idle.len();
         pool.most_active = pool.most_active.max(active);
@@ -664,7 +664,7 @@ enum End {
 impl<D: Deliver> Connection<D> {
     async fn run(mut self) {
         while matches!(self.serve().await, End::Broken) && self.keep() {
-            tokio::time::sleep(RECONNECT).await;
+            crate::runtime::timer::sleep(RECONNECT).await;
         }
     }
 
@@ -696,9 +696,9 @@ impl<D: Deliver> Connection<D> {
         // Once again, as `retries 1` of the server's proxy.
         for attempt in 0..2 {
             if attempt > 0 {
-                tokio::time::sleep(self.connect.min(RECONNECT)).await;
+                crate::runtime::timer::sleep(self.connect.min(RECONNECT)).await;
             }
-            let connecting = tokio::time::timeout(self.connect, connect(&self.stream));
+            let connecting = crate::runtime::timer::timeout(self.connect, connect(&self.stream));
             match connecting.await {
                 Ok(Ok(Made::Open(connection))) => return Ok(Some(connection)),
                 Ok(Ok(Made::Secure(handshake))) => {
@@ -729,12 +729,12 @@ impl<D: Deliver> Connection<D> {
                     Some(query) => self.unsent.push_back((query, Instant::now())),
                     None => return Err(End::Closed),
                 },
-                () = tokio::time::sleep_until(expire.unwrap_or_else(Instant::now)),
+                () = crate::runtime::timer::sleep_until(expire.unwrap_or_else(Instant::now)),
                     if expire.is_some() =>
                 {
-                    let now = Instant::now();
                     let before = self.unsent.len();
-                    self.unsent.retain(|&(_, since)| since + QUERY_LIFE > now);
+                    self.unsent
+                        .retain(|&(_, since)| !crate::runtime::timer::is_over(since + QUERY_LIFE));
                     let expired = before - self.unsent.len();
                     self.stream.pool.borrow_mut().release_slots(self.id, expired);
                 }
@@ -770,7 +770,7 @@ impl<D: Deliver> Connection<D> {
                     Ok(length) if length > 0 => self.take(&mut input),
                     _ => return End::Broken,
                 },
-                () = tokio::time::sleep_until(expire.unwrap_or_else(Instant::now)),
+                () = crate::runtime::timer::sleep_until(expire.unwrap_or_else(Instant::now)),
                     if expire.is_some() => self.expire(),
             }
             if input.capacity() - input.len() < 4096 {
@@ -828,9 +828,9 @@ impl<D: Deliver> Connection<D> {
     }
 
     fn expire(&mut self) {
-        let now = Instant::now();
         let before = self.sent.len();
-        self.sent.retain(|_, &mut (_, at)| at > now);
+        self.sent
+            .retain(|_, &mut (_, at)| !crate::runtime::timer::is_over(at));
         let expired = before - self.sent.len();
         if expired != 0 {
             self.stream

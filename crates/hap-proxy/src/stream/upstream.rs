@@ -4,11 +4,12 @@
 use crate::h1::Glitched;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout_at;
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, Snapshot};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{ReadHalf, WriteHalf};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use crate::h1::{Exchange, ReadError, Reader, Writer, announced};
 use crate::h2::backend::Taken;

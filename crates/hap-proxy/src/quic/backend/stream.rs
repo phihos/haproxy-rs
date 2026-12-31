@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_http::h1::Hardening;
 use hap_http::h2::head_ends_message;
 use hap_http::h3::{self, Code, LocalAction, LocalClose};
@@ -18,7 +19,6 @@ use hap_http::method::Method;
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
-use tokio::time::timeout;
 
 use super::{Conn, Link};
 use crate::h2::backend::Taken;

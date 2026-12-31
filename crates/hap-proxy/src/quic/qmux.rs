@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until, timeout};
 use hap_net::Transport;
 use hap_quic::connection::{Connection, Host, Phase, Streams};
 use hap_quic::frame::Frame;
@@ -29,7 +30,7 @@ use hap_quic::streams::Mux;
 use hap_quic::transport_params::TransportParameters;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::Instant;
 
 use super::Wake;
 use super::conn::{self, Conn, Link};
@@ -351,7 +352,7 @@ impl Task {
                     let request = timeouts.request.map(|t| since + t);
                     request.or(timeouts.client.map(|t| self.active + t))
                 });
-                if waiting.is_none() || turn.deadline.is_some_and(|at| at <= Instant::now()) {
+                if waiting.is_none() || turn.deadline.is_some_and(crate::runtime::timer::is_over) {
                     turn.end = Some(End::Abort);
                 }
             }
@@ -368,7 +369,7 @@ impl Task {
         let sending = self.written < self.out.len() || mux.wants_to_send();
         if app
             .deadline(&timeouts, sending, self.active)
-            .is_some_and(|at| at <= Instant::now())
+            .is_some_and(crate::runtime::timer::is_over)
         {
             app.shut_down(mux);
             turn.end = Some(End::Close);

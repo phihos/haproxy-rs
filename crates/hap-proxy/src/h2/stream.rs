@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::{timeout, timeout_at};
 use hap_http::h1::Hardening;
 use hap_http::h2::{
     ResponseState, Room, flag, frame_type, response_frames, response_status, trailer_frames,
@@ -15,7 +16,7 @@ use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_http::method::Method;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::Instant;
 
 use super::conn::{ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};

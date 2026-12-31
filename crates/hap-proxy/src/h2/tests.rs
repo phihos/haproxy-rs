@@ -478,8 +478,9 @@ fn a_frame_as_large_as_a_buffer_takes_two_reads() {
 
 #[test]
 fn the_kept_timer_ends_at_the_deadline_it_is_asked_for() {
+    use crate::runtime::timer::{sleep_until, timeout};
     use std::time::Duration;
-    use tokio::time::{Instant, sleep_until, timeout};
+    use tokio::time::Instant;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()

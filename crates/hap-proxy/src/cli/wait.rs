@@ -5,12 +5,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Caps;
 use hap_core::units::{TimeUnit, parse_time};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::command::{Answer, Args, Client, Command, Reply, error, info};
 use super::proxies::find;
@@ -287,7 +288,7 @@ pub(super) async fn run<R: AsyncRead + Unpin>(
             State::Waiting(why) => message = why.or(message),
         }
         let now = Instant::now();
-        if now >= deadline {
+        if crate::runtime::timer::is_over(deadline) {
             break match wait.condition {
                 Condition::None => End::Done,
                 _ => End::Expired,
@@ -297,7 +298,7 @@ pub(super) async fn run<R: AsyncRead + Unpin>(
         let pause = ((now - start) / 2 + Duration::from_millis(1))
             .min(wait.duration / 10)
             .max(Duration::from_millis(1))
-            .min(deadline - now);
+            .min(deadline.saturating_duration_since(now));
         let again = sleep_until(now + pause);
         tokio::pin!(again);
         match &wait.job {

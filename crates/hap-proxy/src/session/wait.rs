@@ -7,8 +7,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
+use crate::runtime::timer::Sleep;
 use tokio::io::AsyncRead;
-use tokio::time::Sleep;
 
 use crate::h1::{ReadError, Reader};
 use crate::runtime::Shared;

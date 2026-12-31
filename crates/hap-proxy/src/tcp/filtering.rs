@@ -333,7 +333,9 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 abandon(stream, side);
                 continue;
             }
-            let due = chain.wake(direction).is_some_and(|at| at <= Instant::now());
+            let due = chain
+                .wake(direction)
+                .is_some_and(crate::runtime::timer::is_over);
             if chain.filters_data(direction) && (wakes.take(at, seen(pipe, side)) || due) {
                 if let Err(error) = pass(stream, &chain, direction) {
                     failed(stream, &error, b'D');

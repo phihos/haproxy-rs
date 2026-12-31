@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_config::proxy::Proxy;
 use hap_sample::Direction;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::handshake::lists;
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
@@ -56,7 +57,7 @@ pub async fn inspect_request<C: Client>(
     let mut abandoned = false;
     let mut at = Position::default();
     loop {
-        let expired = deadline.is_some_and(|d| d <= Instant::now());
+        let expired = deadline.is_some_and(crate::runtime::timer::is_over);
         let last = delay.is_none() || expired;
         // As much of it as the buffer would hold.
         let most = stream.request.free_data().saturating_sub(reserve);
@@ -239,7 +240,7 @@ impl<'a> ResponseContent<'a> {
     }
 
     pub fn expired(&self) -> bool {
-        !self.done && self.deadline.is_some_and(|d| d <= Instant::now())
+        !self.done && self.deadline.is_some_and(crate::runtime::timer::is_over)
     }
 
     /// Runs the rules on what there is of the response. `finished` says that
@@ -254,7 +255,7 @@ impl<'a> ResponseContent<'a> {
             && !self.refused
             && seen == self.seen
             && !self.expired()
-            && !self.wake.is_some_and(|at| at <= Instant::now())
+            && !self.wake.is_some_and(crate::runtime::timer::is_over)
         {
             return Look::Go;
         }

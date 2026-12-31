@@ -180,7 +180,8 @@ impl Task {
                     state = next;
                     retries = RETRIES;
                     if self.retry_after != 0 {
-                        tokio::time::sleep(pause(std::mem::take(&mut self.retry_after))).await;
+                        crate::runtime::timer::sleep(pause(std::mem::take(&mut self.retry_after)))
+                            .await;
                     }
                 }
                 Step::Retry(why) => {
@@ -201,7 +202,7 @@ impl Task {
                     };
                     let end = format!(", retrying in {delay}s ({tried}/{RETRIES} retries)...");
                     self.say(&shared, &why, end.as_bytes());
-                    tokio::time::sleep(pause(delay)).await;
+                    crate::runtime::timer::sleep(pause(delay)).await;
                 }
                 Step::Abort(why) => {
                     self.say(&shared, &why, b" Aborting.");

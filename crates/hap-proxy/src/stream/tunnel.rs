@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_config::proxy::options::Flags;
 use hap_http::h1::Parser;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
@@ -12,7 +13,7 @@ use hap_net::{Probe, SpliceHandle, Transport};
 use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::client::{Request, RequestError, Response};
 use super::count::{Forwarding, Mux, counting};
@@ -194,7 +195,7 @@ impl Activity {
                     true => now + limit,
                     false => self.last.get() + limit,
                 };
-                if until <= now {
+                if crate::runtime::timer::is_over(until) {
                     break;
                 }
                 sleep_until(until).await;
@@ -247,7 +248,7 @@ impl Activity {
                 continue;
             };
             let deadline = self.last.get() + limit;
-            if deadline <= Instant::now() {
+            if crate::runtime::timer::is_over(deadline) {
                 return Broken::Idle;
             }
             tokio::select! {

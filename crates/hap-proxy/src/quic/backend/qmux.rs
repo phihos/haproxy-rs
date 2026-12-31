@@ -187,7 +187,7 @@ fn turn(
         true => limits.fin.map(|limit| conn.active + limit),
         false => out.armed.zip(limits.idle).map(|(at, limit)| at + limit),
     };
-    let expired = conn.attached == 0 && timer.is_some_and(|at| at <= now);
+    let expired = conn.attached == 0 && timer.is_some_and(crate::runtime::timer::is_over);
     let over;
     if *broken {
         if !conn.gone {

@@ -55,7 +55,7 @@ mod tests {
                     })
                 })
                 .collect();
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            crate::runtime::timer::sleep(Duration::from_millis(50)).await;
             let woken = began.elapsed();
             assert!(woken < Duration::from_millis(500), "{woken:?}");
             // What is said now reaches the ones which have not started.

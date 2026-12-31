@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_http::h2::{
     MAX_STREAM_ID, Room, ServerName, Unsendable, flag, frame_type, head_ends_message,
     request_frames_in, request_head, trailer_frames,
@@ -18,7 +19,6 @@ use hap_http::message::{Block, Message};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
-use tokio::time::timeout;
 
 use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,

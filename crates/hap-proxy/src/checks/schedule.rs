@@ -8,12 +8,13 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_config::proxy::checks::CheckTarget;
 use hap_config::proxy::options::Flags;
 use std::sync::atomic::Ordering::Relaxed;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_local;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::context::CheckContext;
 use super::run::{Recorder, Run};
@@ -472,8 +473,8 @@ async fn task(
     let mut due = first;
     // One which is due at once runs in C before anything is read, so one in
     // maintenance for want of an address has had its turn when a resolver's
-    // answer arrives. A timer here fires a millisecond later.
-    if due <= Instant::now() && !health.lock().active() {
+    // answer arrives.
+    if crate::runtime::timer::is_over(due) && !health.lock().active() {
         due += Duration::from_millis(health.lock().inter.max(1).into());
     }
     // The check's turn, given back once it has run.
@@ -534,7 +535,7 @@ async fn task(
         if !health.lock().active() {
             paused_lines(&shared, server, kind);
             let inter = Duration::from_millis(health.lock().inter.max(1).into());
-            while due <= Instant::now() {
+            while crate::runtime::timer::is_over(due) {
                 due += inter;
             }
             continue;

@@ -1,11 +1,12 @@
 //! The request side of a stream with filters before a server is connected to, and what ends both sides.
 //! C: http_ana.c and stream.c: the filter analysers among the others (`AN_REQ_FLT_*`, `AN_RES_FLT_END`)
 
+use crate::runtime::timer::sleep_until;
 use crate::stream::rarely::rarely;
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::Stream;
 use super::client::{Client, Request};

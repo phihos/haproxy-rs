@@ -8,13 +8,13 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_http::h1::Hardening;
 use hap_http::h3::{self, Code, LocalAction, LocalClose};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::timeout;
 
 use super::conn::Link;
 use super::qmux::Wire;

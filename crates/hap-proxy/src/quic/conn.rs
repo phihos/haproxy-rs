@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_config::bind::QuicSocket;
 use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
@@ -31,7 +32,7 @@ use hap_tls::connection::Early;
 use rustls::HandshakeKind;
 use tokio::sync::mpsc;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::host::Host;
 use super::qmux::Wire;
@@ -990,7 +991,7 @@ impl Task {
                 turn.requests = app.heads.len();
                 let expired = app
                     .deadline(&self.timeouts, quic.streams().wants_to_send(), self.active)
-                    .is_some_and(|at| at <= crate::clock::now());
+                    .is_some_and(crate::runtime::timer::is_over);
                 if expired {
                     app.shut_down(quic.streams());
                     self.over = true;
@@ -1254,7 +1255,10 @@ impl Task {
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
-        if self.retry.is_some_and(|at| at > crate::clock::now()) {
+        if self
+            .retry
+            .is_some_and(|at| !crate::runtime::timer::is_over(at))
+        {
             return;
         }
         let Some(process) = self.process.take() else {
@@ -1373,7 +1377,7 @@ async fn receivable(socket: Option<Rc<Datagrams>>) -> std::io::Result<()> {
 /// [`super::set_alarm`] for a timer which its caller looks at when it rings: it
 /// is moved only to ring earlier, as C's `task_queue()` does, and one which was
 /// left too early is set again then.
-fn arm(alarm: std::pin::Pin<&mut tokio::time::Sleep>, deadline: Option<Instant>) -> bool {
+fn arm(alarm: std::pin::Pin<&mut crate::runtime::timer::Sleep>, deadline: Option<Instant>) -> bool {
     let Some(at) = deadline else {
         return false;
     };
@@ -1579,7 +1583,7 @@ pub(super) async fn run(
                 true
             }
             () = &mut alarm, if armed => {
-                let early = turn.deadline.filter(|&at| at > Instant::now());
+                let early = turn.deadline.filter(|&at| !crate::runtime::timer::is_over(at));
                 if let Some(at) = early {
                     alarm.as_mut().reset(at);
                 }

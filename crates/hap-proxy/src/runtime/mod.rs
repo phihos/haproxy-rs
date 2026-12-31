@@ -11,6 +11,7 @@ mod once;
 mod shared;
 pub mod shm_stats;
 mod signals;
+pub(crate) mod timer;
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -138,7 +139,7 @@ thread_local! {
 async fn shm_heartbeat(shared: Arc<Shared>) {
     while !shared.stopping() {
         match shm_stats::heartbeat() {
-            Some(true) => tokio::time::sleep(Duration::from_secs(1)).await,
+            Some(true) => crate::runtime::timer::sleep(Duration::from_secs(1)).await,
             Some(false) => {
                 let text = b"shm_stats_file: heartbeat for the current process slot already \
                              expired, it is not safe to use it anymore\n";
@@ -413,7 +414,7 @@ fn run_thread(
                 idle.store(now, std::sync::atomic::Ordering::Relaxed);
             }
         });
-    let runtime = match builder.build_local(Default::default()) {
+    let runtime = match timer::on_the_grid(|| builder.build_local(Default::default())) {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("Cannot create a runtime for a thread: {error}");

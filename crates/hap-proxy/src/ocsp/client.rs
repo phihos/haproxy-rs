@@ -101,7 +101,9 @@ pub(crate) fn start(shared: &Arc<Shared>, context: &dyn Context, backend: usize)
         } else {
             let time = Duration::from_millis(timeout.into());
             let late = ("unknown", code::TIMEOUT);
-            tokio::time::timeout(time, asked).await.unwrap_or(late)
+            crate::runtime::timer::timeout(time, asked)
+                .await
+                .unwrap_or(late)
         };
         *to.lock().unwrap_or_else(|held| held.into_inner()) = Some(verdict);
         told.notify_one();

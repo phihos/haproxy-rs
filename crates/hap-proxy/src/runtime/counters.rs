@@ -126,7 +126,7 @@ pub struct Clock(Instant);
 
 impl Clock {
     pub fn new() -> Clock {
-        Clock(Instant::now())
+        Clock(super::timer::on_grid(Instant::now()))
     }
 
     /// Milliseconds, late enough for a counter nothing has counted to start

@@ -9,13 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_config::proxy::http_rules::TimeoutKind;
 use hap_core::addr::Address;
 use hap_http::h1::Hardening;
 use hap_http::message::{Block, Message};
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
-use tokio::time::timeout;
 
 use super::{Body, Event, Head, Request};
 use crate::runtime::{Shared, ThreadInfo, hard_stopped};

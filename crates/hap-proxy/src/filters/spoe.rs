@@ -361,7 +361,7 @@ impl SpoeContext {
                 Ok(Err(status)) => self.status = status,
                 Err(TryRecvError::Closed) => self.status = 0x101,
                 Err(TryRecvError::Empty) => {
-                    if self.deadline.is_none_or(|at| at > now) {
+                    if !self.deadline.is_some_and(crate::runtime::timer::is_over) {
                         return None;
                     }
                     self.status = exchange::PROCESSING_TIMEOUT;

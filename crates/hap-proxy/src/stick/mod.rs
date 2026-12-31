@@ -12,13 +12,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::stick::StickTable;
 use hap_core::freq::tick;
 use hap_stick::Table;
 use tokio::sync::Notify;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::sleep;
 
 pub(crate) use actions::Source;
 pub(crate) use counters::Slots;

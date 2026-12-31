@@ -9,12 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::options::Flags;
 use hap_http::method::Method;
 use tokio::sync::oneshot;
-use tokio::time::sleep;
 
 use super::Stream;
 use crate::balance;

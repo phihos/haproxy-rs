@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_config::proxy::server::Websocket;
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::Address;
@@ -34,7 +35,6 @@ use hap_net::{
 };
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
-use tokio::time::timeout;
 
 use crate::log::Record;
 use crate::session::MuxFacts;

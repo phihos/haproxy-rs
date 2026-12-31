@@ -6,6 +6,7 @@ use crate::h1::spare;
 use crate::h1::{Passage, WriteError};
 use crate::log;
 use crate::runtime::Shared;
+use crate::runtime::timer::sleep_until;
 use crate::server;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
@@ -24,7 +25,6 @@ use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
-use tokio::time::sleep_until;
 
 use super::{Progress, UploadError, rest_of_chunk};
 

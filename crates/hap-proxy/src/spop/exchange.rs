@@ -10,13 +10,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_http::message::Message;
 use hap_sample::Direction;
 use hap_sample::vars::Parent;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::conn::{self, Event, Settings, Timeouts};
 use super::frame::error;

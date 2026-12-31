@@ -5,6 +5,7 @@ use crate::checks::Observed;
 use crate::h1::write_all;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H1Connection, H1Stream};
+use crate::runtime::timer::{sleep, timeout};
 use crate::server;
 use crate::server::handle::Handle;
 use crate::server::idle::{Extra, Key, Lease, Place};
@@ -33,7 +34,6 @@ use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::time::{sleep, timeout};
 
 use super::connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
 use super::reply::{Local, answer, refuse};

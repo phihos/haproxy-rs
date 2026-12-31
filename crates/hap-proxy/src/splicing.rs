@@ -9,12 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use crate::runtime::timer::{timeout, timeout_at};
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::options::Flags;
 use hap_net::{Filled, Pipe, Pipes, SpliceHandle};
 use hap_sample::Direction;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::Instant;
 
 /// `MIN_RECV_AT_ONCE_ENOUGH`, without `tune.recv_enough`.
 const RECV_ENOUGH: usize = 7 * 1448;

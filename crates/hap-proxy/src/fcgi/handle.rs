@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout;
 use hap_http::fcgi::{
     Captures, MAX_CONTENT, Request, kind, put_begin_request, put_record, request_params, status,
 };
@@ -17,7 +18,6 @@ use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
-use tokio::time::timeout;
 
 use super::{Conn, Link, Phase, Stream};
 use crate::cli::errors::BUFFER_OVERHEAD;

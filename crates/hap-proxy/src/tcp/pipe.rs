@@ -15,9 +15,10 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_net::{Pipe as KernelPipe, SpliceHandle, Transport};
 use tokio::io::{AsyncRead, ReadBuf};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use crate::splicing::{Splicing, Streamer, Taken, When};
 
@@ -946,8 +947,8 @@ impl Pipe {
     }
 
     /// `stream_handle_timeouts()`
-    fn expire(&mut self, now: Instant) {
-        let due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
+    fn expire(&mut self) {
+        let due = |at: Option<Instant>| at.is_some_and(crate::runtime::timer::is_over);
         let expired = Expired {
             client_read: due(self.read_deadline(Side::Client)),
             client_write: due(self.write_deadline(Side::Client)),
@@ -992,10 +993,10 @@ impl Pipe {
         tokio::select! {
             biased;
             () = poll_fn(|cx| self.poll_io(cx)) => {}
-            () = expired => self.expire(Instant::now()),
+            () = expired => self.expire(),
         }
         self.settle();
-        until.is_some_and(|at| at <= Instant::now())
+        until.is_some_and(crate::runtime::timer::is_over)
     }
 }
 

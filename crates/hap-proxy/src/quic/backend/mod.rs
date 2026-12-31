@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_core::freq::tick;
 use hap_http::h3::{self, Code, Outcome};
 use hap_http::message::Message;
@@ -40,7 +41,7 @@ use hap_quic::{Cid, ConnectionError, Side, Version};
 use hap_tls::connection::random_bytes;
 use tokio::sync::Notify;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 pub(crate) use qmux::{connect as connect_qmux, speaks as speaks_qmux};
 pub use stream::Handle;
@@ -456,7 +457,9 @@ impl Conn {
         // which began to wait during the handshake, when the round trip is
         // only guessed, sends nothing new for a long while: what early data
         // the server refused goes again first.
-        let held = self.held.is_some_and(|at| Instant::now() < at);
+        let held = self
+            .held
+            .is_some_and(|at| !crate::runtime::timer::is_over(at));
         let pace = transmit(quic, &mut self.out, time, held, |mux| {
             *freed = mux.freed();
             streams.retain(|&id, s| s.held || mux.has(id));

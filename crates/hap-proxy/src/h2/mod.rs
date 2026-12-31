@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::{Sleep, sleep_until, timeout};
 use hap_config::global::H2LogErrors;
 use hap_config::proxy::options::Flags;
 use hap_core::term_events::{TermLog, event};
@@ -29,7 +30,7 @@ use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, Sleep, sleep_until, timeout};
+use tokio::time::Instant;
 
 use crate::Owner;
 use crate::h1::{back_of_queue, read_lent};
@@ -186,10 +187,10 @@ impl Timers {
             && conn.pending() == 0
             && let Some(end) = self.spread_end
         {
-            if end <= now {
+            if crate::runtime::timer::is_over(end) {
                 self.deadline = Some(now);
             } else if self.deadline.is_none_or(|d| d >= end) {
-                self.deadline = Some(now + within(end - now));
+                self.deadline = Some(now + within(end.saturating_duration_since(now)));
             }
         }
         if conn.pending() == 0 {
@@ -214,11 +215,11 @@ async fn stopped_for(shared: &Shared, frontend: usize, time: Option<Duration>) {
         // `shutdown frontend` is not announced.
         tokio::select! {
             Ok(()) = state.changed() => {}
-            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            () = crate::runtime::timer::sleep(Duration::from_secs(1)) => {}
         }
     }
     match time {
-        Some(time) => tokio::time::sleep(time).await,
+        Some(time) => crate::runtime::timer::sleep(time).await,
         None => std::future::pending().await,
     }
 }

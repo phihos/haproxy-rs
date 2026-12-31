@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_config::proxy::{Caps, Mode, Proxy, Server, ServerTarget, Target};
 use hap_core::number::atol;
-use tokio::time::sleep;
 
 use super::state::{Operational, ServerState};
 use crate::cli::proxies::find;

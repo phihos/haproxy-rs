@@ -6,6 +6,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::runtime::timer::{sleep_until, timeout_at};
 use hap_config::proxy::server::ProxyProtocol;
 use hap_core::addr::Address;
 use hap_http::h2::{FRAME_HEADER_SIZE, FrameHeader, PREFACE, frame_type};
@@ -13,7 +14,7 @@ use hap_http::message::Message;
 use hap_net::{ProxyV2, SslTlv, Transport};
 use hap_sample::{SmpType, opt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::{Duration, Instant, sleep_until, timeout_at};
+use tokio::time::{Duration, Instant};
 
 use crate::h2::{Config, Conn, Demux, Events, Expiry, Parsing, Phase, Ping, Turn};
 use crate::runtime::Shared;

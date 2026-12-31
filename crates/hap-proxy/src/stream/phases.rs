@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep, sleep_until};
 use hap_config::proxy::http_rules::{Action, HttpRule, Reply};
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::server::Server;
@@ -20,7 +21,7 @@ use hap_http::message::{Block, LineFlags, Message, NameMatch};
 use hap_http::method::Method;
 use hap_sample::{Context, Direction, opt};
 use hap_stick::Event;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::analyse;
 use super::client::{Client, Request, RequestError, Response};

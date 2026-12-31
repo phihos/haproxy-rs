@@ -25,8 +25,9 @@ use hap_net::{
 use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
 
+use crate::runtime::timer::sleep;
 use crate::watchdog::{watched, watched_in_place};
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 use crate::log;
 use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};

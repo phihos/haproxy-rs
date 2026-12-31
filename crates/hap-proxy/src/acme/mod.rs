@@ -146,7 +146,7 @@ pub(crate) fn start(shared: &Arc<Shared>) {
 async fn scheduler(shared: Arc<Shared>) {
     loop {
         let Some(certificates) = acme_store::certificates(&shared) else {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            crate::runtime::timer::sleep(Duration::from_millis(10)).await;
             continue;
         };
         for certificate in certificates.state().renewed() {
@@ -164,7 +164,7 @@ async fn scheduler(shared: Arc<Shared>) {
             }
         }
         drop(certificates);
-        tokio::time::sleep(PERIOD).await;
+        crate::runtime::timer::sleep(PERIOD).await;
     }
 }
 

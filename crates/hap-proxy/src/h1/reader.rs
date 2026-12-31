@@ -8,9 +8,10 @@ use std::pin::{Pin, pin};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use crate::runtime::timer::{timeout, timeout_at};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::task::yield_now;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::Instant;
 
 /// `sizeof(struct htx)`
 pub(crate) const BUFFER_HEADER: usize = 40;

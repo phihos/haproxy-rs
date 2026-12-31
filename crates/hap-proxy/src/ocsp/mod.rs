@@ -80,7 +80,7 @@ async fn run(shared: Arc<Shared>, table: Table, wake: Arc<Notify>, at: usize) {
             Due::Nothing => wake.notified().await,
             Due::Wait(seconds) => {
                 let pause = Duration::from_secs(seconds.unsigned_abs());
-                let _ = tokio::time::timeout(pause, wake.notified()).await;
+                let _ = crate::runtime::timer::timeout(pause, wake.notified()).await;
             }
             Due::Update(job) => {
                 update(&shared, client, at, &table, job).await;
@@ -126,7 +126,7 @@ async fn update(shared: &Arc<Shared>, client: Client, at: usize, table: &Table, 
 
 async fn take_rest(exchange: &mut crate::httpclient::Exchange) {
     let rest = async { while exchange.next().await.is_some() {} };
-    let _ = tokio::time::timeout(ARRIVED, rest).await;
+    let _ = crate::runtime::timer::timeout(ARRIVED, rest).await;
 }
 
 /// How long what has arrived of an unwanted answer is taken for.

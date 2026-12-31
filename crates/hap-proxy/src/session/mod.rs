@@ -630,7 +630,7 @@ fn read_request(
             };
             let waited = {
                 let mut listening = changes.map(wait::Listening::new);
-                let mut timer = pin!(until.map(tokio::time::sleep_until));
+                let mut timer = pin!(until.map(crate::runtime::timer::sleep_until));
                 let reader = &mut conn.front.reader;
                 poll_fn(|context| wait::poll(reader, &mut listening, timer.as_mut(), context)).await
             };
@@ -685,7 +685,8 @@ fn read_request(
 /// a connection which waits, unless its own deadline comes before that.
 fn spread_deadline(end: Instant, own: Option<Instant>) -> Option<Instant> {
     let now = Instant::now();
-    (now < end && own.is_none_or(|own| end <= own)).then(|| now + h2::within(end - now))
+    (!crate::runtime::timer::is_over(end) && own.is_none_or(|own| end <= own))
+        .then(|| now + h2::within(end.saturating_duration_since(now)))
 }
 
 /// The side of `session`'s connection, for the source `h1`.

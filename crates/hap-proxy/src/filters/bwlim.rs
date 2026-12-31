@@ -21,7 +21,10 @@ use crate::runtime::counters::Clock;
 /// starts 20 s before they wrap, and periods near that range behave accordingly.
 fn clock() -> &'static (Instant, u64) {
     static EPOCH: OnceLock<(Instant, u64)> = OnceLock::new();
-    EPOCH.get_or_init(|| (Instant::now(), (1 << 40) - 20_000))
+    EPOCH.get_or_init(|| {
+        let start = crate::runtime::timer::on_grid(std::time::Instant::now());
+        (start.into(), (1 << 40) - 20_000)
+    })
 }
 
 /// The clock starts with the process.

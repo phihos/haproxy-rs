@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep;
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 use crate::errors;
 use crate::log;
@@ -506,7 +507,7 @@ async fn run<Q: Request, R: Response>(
         // The stream's timer also looks at the client's time when it wakes.
         if exchange
             .timeout
-            .is_some_and(|t| exchange.heard.elapsed() >= t)
+            .is_some_and(|t| crate::runtime::timer::is_over(exchange.heard + t))
         {
             return End::Fail(408);
         }

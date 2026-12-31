@@ -390,7 +390,7 @@ pub(in crate::cli) fn sched(client: &mut Client, args: &Args<'_>) -> Answer {
                 // A tasklet has no timer; a task without `inter` runs again
                 // at once.
                 if tasks && !every.is_zero() {
-                    tokio::time::sleep(every).await;
+                    crate::runtime::timer::sleep(every).await;
                 } else {
                     tokio::task::yield_now().await;
                 }

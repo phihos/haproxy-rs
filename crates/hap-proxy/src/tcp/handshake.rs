@@ -7,12 +7,13 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
+use crate::runtime::timer::timeout_at;
 use hap_config::proxy::http_rules::HttpRule;
 use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::Message;
 use hap_net::{ErrorCode, Transport, recv_netscaler_cip, recv_proxy};
 use hap_sample::Direction;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use super::rules::{self, Expect, Finality, Lists, Position, Verdict};
 use crate::log;

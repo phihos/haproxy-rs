@@ -458,7 +458,7 @@ pub(super) fn forward<C: Client>(
                             // `timeout server` still runs: the response is not all there.
                             () = async {
                                 let limit = progress.server_timeout.get().unwrap_or(std::time::Duration::MAX);
-                                while matches!(tokio::time::timeout(limit, reader.fill()).await, Ok(Ok(_))) {}
+                                while matches!(crate::runtime::timer::timeout(limit, reader.fill()).await, Ok(Ok(_))) {}
                             } => {}
                         }
                     } else if !stream.until_close || unsent {

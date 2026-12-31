@@ -10,6 +10,7 @@ use crate::h1::{GlitchLimit, Glitched};
 use crate::log;
 use crate::lua::Wake;
 use crate::runtime::Shared;
+use crate::runtime::timer::{sleep, sleep_until};
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::stream::Stream;
@@ -35,7 +36,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::failure::retried_status;
 use super::request::max_rewrite;
@@ -1653,17 +1654,17 @@ pub(super) fn receive_response<'r>(
                 None => {}
                 Some(Err(ReadError::TimedOut))
                     if content.expired()
-                        || content.wake().is_some_and(|at| at <= Instant::now()) => {}
+                        || content.wake().is_some_and(crate::runtime::timer::is_over) => {}
                 Some(Err(ReadError::TimedOut))
                     if progress.server_has_time(timeout)
                         && !rules
                             .waiting()
                             .and_then(|wait| wait.deadline)
-                            .is_some_and(|at| at <= Instant::now()) => {}
+                            .is_some_and(crate::runtime::timer::is_over) => {}
                 Some(Err(ReadError::TimedOut)) => match rules.waiting() {
                     Some(wait) if wait.no_fail => rules.end_waiting(),
                     Some(wait) => {
-                        let own_time = wait.deadline.is_some_and(|at| at <= Instant::now());
+                        let own_time = wait.deadline.is_some_and(crate::runtime::timer::is_over);
                         stream.entities.gave_up(!own_time);
                         stream.ends.own_wait_expired = own_time;
                         // Not a response the server has failed to give.

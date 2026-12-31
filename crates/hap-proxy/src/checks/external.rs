@@ -10,13 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::runtime::timer::timeout_at;
 use hap_config::global::ExternalCheck;
 use hap_config::proxy::{Mode, Proxy};
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
 use nix::sys::signal::Signal;
 use nix::unistd::Pid;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use super::schedule::Found;
 use super::status::Status;

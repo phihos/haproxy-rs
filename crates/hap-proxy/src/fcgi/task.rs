@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::runtime::timer::sleep_until;
 use hap_net::{Detached, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use super::{Conn, Link, connection};
 use crate::runtime::{Shared, discard_arrived};
@@ -433,7 +434,7 @@ async fn run(
         // The last records, without insisting.
         if written < output.len() {
             let rest = writer.write_all(&output[written..]);
-            let _ = tokio::time::timeout(Duration::from_millis(100), rest).await;
+            let _ = crate::runtime::timer::timeout(Duration::from_millis(100), rest).await;
         }
     }
     let mut transport = reader.unsplit(writer);

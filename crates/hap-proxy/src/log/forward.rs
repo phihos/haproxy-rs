@@ -16,6 +16,7 @@ use hap_config::sections::ring::Ring as Section;
 use hap_core::addr::Address;
 use hap_net::{ConnectError, ConnectOptions, StreamError, Transcript, Transport, connect as dial};
 
+use crate::runtime::timer::{sleep, sleep_until, timeout};
 use crate::server::connect;
 use hap_sample::{Context, SmpType, opt};
 use hap_tls::client::Client;
@@ -23,7 +24,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::Instant;
 
 use super::sink::Sinks;
 use crate::ring::{Reader, Took};

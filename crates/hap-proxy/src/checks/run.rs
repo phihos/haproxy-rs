@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::runtime::timer::{sleep_until, timeout_at};
 use hap_config::proxy::checks::{
     self, Action, Connect, Protocol, Ruleset, Send, ServerCheck, Step,
 };
@@ -30,7 +31,7 @@ use hap_sample::{Data, SmpType, opt};
 use hap_tls::client::{Client, Handshake};
 use hap_tls::server::Keys;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::Instant;
 
 use super::agent;
 use super::context::CheckContext;
