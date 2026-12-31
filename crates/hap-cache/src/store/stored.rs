@@ -1,7 +1,10 @@
 //! A stored response, its fields packed so that it takes little more than C
 //! counts for it.
 
+use std::sync::Arc;
+
 use hap_http::message::StatusLine;
+use parking_lot::Mutex;
 
 use crate::hints::{Hints, link_hints};
 
@@ -34,19 +37,66 @@ impl Fields {
     }
 }
 
-/// The most a piece of a body holds: a full cache then frees and takes mostly
-/// chunks of one size, which the allocator can use again.
+/// The most a piece of a body holds.
 const PIECE: usize = 16 * 1024;
 
+/// The whole pieces of the bodies of one cache which are gone, for the ones to
+/// come. A full cache takes and frees on whichever thread a request is on, and
+/// glibc keeps what a thread frees for those which shared its arena: handed on
+/// here, the memory of one body serves the next, as C's blocks do.
+#[derive(Debug)]
+pub(crate) struct Pool {
+    held: Mutex<Held>,
+    /// What the cache may hold, which the spare pieces never add to.
+    budget: usize,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    spare: Vec<Vec<u8>>,
+    /// The bytes of the bodies there are.
+    live: usize,
+}
+
+impl Held {
+    /// Gives back to the system what bodies of other sizes now take.
+    fn trim(&mut self, budget: usize) {
+        while !self.spare.is_empty() && self.live + self.spare.len() * PIECE > budget {
+            self.spare.pop();
+        }
+    }
+}
+
+impl Pool {
+    pub(crate) fn new(budget: usize) -> Arc<Pool> {
+        Arc::new(Pool {
+            held: Mutex::default(),
+            budget,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spare(&self) -> usize {
+        self.held.lock().spare.len()
+    }
+}
+
 /// A body in pieces of [`PIECE`] bytes, the last one shorter.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub struct Body {
     first: Vec<u8>,
     more: Vec<Vec<u8>>,
     len: usize,
+    pool: Option<Arc<Pool>>,
 }
 
 impl Body {
+    pub(crate) fn of(pool: Arc<Pool>) -> Body {
+        let mut body = Body::default();
+        body.pool = Some(pool);
+        body
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -69,18 +119,34 @@ impl Body {
 
     /// Room for `length` bytes to come, as far as the first piece goes.
     pub(crate) fn expect(&mut self, length: usize) {
-        self.first.reserve_exact(length.min(PIECE));
+        // A whole one comes from the pool.
+        if length < PIECE {
+            self.first.reserve_exact(length);
+        } else {
+            self.first = Body::whole(self.pool.as_ref());
+        }
         self.more
             .reserve_exact(length.div_ceil(PIECE).saturating_sub(1));
     }
 
+    /// A whole piece, a spare one if there is one.
+    fn whole(pool: Option<&Arc<Pool>>) -> Vec<u8> {
+        let spare = pool.and_then(|pool| pool.held.lock().spare.pop());
+        spare.unwrap_or_else(|| Vec::with_capacity(PIECE))
+    }
+
     pub(crate) fn push(&mut self, mut data: &[u8]) {
+        if let Some(pool) = &self.pool {
+            let mut held = pool.held.lock();
+            held.live += data.len();
+            held.trim(pool.budget);
+        }
         while !data.is_empty() {
             let at = self.len / PIECE;
-            // Behind the first one, all of a piece is taken at once, so that a
+            // Behind the first one, a whole piece is taken at once, so that a
             // body whose length nobody has told does not grow one in steps.
             if at > self.more.len() {
-                self.more.push(Vec::with_capacity(PIECE));
+                self.more.push(Body::whole(self.pool.as_ref()));
             }
             let piece = match at {
                 0 => &mut self.first,
@@ -89,8 +155,14 @@ impl Body {
             let part = data.len().min(PIECE - piece.len());
             let needed = piece.len() + part;
             if needed > piece.capacity() {
-                let room = (2 * piece.capacity()).clamp(needed, PIECE);
-                piece.reserve_exact(room - piece.len());
+                if needed == PIECE {
+                    let mut whole = Body::whole(self.pool.as_ref());
+                    whole.extend_from_slice(piece);
+                    *piece = whole;
+                } else {
+                    let room = (2 * piece.capacity()).clamp(needed, PIECE);
+                    piece.reserve_exact(room - piece.len());
+                }
             }
             piece.extend_from_slice(&data[..part]);
             data = &data[part..];
@@ -98,17 +170,45 @@ impl Body {
         }
     }
 
+    /// Cuts the last piece to what it holds.
     pub(crate) fn shrink(&mut self) {
-        match self.more.last_mut() {
-            Some(last) => last.shrink_to_fit(),
-            None => self.first.shrink_to_fit(),
+        let last = match self.more.last_mut() {
+            Some(last) => last,
+            None => &mut self.first,
+        };
+        if last.len() < last.capacity() {
+            // A new one, so that the whole piece goes back to the pool.
+            let kept = last.as_slice().to_vec();
+            let whole = std::mem::replace(last, kept);
+            if let Some(pool) = &self.pool
+                && whole.capacity() == PIECE
+            {
+                let mut held = pool.held.lock();
+                held.spare.push(whole);
+                held.trim(pool.budget);
+            }
         }
         self.more.shrink_to_fit();
     }
 }
 
+impl Drop for Body {
+    fn drop(&mut self) {
+        let Some(pool) = &self.pool else { return };
+        let mut held = pool.held.lock();
+        held.live = held.live.saturating_sub(self.len);
+        let pieces = std::iter::once(&mut self.first).chain(&mut self.more);
+        for piece in pieces.filter(|piece| piece.capacity() == PIECE) {
+            let mut piece = std::mem::take(piece);
+            piece.clear();
+            held.spare.push(piece);
+        }
+        held.trim(pool.budget);
+    }
+}
+
 /// A stored response.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Stored {
     pub status: StatusLine,
     headers: Fields,

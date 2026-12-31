@@ -16,7 +16,7 @@ use crate::hints::Hints;
 use crate::vary::{SECONDARY_KEY_LEN, SecondaryKey, reduce, serves};
 
 /// `CACHE_BLOCKSIZE`
-const BLOCK_SIZE: u32 = 1024;
+pub(super) const BLOCK_SIZE: u32 = 1024;
 
 /// `CACHE_TREE_NUM`: the index is in this many parts, which `show cache` walks
 /// one after the other.

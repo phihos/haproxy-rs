@@ -23,7 +23,8 @@ use parking_lot::Mutex;
 use crate::hints::Hints;
 use crate::vary::SecondaryKey;
 use queue::Segment;
-use state::{Content, State, TREES, tree_key};
+use state::{BLOCK_SIZE, Content, State, TREES, tree_key};
+pub(crate) use stored::Pool;
 pub use stored::{Body, Stored};
 
 /// What C's entry takes of the first block (`sizeof(struct cache_entry)`).
@@ -61,6 +62,8 @@ pub struct Cache {
     name: Vec<u8>,
     settings: Settings,
     state: Mutex<State>,
+    /// What the bodies are made of.
+    pool: Arc<Pool>,
 }
 
 /// What a lookup finds.
@@ -140,10 +143,11 @@ impl Writer {
     }
 
     /// Stores the head, which C counts as `length` bytes.
-    pub fn head(&mut self, stored: Stored, length: usize, meta: Meta, now: u32) -> bool {
+    pub fn head(&mut self, mut stored: Stored, length: usize, meta: Meta, now: u32) -> bool {
         if !self.take(length) {
             return false;
         }
+        stored.body = Body::of(self.cache.pool.clone());
         self.stored = Some(stored);
         // The body begins in the buffer which has the head.
         self.filled = length;
@@ -296,6 +300,7 @@ impl Cache {
             name,
             settings,
             state: Mutex::new(state),
+            pool: Pool::new(settings.blocks as usize * BLOCK_SIZE as usize),
         })
     }
 

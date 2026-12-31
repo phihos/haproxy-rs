@@ -241,3 +241,30 @@ fn a_body_in_pieces_reads_as_one() {
         }
     }
 }
+
+/// The pieces of a body which is gone make the next, as long as the cache has room for them.
+#[test]
+fn whole_pieces_are_used_again() {
+    let pool = crate::store::Pool::new(8 * 16 * 1024);
+    let data = vec![7u8; 50_000];
+    let filled = |length: usize| {
+        let mut body = crate::store::Body::of(pool.clone());
+        body.expect(length);
+        data[..length].chunks(3000).for_each(|part| body.push(part));
+        body.shrink();
+        assert_eq!(body.from(0).map(<[u8]>::len).sum::<usize>(), length);
+        body
+    };
+    let first = filled(50_000);
+    // The last piece was cut: the whole one it came in is spare.
+    assert_eq!(pool.spare(), 1);
+    drop(first);
+    assert_eq!(pool.spare(), 4);
+    // Three of the four, one of which is cut again.
+    let second = filled(40_000);
+    assert_eq!(pool.spare(), 2);
+    // What other bodies take is given up.
+    let small: Vec<_> = (0..300).map(|_| filled(600)).collect();
+    assert_eq!(pool.spare(), 0);
+    drop((second, small));
+}
