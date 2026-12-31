@@ -688,7 +688,10 @@ async fn forward_body(
                 && !head_waits
                 && !lane.wants()
                 && forwarding.is_some()
-                && message.is_empty() =>
+                && message.is_empty()
+                && !progress.upgrade_asked
+                && !writer.cut
+                && writer.trace.is_none() =>
             {
                 writer
                     .body_room(exchange)
