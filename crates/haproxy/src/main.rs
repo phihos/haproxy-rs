@@ -264,11 +264,15 @@ fn start(
     drop_keylog_variable(&parser, env);
     diag.prefix = Some("config");
     let _ = env.set(b"HAPROXY_LOCALPEER", &parser.global.local_peer, true);
-    let _ = env.set(b"HAPROXY_WORKER_ID", worker_id().as_bytes(), true);
+    let generated = worker_id().into_bytes();
+    let _ = env.set(b"HAPROXY_WORKER_ID", &generated, true);
     parser.restart();
     if read::read(&files, &mut parser, env, diag, false).is_err() {
         return 1;
     }
+    // C: step_init_2: set again, `resetenv` or `unsetenv` may have taken it.
+    let id = parser.global.worker_id.as_deref().unwrap_or(&generated);
+    let _ = env.set(b"HAPROXY_WORKER_ID", id, true);
     // Only of a configuration read without a fault, and by the worker of a
     // master.
     if let Some(code) = start_traces(&options.traces, &mut parser.sections.traces, diag) {

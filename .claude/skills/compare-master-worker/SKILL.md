@@ -25,6 +25,16 @@ Traps:
 - Rust's stack-overflow handler swallows the first `SIGSEGV` or `SIGBUS` which is sent; `main` sets both back to the
   default. A new binary of the workspace which is signalled in a comparison needs the same.
 
+## The environment children and scripts see
+
+    python3 -B scripts/environment.py <reference haproxy> <ours> ['plain W ok' ...]
+
+- As root, C's worker chroots into an empty directory unless the configuration says otherwise (`chroot /`): an
+  external check or `io.popen` at run time then fails with `ENOENT` in both, which looks like a broken script.
+- An external check gets `PATH` empty unless the backend has `external-check path`: name `/bin/cat` in full.
+- `SSLKEYLOGFILE` is gone for everything read after the global options; a master has it back after a reload only
+  for the next program, and one which could not read the new global options keeps it.
+
 ## Listeners which move, pause and are counted
 
 All as root in a network namespace of their own, so copies of one can run side by side (with `side.py`, prefix
