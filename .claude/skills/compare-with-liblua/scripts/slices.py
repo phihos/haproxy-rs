@@ -9,8 +9,8 @@
 The script sets `p` as it goes; where it is when preempted says how the instructions are counted. Library
 functions which loop count work against the instruction count in ours (`Lua::work`), which C does not: build
 `lua-run` with the body of `work` empty for scripts which call them. Still different from C: a coroutine has a
-count of its own there, and a yield inside a metamethod, an iterator or `__close` makes C count the instruction
-which finishes."""
+count of its own there, and loops over `do local u <close> = x end` or over a coroutine are preempted at other
+points (cause not established)."""
 import ctypes, itertools, os, random, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
