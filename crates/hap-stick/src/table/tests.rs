@@ -377,3 +377,29 @@ fn a_key_has_one_entry_however_it_is_looked_for() {
     assert_eq!(table.used(), 3);
     assert_eq!(keys(&table), ["a", "b", "c"]);
 }
+
+/// `clear table` goes through a bucket some entries at a time: a held entry
+/// saves the one before it, also where the two are in different turns, and
+/// walks see the whole of a bucket which is put in order as they go.
+#[test]
+fn clearing_and_walking_go_across_turns() {
+    let table = table(100_000, 0);
+    let mut names = same_bucket(&table, 3 * HOLD);
+    for name in &names {
+        drop(table.entry(&key(&table, name), 1));
+    }
+    names.sort();
+    assert_eq!(keys(&table), names);
+    let holding: Vec<_> = [HOLD, 2 * HOLD + 1]
+        .map(|at| table.lookup(&key(&table, &names[at])).expect("there"))
+        .into();
+    let last = table
+        .walk_where(None, 1, |_| false)
+        .map(|e| e.key().to_vec());
+    assert_eq!(last, None);
+    table.clear_where(|_| true);
+    let left = [HOLD - 1, HOLD, 2 * HOLD, 2 * HOLD + 1].map(|at| names[at].clone());
+    assert_eq!(keys(&table), left);
+    assert_eq!(table.used(), 4);
+    drop(holding);
+}
