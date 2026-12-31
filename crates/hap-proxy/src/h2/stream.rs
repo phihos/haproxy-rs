@@ -1168,13 +1168,12 @@ impl Response for H2Response<'_> {
         let Some(stream) = conn.streams.get(&self.sid) else {
             return Err(SendError::Gone);
         };
-        let tunnel = stream.flags.tunnel;
-        let mut ends = false;
+        let tunnel = stream.flags.tunnel || self.sent.tunnel;
+        let mut end = false;
         let sent = conn.data_from(self.sid, room, |out| {
-            ends = fill(out);
-            ends && !tunnel
+            end = fill(out) && !tunnel;
+            end
         });
-        let end = ends && !tunnel && !self.sent.tunnel;
         if sent == 0 {
             return Ok(());
         }
