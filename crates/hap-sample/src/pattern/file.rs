@@ -194,6 +194,37 @@ impl Contents {
         self.generations.keys().copied().filter(inside).collect()
     }
 
+    /// [`File::delete_key_in`].
+    fn delete_key(&mut self, generation: u32, key: &[u8]) -> bool {
+        let found = self.generations.get(&generation);
+        let Some(ids) = found.and_then(|g| g.by_key.get(key)) else {
+            return false;
+        };
+        // From the last, which is taken out of a list of ids without moving
+        // the others: a key may have as many entries as the file.
+        for id in ids.as_slice().to_vec().into_iter().rev() {
+            self.remove(generation, id);
+        }
+        self.tell(change::DEL);
+        true
+    }
+
+    /// [`File::set_value_in`].
+    fn set_value(&mut self, generation: u32, key: &[u8], value: &[u8]) -> Result<(), SetError> {
+        let found = self.generations.get(&generation);
+        let ids = found
+            .and_then(|g| g.by_key.get(key))
+            .map(|ids| ids.as_slice().to_vec())
+            .ok_or(SetError::NotFound)?;
+        for id in ids {
+            self.assign(generation, id, value)?;
+        }
+        if generation == self.current {
+            self.tell(change::SET);
+        }
+        Ok(())
+    }
+
     fn generation_of(&self, id: u64) -> Option<u32> {
         self.generations
             .iter()
@@ -599,25 +630,14 @@ impl File {
 
     /// Gives every entry with this key the value (`set map`).
     pub fn set_value(&self, key: &[u8], value: &[u8]) -> Result<(), SetError> {
-        let current = self.lock().current;
-        self.set_value_in(current, key, value)
+        let mut contents = self.lock();
+        let current = contents.current;
+        contents.set_value(current, key, value)
     }
 
     /// [`File::set_value`] in the generation `generation` (`pat_ref_gen_set`).
-    pub fn set_value_in(&self, current: u32, key: &[u8], value: &[u8]) -> Result<(), SetError> {
-        let mut contents = self.lock();
-        let found = contents.generations.get(&current);
-        let ids = found
-            .and_then(|g| g.by_key.get(key))
-            .map(|ids| ids.as_slice().to_vec())
-            .ok_or(SetError::NotFound)?;
-        for id in ids {
-            contents.assign(current, id, value)?;
-        }
-        if current == contents.current {
-            contents.tell(change::SET);
-        }
-        Ok(())
+    pub fn set_value_in(&self, generation: u32, key: &[u8], value: &[u8]) -> Result<(), SetError> {
+        self.lock().set_value(generation, key, value)
     }
 
     /// Gives the entry `id`, of any generation, the value (`set map #0x...`).
@@ -660,24 +680,14 @@ impl File {
     /// Removes every entry with this key (`del map`, `del-acl`), of which one
     /// change is told. False if there is none.
     pub fn delete_key(&self, key: &[u8]) -> bool {
-        let current = self.lock().current;
-        self.delete_key_in(current, key)
+        let mut contents = self.lock();
+        let current = contents.current;
+        contents.delete_key(current, key)
     }
 
     /// [`File::delete_key`] in the generation `generation` (`pat_ref_gen_delete`).
     pub fn delete_key_in(&self, generation: u32, key: &[u8]) -> bool {
-        let mut contents = self.lock();
-        let found = contents.generations.get(&generation);
-        let Some(ids) = found.and_then(|g| g.by_key.get(key)) else {
-            return false;
-        };
-        // From the last, which is taken out of a list of ids without moving
-        // the others: a key may have as many entries as the file.
-        for id in ids.as_slice().to_vec().into_iter().rev() {
-            contents.remove(generation, id);
-        }
-        contents.tell(change::DEL);
-        true
+        self.lock().delete_key(generation, key)
     }
 
     /// Numbers a new generation (`prepare map`).

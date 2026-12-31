@@ -20,6 +20,9 @@ import cli_compare as c
 
 KEYS = ["k1", "k2", "/x", "/x/y", "a", "B", "1", "7", "10.1.2.3", "10.0.0.0/8", "::1", "::ffff:10.0.0.1", "zz", ".php",
         "^/a(.*)", "3:9", "100", "1.0.0.9", "a\\ b", ""]
+# Few keys, so that a file has many entries of each: what deleting by key and clearing a version do with them.
+if os.environ.get("DUPLICATES"):
+    KEYS = ["k1", "a", "B", "/x", "10.0.0.0/8"]
 VALUES = ["v", "12", "-5", "zz", "v\\ w", "x.example", "1.2.3.4", "007", ""]
 MAPS = ["{dir}/a.map", "virt@int", "virt@reg", "virt@end", "{dir}/ip.map", "{dir}/b.map", "#2", "nope"]
 ACLS = ["{dir}/a.acl", "virt@ins", "virt@found", "virt@flag", "{dir}/b.map", "#2", "#0", "nope"]

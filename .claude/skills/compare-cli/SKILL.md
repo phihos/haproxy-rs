@@ -122,7 +122,8 @@ and send nothing after `silent-drop`: both ends race otherwise, in the reference
 The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written from `MAPS_FILES`): `-k maps`.
 `byref(listing, n, command)` names the n-th entry of a listing by its `#0x...`, `get(path)` shows what the rules
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
-an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
+an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side. `DUPLICATES=1` draws
+from a few keys only, so that entries of one key pile up.
 
 `scripts/pattern_cache.py <reference haproxy> <ours> [seed [seconds]]` asks the same few values again and again around
   random changes of one map and one ACL file, through every method whose results C keeps. `maps_random.py`
