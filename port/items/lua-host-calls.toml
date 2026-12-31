@@ -12,4 +12,7 @@ Seen in the review of lua-calls: an action which calls `txn.sf:path()` 300 times
 2. Where the time goes for the worst ones (callgrind): finding the method, reading the arguments, building the sample, allocations, the string made of the result, crossing from the interpreter to the host and back (`Action::Host`, the continuation).
 3. Mend from the top. No row of speed.py more than 2% above what it was, instructions as the measure; no `unsafe`.
 The start of an action by itself too: one which returns at once, against no action.
+4. Left by lua-calls: CPU over liblua of pcall 2.8, metamethods 2.24, `__index` functions, varargs 2.13 and recursion 1.42 is as it was. An inline path for methods took 17% off their instructions and put 3% on plain loops.
+5. A Lua action of the response's content rules which is preempted is woken by a deadline already over (`self.wake = Some(Instant::now())` in tcp/content.rs), not by `lua::turn()`: does its order differ from C's? With four actions which count at once the fourth joins a round or two later than in C in some runs.
+6. `yield_latency.py` has to stay as it is or get better: light requests beside scripts which count (one thread, `forced-yield` 1000000, 10 busy: 25 ms in C, 60 in ours).
 """
