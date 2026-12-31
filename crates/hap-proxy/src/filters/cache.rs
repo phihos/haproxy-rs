@@ -11,7 +11,9 @@ use hap_cache::{
     link_hints, not_modified, reduce, set_encoding, signature, stored_age,
 };
 use hap_config::sections::cache::{CacheSection, EarlyHints};
-use hap_http::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine};
+use hap_http::message::{
+    BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine,
+};
 use hap_http::method::Method;
 use hap_sample::Direction;
 
@@ -543,11 +545,20 @@ impl Service for Delivery {
         let body = self.hit.stored.body();
         let left = body.len() - sent;
         let piece = body.piece(sent);
-        let taken = match left {
+        // C appends a stored response to its message a block of the cache at a time, and each
+        // time the room of one more block of the message is kept free. Behind the head that
+        // does not show.
+        // C: htx_cache_dump_data_blk, htx_add_data_type
+        let room = match self.sent {
+            None => io.response.free(),
+            Some(_) => io.response.free_data().saturating_sub(BLOCK_OVERHEAD),
+        };
+        let count = left.min(room);
+        let taken = match count {
             0 => 0,
             // All that is left lies together, or all there is room for does.
-            _ if piece.len() >= left.min(io.response.free()) => io.write(piece),
-            _ => io.write_pieces(left, body.from(sent)),
+            _ if piece.len() >= count => io.write(&piece[..count]),
+            _ => io.write_pieces(count, body.from(sent)),
         };
         self.sent = Some(sent + taken);
         if taken < left {
