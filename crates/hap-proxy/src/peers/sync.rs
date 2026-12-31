@@ -13,7 +13,7 @@ use std::time::Duration;
 use hap_core::freq::tick;
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
-use tokio::time::sleep;
+use crate::runtime::timer::sleep;
 
 use super::session::{self, HEARTBEAT};
 use super::wire;

@@ -13,7 +13,8 @@ use hap_net::{ConnectError, ConnectErrorKind, ConnectOptions, Transcript, Transp
 use hap_tls::client::{Client, ServerSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
-use tokio::time::{Instant, sleep, sleep_until};
+use crate::runtime::timer::{sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::events::Waker;
 use super::{Job, eprint_bytes};

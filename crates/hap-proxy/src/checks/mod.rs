@@ -13,6 +13,7 @@ mod expect;
 mod external;
 pub mod health;
 pub mod load;
+mod now;
 mod observe;
 pub(crate) mod reap;
 mod request;

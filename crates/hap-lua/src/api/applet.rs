@@ -366,7 +366,7 @@ fn tcp_receive(lua: &mut Lua, data: &Shared) -> Outcome {
     };
     let wanted = (length != -1).then_some(length as usize);
     let deadline = (delay != 0)
-        .then(|| Instant::now() + Duration::from_millis(u64::try_from(delay).unwrap_or(0)));
+        .then(|| super::tick_now() + Duration::from_millis(u64::try_from(delay).unwrap_or(0)));
     let buffer = Buffer::with_slot(lua)?;
     tcp_read(data.clone(), wanted, deadline, buffer)
 }

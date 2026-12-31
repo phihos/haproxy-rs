@@ -34,7 +34,8 @@ mod world;
 mod tests;
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Instant;
 
 use hap_sample::pattern::{Map, Match};
 use hap_sample::regex::Regex;
@@ -64,6 +65,22 @@ pub use states::{PostInit, States};
 pub use world::{
     Forced, MailersInfo, Object, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, Stat, World,
 };
+
+/// What cuts a time to the millisecond of the clock which the caller's timers
+/// count in.
+static TICKS: OnceLock<fn(Instant) -> Instant> = OnceLock::new();
+
+/// Has `cut` say which millisecond a time falls into. The first one counts.
+pub fn cut_time_with(cut: fn(Instant) -> Instant) {
+    let _ = TICKS.set(cut);
+}
+
+/// The time which the length of a wait is added to (`now_ms`): a wait ends at a
+/// millisecond of the clock, up to one short of its length.
+fn tick_now() -> Instant {
+    let now = Instant::now();
+    TICKS.get().map_or(now, |cut| cut(now))
+}
 
 /// What the states need of the process.
 pub trait Platform: Send + Sync {

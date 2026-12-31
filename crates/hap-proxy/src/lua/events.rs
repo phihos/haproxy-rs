@@ -15,7 +15,7 @@ use hap_lua::api::{
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, spawn_local};
-use tokio::time::sleep;
+use crate::runtime::timer::sleep;
 
 use super::task::TaskHost;
 use super::{Job, host, send_error, turn};

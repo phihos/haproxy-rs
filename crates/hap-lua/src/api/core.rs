@@ -151,7 +151,7 @@ fn sleep_for(lua: &mut Lua, data: &Shared, name: &str, unit: i64) -> Outcome {
     if lock(data).running.is_none() {
         return nothing();
     }
-    let deadline = Instant::now() + Duration::from_millis(millis.into());
+    let deadline = super::tick_now() + Duration::from_millis(millis.into());
     // One turn is given up even without time to wait, as C's sleep always yields once.
     if let Some(running) = &mut lock(data).running {
         running.wake = Some(millis.into());

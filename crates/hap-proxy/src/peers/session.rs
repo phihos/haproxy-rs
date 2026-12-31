@@ -16,7 +16,8 @@ use hap_net::{ConnectOptions, Transport, connect};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use crate::runtime::timer::{sleep, sleep_until, timeout};
+use tokio::time::Instant;
 
 use super::teach::Output;
 use super::turn::{Turn, place, turn};

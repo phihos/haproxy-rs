@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use hap_lua::api::{Applet, Call, Outcome, ResponseHead, ServiceCall, StreamContext, Wake};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use tokio::time::{Instant, sleep, sleep_until};
+use crate::runtime::timer::{sleep, sleep_until};
+use tokio::time::Instant;
 
 use super::cli_stream::{CliStream, CliVars};
 use super::events::Waker;

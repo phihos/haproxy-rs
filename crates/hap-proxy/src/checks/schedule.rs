@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use super::context::CheckContext;
 use super::run::{Recorder, Run};
 use super::status::{Outcome, Status, append_info};
-use super::{Kind, agent, external, load, pass_on, spawner};
+use super::{Kind, agent, external, load, now, pass_on, spawner};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
@@ -489,7 +489,7 @@ async fn task(
                     return;
                 }
                 // Something asks for an earlier look.
-                let sooner = Instant::now()
+                let sooner = now::turn(&shared, thread)
                     + Duration::from_millis(interval(&shared, server, kind).into());
                 if shared.logs.trace.on(trace::SOURCE) {
                     early_lines(&shared, server, kind, sooner < due);
@@ -546,7 +546,7 @@ async fn task(
         turn = None;
         let interval = interval(&shared, server, kind);
         let percent = shared.global.spread_checks;
-        due = Instant::now() + Duration::from_millis(spread(interval, percent).max(1));
+        due = now::turn(&shared, thread) + Duration::from_millis(spread(interval, percent).max(1));
         health.lock().fast = false;
     }
 }

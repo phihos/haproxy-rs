@@ -274,6 +274,7 @@ impl Engine {
     /// Starts the tasks registered while the configuration was read, on the thread `thread`: those of its state
     /// and, on the first, those of the shared one.
     pub fn start_tasks(&self, shared: &Arc<Shared>, thread: usize) {
+        hap_lua::api::cut_time_with(crate::runtime::timer::on_grid);
         if thread == 0 {
             for (server, target) in std::mem::take(&mut *self.addresses.lock()) {
                 let shared = shared.clone();

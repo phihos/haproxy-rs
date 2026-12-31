@@ -10,7 +10,7 @@ use hap_lua::api::{
     PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Txn, Wake,
 };
 use tokio::task::spawn_local;
-use tokio::time::sleep;
+use crate::runtime::timer::sleep;
 
 use super::cli_stream::CliStream;
 use super::events::{self, Waker};

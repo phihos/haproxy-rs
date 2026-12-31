@@ -236,7 +236,7 @@ mod tests {
     /// to be moved here.
     #[test]
     fn no_file_takes_a_timer_from_tokio() {
-        const LEFT: &[&str] = &["lua/", "peers/", "server/tls.rs"];
+        const LEFT: &[&str] = &[];
         let mut left = vec![std::path::PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src"
