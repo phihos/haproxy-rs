@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use hap_config::proxy::Proxy;
 use hap_config::sections::fcgi_app::FcgiApps;
-use hap_http::fcgi::HEADER;
 use hap_config::{filters::FilterConfig, proxy::logging::Logger};
+use hap_http::fcgi::HEADER;
 use hap_http::h1::Parser;
 use hap_sample::regex::Regex;
 use tokio::sync::Notify;

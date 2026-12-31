@@ -44,6 +44,21 @@ application connection got. `bodies.py ref|ours one|mpx` checks bodies of random
 sizes in both directions under load. Which of several equally free idle connections is
 chosen differs, so compare statuses and log fields with sorted lines then.
 
+`diff.py`'s own diff is mostly the order in which connections wrote: count with `sorted.py $WORK/ref.out $WORK/ours.out`
+and run it against a build from before too, or against the reference twice. A case of `random_cases.py` which differs:
+`again.py SEED N` tells timing from a difference.
+
+Traces: append a section `traces` with `trace fcgi sink stderr level developer verbosity complete start now` to the
+configuration and compare the lines of the source after removing pointers and times. Ours has fewer lines than the
+reference, so compare with a build from before as well.
+
+## What a request costs
+
+Count with `icount.py BINARY fcgi ir` (`SIZE=1048576` for a long answer, `CONNS=400 MAXC=2000` for many clients) and
+compare `diff`s of the dumps of `fcgi` and `keep`: what both cost is not FastCGI's. System calls are two sends and two
+reads a kept request in both. A C mux is not woken where a stream leaves it nothing to do; each wake-up of our task
+which finds nothing costs some 2,000 instructions.
+
 ## What C does that surprises
 
 - A connection which has no stream and is looked at again (data, part of a record,

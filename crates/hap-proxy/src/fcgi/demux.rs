@@ -279,14 +279,17 @@ impl Conn {
         if stream.rx.is_empty() {
             stream.taken = 0;
             // The room of a buffer read into before: it never takes more.
-            if stream.rx.capacity() == 0 && (taken < input.len() || taken <= self.bufsize / 2) {
+            if stream.rx.capacity() == 0 {
                 stream.rx = spare::take(spare::Use::Read);
                 stream.rx.reserve(self.bufsize);
             }
         }
-        // C: where all that was read is the record's, the buffers change places.
-        if stream.rx.is_empty() && taken == input.len() && taken > self.bufsize / 2 {
+        // Where the stream has nothing and much is its own, the buffers change places
+        // and what is not goes back, which is less to copy.
+        if stream.rx.is_empty() && taken > self.bufsize / 2 {
             std::mem::swap(&mut stream.rx, input);
+            input.extend_from_slice(&stream.rx[taken..]);
+            stream.rx.truncate(taken);
         } else {
             stream.rx.extend_from_slice(&input[..taken]);
             input.drain(..taken);
