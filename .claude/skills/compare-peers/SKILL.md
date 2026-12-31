@@ -21,7 +21,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `load.py` | Many connections counting requests in a shared table: both nodes must hold the exact number of every key. |
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load and how many runs took over a second: at sizes which are learnt well below that, a lesson sent twice; `--shuffle`: keys in no order). |
-| `table_stalls.py` | p50, p99.9 and max of `track-sc0` requests at a steady rate while a table of a given size grows and is walked, filtered and cleared over the CLI. |
+| `table_stalls.py` | p50, p99.9 and max of `track-sc0` requests at a steady rate while a table of a given size grows and is walked, filtered and cleared over the CLI. A single stall which no timing of the code under way shows may be glibc merging what was freed in small pieces: sample all threads with `gdb` (`_int_malloc`, `malloc_consolidate`). |
 | `entry_mem.py` | Resident bytes an entry takes, by shape of key and data, before and after a walk of the table. |
 | `lesson_waits.py` | Where the time of a lesson goes: CPU, wait for a core, sleeps and the teacher's `TCP_INFO` (segments, stopped by the window), pairings in turns (release builds, root). |
 | `resync.py` | What a teacher sends a newcomer while entries expire, and what each holds over time (release builds). |
