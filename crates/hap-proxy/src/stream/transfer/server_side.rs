@@ -121,6 +121,11 @@ impl Server {
         }
     }
 
+    /// Whether something was read behind a response which is through.
+    pub(super) fn has_more_behind(&self, parser: &Parser) -> bool {
+        matches!(self, Server::H1 { reader, .. } if parser.is_done() && !reader.buffer.is_empty())
+    }
+
     /// Takes the rest of the response where all of it has been read: C's
     /// multiplexer parses what a read brought, not only the head, so the
     /// connection of a response which is to be tried again is free of it.

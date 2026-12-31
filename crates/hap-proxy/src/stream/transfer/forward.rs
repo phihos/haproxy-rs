@@ -4,6 +4,7 @@
 use crate::cli::errors as show_errors;
 use crate::filters::Facts;
 use crate::h1::Glitched;
+use crate::h1::Want;
 use crate::h1::{Exchange, response_options, server_modes, write_all};
 use crate::server::handle::Handle;
 use crate::stream::client::{Client, Request, RequestError, Response};
@@ -394,8 +395,11 @@ pub(super) fn forward<C: Client>(
                 // A handshake which failed for its early data leaves nothing to
                 // reset. One whose response was read and found unwanted is only
                 // closed (`do_l7_retry`); one which failed has been reset before.
+                // C: one which was to be kept and has bytes behind the response is reset.
                 let reset = !early_refused(stream)
-                    && !matches!(error, ResponseError::Status)
+                    && (!matches!(error, ResponseError::Status)
+                        || written.exchange.want == Want::KeepAlive
+                            && server.has_more_behind(&parser))
                     && !progress.head_refused.get();
                 if let Server::H2(handle) = &server
                     && let crate::server::handle::Handle::H2(handle) = &**handle
