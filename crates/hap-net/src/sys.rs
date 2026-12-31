@@ -32,6 +32,23 @@ pub fn read_ended(fd: RawFd) -> bool {
     got == 0
 }
 
+/// Throws away what has arrived, two reads of it at most, without copying it
+/// (C: sock_drain). Once it is read, `TCP_QUICKACK` sends its acknowledgement.
+pub(crate) fn drain(fd: RawFd) {
+    let flags = libc::MSG_TRUNC | libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    let mut turns = 2;
+    while turns > 0 {
+        // SAFETY: with `MSG_TRUNC` a TCP socket writes nothing to the buffer.
+        let got = unsafe { libc::recv(fd, std::ptr::null_mut(), i32::MAX as usize, flags) };
+        match got {
+            1.. => turns -= 1,
+            0 => break,
+            _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+            _ => break,
+        }
+    }
+}
+
 /// Gives the free memory of the heap back to the system (`trim_all_pools`).
 pub fn trim_heap() {
     #[cfg(target_env = "gnu")]

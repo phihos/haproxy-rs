@@ -125,6 +125,7 @@ pub struct Transport {
 /// peer does not send it again to a closed socket
 /// (C: tcp_exec_action_silent_drop).
 pub(crate) fn repair(fd: std::os::fd::RawFd, ttl: u8) -> bool {
+    sys::drain(fd);
     let _ = sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, 1);
     ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok()
 }
