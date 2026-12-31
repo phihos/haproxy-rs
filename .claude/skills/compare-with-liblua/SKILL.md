@@ -95,6 +95,19 @@ the fast paths, for one run): a value held only in Rust then disappears at the n
 pins, for a value that must survive another allocation; `intern_collecting` does not. Run the cases one by one with
 `lua-run` (the whole corpus in one test takes over ten minutes like that).
 
+## The collector in steps
+
+A heap under 4 MiB, or half of a memory limit, is collected whole, so small scripts never see the steps, and `lua-run`
+sets a limit of 256 MiB. `scripts/gc_fuzz.py target/debug/examples/lua-run SEED CASES` builds heaps which are large
+enough. To shake out a missing write barrier (`Heap::written`), for one run only set `MIN_THRESHOLD` and `STEPS_FROM` of
+gc.rs to 0, `STEP` to 16, `WORK` to 96, the first `threshold` of vm/mod.rs to 0, add `+ (1 << 20)` behind `cycle.start`
+in `collect_some`, and run `cargo test -p hap-lua` and a script which keeps storing new tables, strings, upvalues and
+metatables into old ones and checks them all; the tests of memory limits fail then, nothing else may. A barrier taken out
+on purpose shows at once (`invalid key to 'next'`, or a failed check).
+
+Pauses: in a proxy with `nbthread 1`, one client keeps calling an action which makes garbage beside a kept set of a
+million small tables, another times `/ping` every 2 ms; compare p50, p99 and the longest wait with C's.
+
 ## The HAProxy API, against the reference binary
 
 `core`, `TXN` and the actions need haproxy itself. Put one `core.register_action` per case into one script, route to
