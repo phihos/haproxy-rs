@@ -427,6 +427,10 @@ pub(crate) fn data(
     // The session keeps the client's certificate, not its chain, and nothing
     // was built from them on this connection.
     let sent = connection.peer_certificates().unwrap_or_default();
+    // Before TLS 1.3 the name is the session's (`SSL_get_servername()`).
+    if data.resumed && !tls13 {
+        data.server_name = found.session_name.map(|name| name.to_vec());
+    }
     if data.resumed {
         data.peer = sent
             .first()

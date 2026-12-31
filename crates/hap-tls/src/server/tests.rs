@@ -335,3 +335,238 @@ mod tests_env {
         }
     }
 }
+
+/// Which session is taken up by which line, whatever names the two
+/// handshakes send.
+mod resumption {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::client::{
+        ClientSessionStore, Resumption, Tls12ClientSessionValue, Tls13ClientSessionValue,
+    };
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::server::Acceptor;
+    use rustls::{ClientConfig, ClientConnection, HandshakeKind, NamedGroup, SignatureScheme};
+
+    use super::*;
+
+    /// Offers the last session to any name, which the store of rustls does
+    /// not.
+    #[derive(Debug, Default)]
+    struct Last {
+        tls12: Mutex<Option<Tls12ClientSessionValue>>,
+        tls13: Mutex<Option<Tls13ClientSessionValue>>,
+    }
+
+    impl ClientSessionStore for Last {
+        fn set_kx_hint(&self, _: ServerName<'static>, _: NamedGroup) {}
+        fn kx_hint(&self, _: &ServerName<'_>) -> Option<NamedGroup> {
+            None
+        }
+        fn set_tls12_session(&self, _: ServerName<'static>, value: Tls12ClientSessionValue) {
+            *self.tls12.lock().expect("lock") = Some(value);
+        }
+        fn tls12_session(&self, _: &ServerName<'_>) -> Option<Tls12ClientSessionValue> {
+            self.tls12.lock().expect("lock").clone()
+        }
+        fn remove_tls12_session(&self, _: &ServerName<'static>) {}
+        fn insert_tls13_ticket(&self, _: ServerName<'static>, value: Tls13ClientSessionValue) {
+            *self.tls13.lock().expect("lock") = Some(value);
+        }
+        fn take_tls13_ticket(&self, _: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {
+            self.tls13.lock().expect("lock").take()
+        }
+    }
+
+    #[derive(Debug)]
+    struct Anyone;
+
+    impl ServerCertVerifier for Anyone {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            rustls_graviola::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    /// One handshake: the kind of it and the name the session keeps.
+    fn handshake(
+        server: &Server,
+        client: &Arc<ClientConfig>,
+        name: &str,
+    ) -> (HandshakeKind, Option<Vec<u8>>) {
+        // An address is not sent as a name.
+        let name = ServerName::try_from(name.to_string()).expect("name");
+        let mut client = ClientConnection::new(client.clone(), name).expect("client");
+        let mut acceptor = Acceptor::default();
+        let mut received = Vec::new();
+        client.write_tls(&mut received).expect("hello");
+        acceptor.read_tls(&mut received.as_slice()).expect("read");
+        let accepted = acceptor.accept().expect("accept").expect("a whole hello");
+        let hello = accepted.client_hello();
+        let sent = hello.server_name().map(str::as_bytes);
+        let chosen = server
+            .choose_received(&hello, sent, &received)
+            .expect("chosen");
+        let mut server = accepted
+            .into_connection(chosen.config.clone())
+            .expect("server");
+        for _ in 0..6 {
+            let mut data = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut data).expect("write");
+            }
+            let mut rest = data.as_slice();
+            while !rest.is_empty() {
+                client.read_tls(&mut rest).expect("read");
+                client.process_new_packets().expect("client");
+            }
+            data.clear();
+            while client.wants_write() {
+                client.write_tls(&mut data).expect("write");
+            }
+            let mut rest = data.as_slice();
+            while !rest.is_empty() {
+                server.read_tls(&mut rest).expect("read");
+                server.process_new_packets().expect("server");
+            }
+        }
+        client.writer().write_all(b"x").expect("data");
+        let _ = client.reader().read(&mut [0; 8]);
+        let kind = server.handshake_kind().expect("kind");
+        let kept = chosen.verification.found().session_name;
+        (kind, kept.map(|n| n.to_vec()))
+    }
+
+    #[test]
+    fn a_session_is_taken_up_under_any_name_in_its_own_context_alone() {
+        let data = {
+            let pem = [
+                &include_bytes!("testdata/server.crt")[..],
+                include_bytes!("testdata/server.key"),
+            ]
+            .concat();
+            let mut store = crate::store::Store::default();
+            store
+                .server_certificate(&tests_env::Files(pem), b"server.pem", &mut Vec::new())
+                .expect("certificate")
+        };
+        let mut names = SniNames::default();
+        names.add(&0, &data.certificate, &[], true, b"server.pem");
+        let sessions = Arc::new(Sessions::new(100, 0));
+        let keys = Arc::new(TicketKeys::random().expect("keys"));
+        let other_keys = Arc::new(TicketKeys::random().expect("keys"));
+        let line = |filters: &[Vec<u8>], ignore: u128, tickets: bool, keys: &Arc<TicketKeys>| {
+            let context = ContextSpec {
+                tls12: true,
+                tls13: true,
+                tickets,
+                ..ContextSpec::default()
+            };
+            Server::new(LineSpec {
+                instances: vec![InstanceSpec {
+                    name: b"test.pem",
+                    filters,
+                    data: &data,
+                    context,
+                }],
+                names: &names,
+                line: context,
+                strict_sni: false,
+                ignore_ca: ignore,
+                ignore_crt: 0,
+                max_record: 0,
+                early_data: None,
+                generator: None,
+                security_level: 2,
+                dh_parameters: None,
+                default_dh_param: 0,
+                skip_self_issued_ca: false,
+                kernel: false,
+                sessions: sessions.clone(),
+                ticket_keys: keys.clone(),
+            })
+            .expect("line")
+        };
+        let filter = [b"a.test".to_vec()];
+        for tickets in [true, false] {
+            let first = line(&[], 0, tickets, &keys);
+            let twin = line(&[], 0, tickets, &keys);
+            let filtered = line(&filter, 0, tickets, &keys);
+            let ignoring = line(&[], 1, tickets, &keys);
+            let strangers = line(&[], 0, tickets, &other_keys);
+            for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+                let tls12 = version.version == rustls::ProtocolVersion::TLSv1_2;
+                // Where the session goes, and whether it is taken up there.
+                // A ticket opens with its own key alone, the cache is shared.
+                for (second, taken) in [
+                    (&first, true),
+                    (&twin, true),
+                    (&filtered, false),
+                    (&ignoring, false),
+                    (&strangers, !tickets),
+                ] {
+                    for one in ["a.test", "b.test", "192.0.2.1"] {
+                        for two in ["a.test", "b.test", "192.0.2.1"] {
+                            let mut client = ClientConfig::builder_with_provider(Arc::new(
+                                rustls_graviola::default_provider(),
+                            ))
+                            .with_protocol_versions(&[version])
+                            .expect("versions")
+                            .dangerous()
+                            .with_custom_certificate_verifier(Arc::new(Anyone))
+                            .with_no_client_auth();
+                            client.resumption = Resumption::store(Arc::new(Last::default()));
+                            let client = Arc::new(client);
+                            let case = format!("{tickets} {tls12} {taken} {one} {two}");
+                            let (kind, _) = handshake(&first, &client, one);
+                            assert_eq!(kind, HandshakeKind::Full, "{case}");
+                            let kept = |name: &str| {
+                                (!name.starts_with("192")).then(|| name.as_bytes().to_vec())
+                            };
+                            for _ in 0..2 {
+                                let (kind, name) = handshake(second, &client, two);
+                                let resumed = kind == HandshakeKind::Resumed;
+                                assert_eq!(resumed, taken, "{case}");
+                                // A ticket made on resuming keeps the first name.
+                                if resumed && tls12 {
+                                    assert_eq!(name, kept(one), "{case}");
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

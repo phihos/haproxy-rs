@@ -1503,6 +1503,10 @@ impl Server {
                 .map_or(instance.id, |_| ContextId::default()),
             group: agreed.unwrap_or(0),
             found: verification.clone(),
+            name: resume::Name::new(
+                server_name,
+                received.and_then(crate::hello::server_name).as_deref().or(server_name),
+            ),
         };
         // A client of TLS 1.3 on a line with `allow-0rtt`: rustls takes early
         // data only with sessions which it keeps in the cache.

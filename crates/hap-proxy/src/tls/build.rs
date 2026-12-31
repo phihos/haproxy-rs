@@ -358,7 +358,6 @@ impl Tls {
                 tls.ticket_files.insert(0, (path.clone(), Arc::new(made)));
             }
         }
-        let mut keys = None;
         for (at, proxy) in proxies.iter().enumerate() {
             if proxy.disabled {
                 continue;
@@ -371,15 +370,9 @@ impl Tls {
                 if ssl.property_query.is_some() {
                     return Err("'ssl-propquery' is not served.".to_string());
                 }
-                let keys = match &keys {
-                    Some(keys) => Arc::clone(keys),
-                    None => {
-                        let made = TicketKeys::random().map(Arc::new);
-                        let made = made.ok_or("Cannot get random numbers for TLS tickets.")?;
-                        keys = Some(made.clone());
-                        made
-                    }
-                };
+                // Each line its own, as OpenSSL gives each `SSL_CTX`.
+                let keys = TicketKeys::random().map(Arc::new);
+                let keys = keys.ok_or("Cannot get random numbers for TLS tickets.")?;
                 let files = &tls.ticket_files;
                 let made = line(global, proxy, bind, &sessions, &keys, files, &generated);
                 let server = made.map_err(|why| {

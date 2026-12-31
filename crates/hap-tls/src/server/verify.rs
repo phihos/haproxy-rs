@@ -48,6 +48,10 @@ pub struct Found {
     pub root: Option<Arc<Certificate>>,
     /// The group of the session which was taken up, which TLS 1.2 keeps.
     pub session_group: Option<u16>,
+    /// The server name of the session which was last opened, which TLS 1.2
+    /// keeps, and what tells that session from others.
+    pub session_name: Option<Arc<[u8]>>,
+    session: Option<[u8; 32]>,
 }
 
 impl Verification {
@@ -70,6 +74,18 @@ impl Verification {
 
     pub(super) fn set_session_group(&self, group: u16) {
         self.lock().session_group = Some(group);
+    }
+
+    pub(super) fn set_session_name(&self, session: [u8; 32], name: Option<Arc<[u8]>>) {
+        let mut found = self.lock();
+        found.session = Some(session);
+        found.session_name = name;
+    }
+
+    /// The name kept with `session`, if that is the one which was opened.
+    pub(super) fn session_name(&self, session: &[u8; 32]) -> Option<Option<Arc<[u8]>>> {
+        let found = self.lock();
+        (found.session.as_ref() == Some(session)).then(|| found.session_name.clone())
     }
 }
 

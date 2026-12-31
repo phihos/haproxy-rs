@@ -4,7 +4,11 @@
 //!
 //! Sessions and tickets carry the number of the context they were made in, so
 //! that none is taken up under other certificates, verify settings or ignored
-//! errors (`ssl_set_session_id_context()`). rustls looks at the server name.
+//! errors (`ssl_set_session_id_context()`). That alone decides: OpenSSL takes
+//! a session up under any server name, where rustls asks for the name it was
+//! made with, so the name in a stored session is rewritten to that of the
+//! ClientHello. TLS 1.2 keeps telling the name of the first handshake
+//! (`SSL_get_servername()`).
 //! C: ssl_sock.c: sh_ssl_sess_*(), ssl_tlsext_ticket_key_cb()
 
 use std::collections::{HashMap, VecDeque};
@@ -149,20 +153,91 @@ impl Sessions {
 /// verification error, ignored or not.
 pub type Allowed = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// The server names of a ClientHello, as far as a session has to do with them.
+#[derive(Clone, Default)]
+pub(super) struct Name {
+    /// What rustls takes it for: none for an address.
+    compared: Option<Arc<str>>,
+    /// The bytes the client sent.
+    sent: Option<Arc<[u8]>>,
+}
+
+impl Name {
+    /// `compared` is the name of `ClientHello::server_name()`.
+    pub(super) fn new(compared: Option<&[u8]>, sent: Option<&[u8]>) -> Name {
+        let compared = compared.and_then(|n| std::str::from_utf8(n).ok());
+        Name {
+            compared: compared.map(|n| n.to_ascii_lowercase().into()),
+            sent: sent.filter(|n| n.len() <= usize::from(u8::MAX)).map(Into::into),
+        }
+    }
+}
+
+/// A session as rustls encodes it (`ServerSessionValue`): the name, the
+/// version and suite, the master secret, and the rest.
+struct Encoded<'a> {
+    /// What comes after the name.
+    rest: &'a [u8],
+    secret: &'a [u8],
+}
+
+impl Encoded<'_> {
+    fn of(value: &[u8]) -> Option<Encoded<'_>> {
+        let rest = match value.split_first()? {
+            (0, rest) => rest,
+            (1, rest) => {
+                let (&length, rest) = rest.split_first()?;
+                rest.get(usize::from(length)..)?
+            }
+            _ => return None,
+        };
+        let (&length, secret) = rest.get(4..)?.split_first()?;
+        let secret = secret.get(..usize::from(length))?;
+        Some(Encoded { rest, secret })
+    }
+
+    /// The session with `name` in the place of its own.
+    fn named(&self, name: Option<&str>) -> Vec<u8> {
+        let name = name.and_then(|n| Some((u8::try_from(n.len()).ok()?, n)));
+        match name {
+            Some((length, name)) => [&[1, length], name.as_bytes(), self.rest].concat(),
+            None => [&[0], self.rest].concat(),
+        }
+    }
+
+    /// Tells the session from any other.
+    fn digest(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(self.secret);
+        let mut digest = [0; 32];
+        digest.copy_from_slice(hash.finish().as_ref());
+        digest
+    }
+}
+
 /// What a session is kept with besides what rustls puts in it: the context it
-/// belongs to and the group of its key exchange.
+/// belongs to, the group of its key exchange and the server name of its first
+/// handshake.
 #[derive(Clone)]
 pub(super) struct Kept {
     pub context: ContextId,
     /// The group of this handshake, 0 for none known.
     pub group: u16,
-    /// Told of the group of a session which is taken up.
+    /// Told of the group and name of a session which is taken up.
     pub found: Arc<Verification>,
+    /// Those of this handshake.
+    pub name: Name,
 }
 
 impl Kept {
     fn wrap(&self, value: &[u8]) -> Vec<u8> {
-        [&self.context[..], &self.group.to_be_bytes(), value].concat()
+        // A ticket or session made while one is taken up is that one still.
+        let taken = Encoded::of(value).and_then(|e| self.found.session_name(&e.digest()));
+        let name = taken.unwrap_or_else(|| self.name.sent.clone());
+        let name = name.as_deref().unwrap_or_default();
+        let length = [u8::try_from(name.len()).unwrap_or_default()];
+        let group = self.group.to_be_bytes();
+        [&self.context[..], &group, &length, name, value].concat()
     }
 
     pub(super) fn open(&self, value: &[u8]) -> Option<Vec<u8>> {
@@ -171,11 +246,16 @@ impl Kept {
         if *context != self.context {
             return None;
         }
+        let (&length, rest) = rest.split_first()?;
+        let (name, value) = rest.split_at_checked(usize::from(length))?;
+        let session = Encoded::of(value)?;
+        let name = (!name.is_empty()).then(|| name.into());
+        self.found.set_session_name(session.digest(), name);
         let group = u16::from_be_bytes(*group);
         if group != 0 {
             self.found.set_session_group(group);
         }
-        Some(rest.to_vec())
+        Some(session.named(self.name.compared.as_deref()))
     }
 }
 
@@ -465,7 +545,17 @@ mod tests {
             context: [context; 8],
             group: 0x1d,
             found: Arc::default(),
+            name: Name::default(),
         }
+    }
+
+    /// A session as rustls encodes one, made under `name`.
+    fn session(name: &str, secret: u8) -> Vec<u8> {
+        let sni = match name {
+            "" => vec![0],
+            _ => [&[1, name.len() as u8], name.as_bytes()].concat(),
+        };
+        [&sni[..], &[3, 4, 0x13, 1, 1, secret, 9]].concat()
     }
 
     fn view(sessions: &Arc<Sessions>, context: u8) -> View {
@@ -486,7 +576,7 @@ mod tests {
             lifetime: 300,
             allowed: Arc::new(|| false),
         };
-        let ticket = tickets.encrypt(b"session").expect("ticket");
+        let ticket = tickets.encrypt(&session("", 1)).expect("ticket");
         assert_eq!(tickets.decrypt(&ticket), None);
     }
 
@@ -498,12 +588,12 @@ mod tests {
             last: Some(last.clone()),
             ..view(&sessions, 1)
         };
-        assert!(ending.put(vec![1], vec![1]));
-        assert!(ending.put(vec![2], vec![2]));
+        assert!(ending.put(vec![1], session("", 1)));
+        assert!(ending.put(vec![2], session("", 2)));
         drop(ending);
-        assert_eq!(view(&sessions, 1).get(&[2]), Some(vec![2]));
+        assert_eq!(view(&sessions, 1).get(&[2]), Some(session("", 2)));
         drop(last);
-        assert_eq!(view(&sessions, 1).get(&[1]), Some(vec![1]));
+        assert_eq!(view(&sessions, 1).get(&[1]), Some(session("", 1)));
         assert_eq!(view(&sessions, 1).get(&[2]), None);
     }
 
@@ -526,18 +616,60 @@ mod tests {
         let sessions = Arc::new(Sessions::new(3, 0));
         let first = view(&sessions, 1);
         for i in 0..10_u8 {
-            assert!(first.put(vec![i], vec![i, i]));
+            assert!(first.put(vec![i], session("", i)));
         }
-        assert_eq!(first.get(&[9]), Some(vec![9, 9]));
+        assert_eq!(first.get(&[9]), Some(session("", 9)));
         assert_eq!(first.get(&[0]), None);
         assert_eq!(view(&sessions, 2).get(&[9]), None);
-        assert_eq!(first.take(&[9]), Some(vec![9, 9]));
-        assert_eq!(first.take(&[9]), Some(vec![9, 9]));
+        assert_eq!(first.take(&[9]), Some(session("", 9)));
+        assert_eq!(first.take(&[9]), Some(session("", 9)));
         for _ in 0..100 {
-            first.put(vec![1], vec![1]);
+            first.put(vec![1], session("", 1));
         }
         assert!(sessions.lock().order.len() <= 6);
-        assert!(!view(&Arc::new(Sessions::new(0, 0)), 1).put(vec![1], vec![1]));
+        let none = view(&Arc::new(Sessions::new(0, 0)), 1);
+        assert!(!none.put(vec![1], session("", 1)));
+    }
+
+    #[test]
+    fn a_session_takes_the_name_of_the_hello_and_keeps_that_of_the_first() {
+        let sessions = Arc::new(Sessions::new(20, 0));
+        let of = |name: &str| {
+            let mut view = view(&sessions, 1);
+            view.kept.name = Name::new(
+                (!name.is_empty()).then(|| name.as_bytes()),
+                (!name.is_empty()).then(|| name.as_bytes()),
+            );
+            view
+        };
+        assert!(of("A.test").put(vec![1], session("a.test", 7)));
+        for name in ["", "b.test", "other.example"] {
+            let next = of(name);
+            assert_eq!(next.get(&[1]), Some(session(name, 7)));
+            assert_eq!(
+                next.kept.found.found().session_name.as_deref(),
+                Some(&b"A.test"[..])
+            );
+            // Kept again, it is the session which was made as "A.test".
+            assert!(next.put(vec![2], session(name, 7)));
+            let third = of("c.test");
+            assert_eq!(third.get(&[2]), Some(session("c.test", 7)));
+            assert_eq!(
+                third.kept.found.found().session_name.as_deref(),
+                Some(&b"A.test"[..])
+            );
+            // Another one, after a resumption which was declined, is not.
+            assert!(next.put(vec![3], session(name, 8)));
+            let third = of("c.test");
+            assert!(third.get(&[3]).is_some());
+            assert_eq!(
+                third.kept.found.found().session_name.as_deref(),
+                (!name.is_empty()).then(|| name.as_bytes())
+            );
+        }
+        // What does not read as a session is not taken up.
+        assert!(of("").put(vec![4], vec![1, 200, 3]));
+        assert_eq!(of("").get(&[4]), None);
     }
 
     #[test]
@@ -552,11 +684,10 @@ mod tests {
             lifetime: 60,
             allowed: Arc::new(|| true),
         };
-        let ticket = tickets(1, &keys).encrypt(b"session").expect("ticket");
-        assert_eq!(
-            tickets(1, &keys).decrypt(&ticket),
-            Some(b"session".to_vec())
-        );
+        let ticket = tickets(1, &keys)
+            .encrypt(&session("", 1))
+            .expect("ticket");
+        assert_eq!(tickets(1, &keys).decrypt(&ticket), Some(session("", 1)));
         assert_eq!(tickets(2, &keys).decrypt(&ticket), None);
         let other = Arc::new(TicketKeys::random().expect("keys"));
         assert_eq!(tickets(1, &other).decrypt(&ticket), None);
