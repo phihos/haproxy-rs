@@ -35,7 +35,7 @@ is matched, see [version-lines.md](version-lines.md). Versions that upstream doe
 
 1. **Follow upstream.** If the target is several releases ahead, take them in order: use the next release tag as the target
    of steps 1-2, and run `port release` when it is matched. `port pending` lists commits without a decision; handle them as in
-   [triage.md](triage.md). When none is left, `port advance <ref>`.
+   [triage.md](triage.md). When none is left, `.claude/skills/catch-up/advance_checked.sh <ref>`, which is `port advance` without losing checks by chance; not while an item is handed in or merged.
 2. **Plan.** Keep at least six ready items ahead of the implementers. See [planning.md](planning.md).
 3. **Implement.** `port ready`, then `port start <id>...` and one background `implementer` agent per item: at most four running, and
    at most five items in all, counting those that wait for a review or a rebase (four CPU cores). Prompt:
