@@ -291,7 +291,7 @@ async fn run(
         if link.borrow().wants_refill() {
             link.borrow_mut().demux(&mut input, &mut errors);
             if input.len() < bufsize && !link.borrow().ended {
-                let room = bufsize - input.len();
+                let room = link.borrow().read_room(input.len());
                 tokio::select! {
                     biased;
                     read = read_lent(&mut reader, &mut input, room, bufsize) => {
@@ -349,12 +349,12 @@ async fn run(
             let conn = link.borrow();
             !conn.ended && !conn.over() && input.len() < bufsize
         };
-        let room = bufsize.saturating_sub(input.len());
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
-        {
+        let room = {
             let mut conn = link.borrow_mut();
             (conn.unread, conn.expires) = (input.len(), deadline);
-        }
+            conn.read_room(input.len())
+        };
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Event::Claimed(claimed),

@@ -20,11 +20,13 @@ use std::sync::Arc;
 
 use hap_config::proxy::Proxy;
 use hap_config::sections::fcgi_app::FcgiApps;
+use hap_http::fcgi::HEADER;
 use hap_config::{filters::FilterConfig, proxy::logging::Logger};
 use hap_http::h1::Parser;
 use hap_sample::regex::Regex;
 use tokio::sync::Notify;
 
+use crate::cli::errors::BUFFER_OVERHEAD;
 use crate::h1::spare;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Lease, Place};
@@ -332,6 +334,18 @@ impl Conn {
             self.out = spare::take(spare::Use::Output);
         }
         &mut self.out
+    }
+
+    /// The most to read behind the `len` bytes of the buffer. C starts an empty one where
+    /// the content of a record is as far in as that of the stream's buffer, a header which is
+    /// still to come in front of it, so that the two can change places.
+    /// C: fcgi_recv
+    fn read_room(&self, len: usize) -> usize {
+        if len > 0 {
+            return self.bufsize.saturating_sub(len);
+        }
+        let header = if self.record.is_none() { HEADER } else { 0 };
+        self.bufsize.saturating_sub(BUFFER_OVERHEAD) + header
     }
 
     /// Nothing waits to be written or demultiplexed.
