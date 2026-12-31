@@ -473,8 +473,8 @@ pub(super) async fn run<C: Client>(
     let global = &shared.global;
     let fast_forwards = service.forwards()
         && global.tune.zero_copy_forwarding
-        && global.no_effect.applet_zero_copy
-        && global.no_effect.h1_zero_copy_send;
+        && global.tune.applet_zero_copy
+        && global.tune.h1_zero_copy_send;
     // How much goes past the stream at a time: what C's buffer of the client's side takes. A larger
     // one than a stored piece is filled through the stream.
     let passes = (fast_forwards && bufsize <= LARGEST_PASSED).then_some(bufsize);

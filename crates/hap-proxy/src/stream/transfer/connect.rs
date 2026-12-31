@@ -729,8 +729,8 @@ fn forwards_early(shared: &Shared) -> bool {
     let global = &shared.global;
     global.tune.fast_forward
         && global.tune.zero_copy_forwarding
-        && global.no_effect.h1_zero_copy_recv
-        && global.no_effect.h1_zero_copy_send
+        && global.tune.h1_zero_copy_recv
+        && global.tune.h1_zero_copy_send
 }
 
 /// The server the session has a connection of its own to, which it goes back

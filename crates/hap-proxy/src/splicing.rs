@@ -37,14 +37,14 @@ impl Splicing {
         // `nosplice`, `tune.disable-fast-forward` and
         // `tune.disable-zero-copy-forwarding`.
         let allowed = global.splice && global.tune.fast_forward && global.tune.zero_copy_forwarding;
-        let tune = &global.no_effect;
+        let tune = &global.tune;
         Splicing {
             pipes: Pipes::new(max_pipes, global.tune.pipe_size),
             bytes: AtomicU64::new(0),
             tcp: allowed && tune.pt_zero_copy,
             // Both ends are HTTP/1: one receives and the other sends.
             http: allowed && tune.h1_zero_copy_recv && tune.h1_zero_copy_send,
-            enough: match tune.recv_enough {
+            enough: match global.no_effect.recv_enough {
                 0 => RECV_ENOUGH,
                 n => n as usize,
             },

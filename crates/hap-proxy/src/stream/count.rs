@@ -113,13 +113,13 @@ impl<'a> Forwarding<'a> {
         consumer: Consumer<'a>,
     ) -> Option<Forwarding<'a>> {
         let takes = match consumer {
-            Consumer::H1(_) => global.no_effect.h1_zero_copy_send,
-            Consumer::H2 => global.no_effect.h2_zero_copy_send,
-            Consumer::Quic => global.no_effect.quic_zero_copy_send,
+            Consumer::H1(_) => global.tune.h1_zero_copy_send,
+            Consumer::H2 => global.tune.h2_zero_copy_send,
+            Consumer::Quic => global.tune.quic_zero_copy_send,
         };
         let forwards = global.tune.fast_forward
             && global.tune.zero_copy_forwarding
-            && global.no_effect.h1_zero_copy_recv
+            && global.tune.h1_zero_copy_recv
             && takes;
         forwards.then_some(Forwarding {
             producer,
@@ -233,7 +233,7 @@ impl Stream<'_> {
             .is_some_and(|f| f.filters_data(Direction::Response));
         let front = &self.shared.states[self.session.frontend].h1_front;
         if !filtered
-            && global.no_effect.applet_zero_copy
+            && global.tune.applet_zero_copy
             && Forwarding::new(global, front, Consumer::H1(front)).is_some()
         {
             let first = global

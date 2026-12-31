@@ -34,13 +34,13 @@ pub(super) fn switch(statement: &Statement, tell_got: bool) -> Result<bool, Keyw
 /// multiplexers.
 pub(super) fn zero_copy(context: &mut Context, statement: &Statement) -> KeywordResult {
     let on = switch(statement, false)?;
-    let no_effect = &mut context.global.no_effect;
+    let tune = &mut context.global.tune;
     match statement.arg(0) {
-        b"tune.h1.zero-copy-fwd-recv" => no_effect.h1_zero_copy_recv = on,
-        b"tune.h1.zero-copy-fwd-send" => no_effect.h1_zero_copy_send = on,
-        b"tune.h2.zero-copy-fwd-send" => no_effect.h2_zero_copy_send = on,
-        b"tune.pt.zero-copy-forwarding" => no_effect.pt_zero_copy = on,
-        _ => no_effect.applet_zero_copy = on,
+        b"tune.h1.zero-copy-fwd-recv" => tune.h1_zero_copy_recv = on,
+        b"tune.h1.zero-copy-fwd-send" => tune.h1_zero_copy_send = on,
+        b"tune.h2.zero-copy-fwd-send" => tune.h2_zero_copy_send = on,
+        b"tune.pt.zero-copy-forwarding" => tune.pt_zero_copy = on,
+        _ => tune.applet_zero_copy = on,
     }
     Ok(())
 }

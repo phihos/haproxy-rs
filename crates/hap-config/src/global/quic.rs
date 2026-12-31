@@ -220,7 +220,7 @@ pub(super) fn on_off(context: &mut Context, statement: &Statement) -> KeywordRes
     let on = switch(statement, false)?;
     match setting(keyword) {
         b"listen" => context.global.quic.listen = on,
-        b"zero-copy-fwd-send" => context.global.no_effect.quic_zero_copy_send = on,
+        b"zero-copy-fwd-send" => context.global.tune.quic_zero_copy_send = on,
         b"cc.hystart" => side(context, keyword).hystart = on,
         b"tx.pacing" => side(context, keyword).pacing = on,
         // `tx.udp-gso`
