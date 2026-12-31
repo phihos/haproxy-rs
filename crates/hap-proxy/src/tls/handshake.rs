@@ -569,8 +569,7 @@ pub async fn accept(
                     .iter()
                     .any(|&s| (0x1301..=0x1305).contains(&u16::from(s)));
             let name = hello.server_name().map(str::as_bytes);
-            // rustls has no address for a name and drops a trailing dot.
-            let sent = traced.then(|| hello::server_name(received)).flatten();
+            let sent = traced.then(|| sent_name(received)).flatten();
             let told = sent.as_deref().or(name);
             if traced {
                 extension(shared, during, told);
@@ -788,7 +787,7 @@ pub(crate) fn quic_hello(
         error: None,
         detail: Detail::None,
     };
-    let sent = hello::server_name(received);
+    let sent = sent_name(received);
     let name = sent.as_deref().or(hello.server_name().map(str::as_bytes));
     extension(shared, conn, name);
     let tls = &shared.proxies[frontend].binds[bind].tls;
@@ -807,6 +806,12 @@ pub(crate) fn quic_hello(
             }
         }
     }
+}
+
+/// The name of the server as the ClientHello has it: rustls knows no address
+/// for one, drops a trailing dot and lowercases it.
+fn sent_name(received: &[u8]) -> Option<Vec<u8>> {
+    hello::client_hello(received).and_then(|hello| hello::server_name(&hello))
 }
 
 /// What the callback which chooses the certificate says first.
@@ -891,21 +896,23 @@ fn picked(
 /// No certificate for the name, which `strict-sni` allows to be the end.
 fn refused(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
     let events = event::SWITCHCTX | event::ERR;
+    // C sets the connection's error only as it gives up.
+    if let Some(name) = name {
+        searched(shared, conn, name, None);
+    } else {
+        let message = "No server_name provided and 'strict-sni' enabled";
+        let at = (
+            trace::level::ERROR,
+            events,
+            "src/ssl_clienthello.c:275",
+            None,
+        );
+        trace::line(shared, at, conn, message);
+    }
     let conn = trace::Conn {
         error: Some((ErrorCode::SslHandshake, None)),
         ..conn
     };
-    if name.is_none() {
-        let message = "No server_name provided and 'strict-sni' enabled";
-        let at = (events, "src/ssl_clienthello.c:275");
-        trace::step(shared, conn, at, None, message);
-    } else {
-        let plain = trace::Conn {
-            error: None,
-            ..conn
-        };
-        searched(shared, plain, name.unwrap_or_default(), None);
-    }
     let at = (events, "src/ssl_clienthello.c:549");
     trace::step(shared, conn, at, None, "No suitable SSL context found");
 }

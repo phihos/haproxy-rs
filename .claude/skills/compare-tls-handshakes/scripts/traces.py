@@ -4,6 +4,10 @@ writes, and how it ends, on a bind line and to a TLS server.
 
     traces.py <reference> <ours> <first seed> <end seed>
     traces.py <reference> <ours> show <seed>
+    traces.py <reference> <ours> names [<openssl 3.5>]
+
+`names` offers server names as `s_client` sends them (a trailing dot, addresses, upper case, none) to a line with and
+without `strict-sni`, and over QUIC too with a 3.5 command from `openssl35.sh`.
 
 How often a connection is found with nothing to read follows the pattern of reads, which differs: the reads which
 found nothing, the turns of `ssl_sock_io_cb()` and the repeats of a handshake's wait are left out on both sides, and
@@ -160,6 +164,65 @@ def case_of(seed):
             r.choice(["", "", "", "allow-0rtt"]))
 
 
+NAMES = [None, "a.test", "a.test.", "A.TeSt", "A.Test.", "b.test", "b.test.", "x.w.test", "X.W.test.", "127.0.0.1",
+         "::1", "1.2.3.4", "a", "a..", ".a.test", "a.test..", "a_b.test", "x" * 250]
+
+
+def hello(binary, work, name, strict, quic):
+    """The trace of one handshake with `name`, or with none."""
+    front = port()
+    d = tempfile.mkdtemp(dir=work)
+    line = f"bind quic4@127.0.0.1:{front} alpn h3" if quic else f"bind 127.0.0.1:{front}"
+    with open(d + "/c.cfg", "w") as f:
+        f.write(f"global\n nbthread 1\ndefaults\n mode http\n timeout client 300ms\n"
+                f"traces\n trace ssl sink stderr\n trace ssl level developer\n trace ssl verbosity advanced\n"
+                f" trace ssl start now\nfrontend f\n {line} ssl crt {work}/s.pem crt {work}/w.pem {strict}\n"
+                f" http-request return status 200\n")
+    proxy = subprocess.Popen([binary, "-db", "-f", d + "/c.cfg"], stderr=open(d + "/err", "ab"),
+                             stdout=subprocess.DEVNULL, preexec_fn=tied)
+    try:
+        time.sleep(0.3)
+        client = [quic or "openssl", "s_client", "-connect", f"127.0.0.1:{front}"]
+        client += ["-noservername"] if name is None else ["-servername", name]
+        client += ["-quic", "-alpn", "h3"] if quic else []
+        try:
+            subprocess.run(client, input=b"", capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(0.5)
+    finally:
+        proxy.kill()
+        proxy.wait()
+    with open(d + "/err", errors="replace") as f:
+        out = f.read()
+    shutil.rmtree(d)
+    return out
+
+
+def names(ref, ours, work, quic):
+    with open(work + "/w.cnf", "w") as f:
+        f.write("[req]\ndistinguished_name=d\nprompt=no\n[d]\nCN=w.test\n[v]\nsubjectAltName=DNS:*.w.test\n")
+    subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -days 3 -config w.cnf -extensions v -keyout wk -out wc "
+                   "&& cat wc wk > w.pem", shell=True, cwd=work, check=True, capture_output=True)
+    cases = [(n, strict, q) for q in ([None, os.path.abspath(quic)] if quic else [None])
+             for strict in ("", "strict-sni") for n in NAMES]
+
+    def said(binary, case):
+        out = hello(binary, work, *case)
+        # What the handshake says up to its choice of certificate is what names the server.
+        return [x for x in normal(out) if "ssl_clienthello" in x or "ssl_sock_switchctx" in x
+                or re.search(r"server_?name|SNI|picked|context|strict", x, re.I)]
+
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda c: (c, said(ref, c), said(ours, c)), cases))
+    differ = [(c, a, b) for c, a, b in results if a != b]
+    import difflib
+    for c, a, b in differ:
+        print("differs:", c)
+        print("\n".join(difflib.unified_diff(a, b, "reference", "ours", lineterm="", n=1)))
+    print(f"{len(differ)} of {len(cases)} differ; {sum(len(a) for _, a, _ in results)} lines of the reference")
+
+
 def main():
     ref, ours, first = sys.argv[1], sys.argv[2], sys.argv[3]
     ref, ours = os.path.abspath(ref), os.path.abspath(ours)
@@ -167,6 +230,9 @@ def main():
     try:
         subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj /CN=a.test -keyout k -out c "
                        "&& cat c k > s.pem", shell=True, cwd=work, check=True, capture_output=True)
+        if first == "names":
+            names(ref, ours, work, sys.argv[4] if len(sys.argv) > 4 else None)
+            return
         show = first == "show"
         seeds = [int(sys.argv[4])] if show else range(int(first), int(sys.argv[4]))
 
