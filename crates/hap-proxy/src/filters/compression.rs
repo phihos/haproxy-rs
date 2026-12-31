@@ -609,7 +609,7 @@ impl Filter for CompressionFilter {
         _direction: Direction,
         body: &mut Body,
         window: Window,
-        _cx: Cx<'_>,
+        cx: Cx<'_>,
     ) -> Result<usize, Failed> {
         let data_end = body.data_len();
         let (from, to) = (window.offset.min(data_end), window.end().min(data_end));
@@ -619,11 +619,13 @@ impl Filter for CompressionFilter {
             .collect();
         // The end of the message is marked on the last data block only if no
         // trailer block follows it.
-        // Nor if a filter in front has replaced all there was: the mark has a
-        // block of its own then (see [`Body::emptied`]).
+        // Nor if a filter in front has replaced all there was of a buffer which
+        // had no head: the mark has a block of its own then (see
+        // [`Body::emptied`]).
+        let emptied = body.emptied && cx.headers == 0;
         let ends_with_data =
-            body.ended && !body.emptied && body.trailers(0, usize::MAX).next().is_none();
-        let noop = body.emptied && window.end() == body.len();
+            body.ended && !emptied && body.trailers(0, usize::MAX).next().is_none();
+        let noop = emptied && window.end() == body.len();
         let lengths: SmallVec<[usize; 4]> = body.blocks(from, to).map(<[u8]>::len).collect();
         let (mut at, mut end) = (from, window.end());
         for (number, &length) in lengths.iter().enumerate() {
