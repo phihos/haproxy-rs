@@ -301,13 +301,14 @@ impl Outgoing<'_> {
             }
             return Ok(false);
         }
+        // The head goes with what is sent first.
+        let head = !self.sent;
         self.sent = true;
         if early {
             client.early_data();
         }
         stream.sent.res_out += log::payload(message);
         let announced = if forwards { follows } else { 0 };
-        let head = message.status_line().is_some();
         let written = client.send(message, announced, timeout).await;
         // The message goes back to being empty and open.
         clear_for_more(&mut stream.response, head, shared.message_capacity());
