@@ -100,7 +100,6 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     // Made only for what finds no room: most turns leave nothing behind.
     let mut rest: Option<Message> = None;
     let capacity = io.response.capacity();
-    let head = io.response.status_line().is_some();
     while let Some(block) = io.response.pop_front() {
         if let Some(rest) = &mut rest {
             // Nothing passes what has not found room.
@@ -148,7 +147,8 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
             if ended {
                 stream.response.set_eom();
             }
-            clear_for_more(&mut io.response, head, capacity);
+            // The service's own buffer keeps nothing while a client is waited for.
+            io.response = Message::new(capacity);
         }
     }
     log::payload(&stream.response).saturating_sub(held)
