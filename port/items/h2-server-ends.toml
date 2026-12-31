@@ -1,0 +1,17 @@
+title = "HTTP/2 servers which reset, close or send trailers late, and tunnels to them"
+status = "ready"
+priority = 11
+depends_on = ["h2-last-reset", "ends-told"]
+touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-proxy/src/stream/"]
+subsystems = []
+vtc = []
+details = """
+Split off overtaken-rest, which had grown too large; the letters are of that item.
+Left by h2-servers-tail (compare-http-exchanges, h2backend.py scripts, `log-format "%ST %tsc %B/%U te=%[term_events]"`):
+j. A reset after a whole response while the request still uploads (mux_h2.c 3660-3690, se_fl_set_error whether or not END_STREAM came): C logs `200 SD--`, ours `CL--` when the client stays quiet and `----` when it sends the rest. `Handle::in_error` leaves out `end_received` (users: stream/upstream.rs 239, transfer/response.rs 604); a `Gone` of send_body is ignored once the response is whole. Client: POST with content-length 10 and 3 bytes; server [REQ, 0.1, HEADERS 200 cl=10, DATA 10 ES, RST 0 or 8].
+k. `timeout client` on a half-closed tunnel: C sends END_STREAM to the server, still passes what it says, then closes; ours closes at once with RST_STREAM CANCEL, over HTTP/1 too (stream/tunnel.rs run(), `Activity::expired`). cases_h2b_tunnel_end.py `es-after-data` quiet.
+l. `%B` where the end of the response comes alone: C counts the byte of the block htx_set_eom adds (htx.h 932-948), 35 and 34.
+m. Short or bad trailers in a later read: `eresp` 1 and 2 in C, 0 and 1 in ours (stream.c 2078, mux_h2.c 8718): content-length 10, DATA of 2, 0.1 s, trailers.
+u. Tunnels, from h2-server-rest (`cases_h2b_tunnel_end.py`, `side.py -t 200`): a server's RST_STREAM behind its END_STREAM (`connect es-rst8 trickles`) ends the tunnel at once in C with `SD--`, in ours at the client's next byte (h2c_handle_rst_stream; stream/tunnel.rs has to wait for a reset too). A server which closes while the send to it is blocked (200,000 bytes, no WINDOW_UPDATE, closed after 0.6 s): endpoint `E5E1E5`, C `E5E1`. Once the window runs out the frames are 16328, 16375, 38, 16337, 16375, 29, 53, in C 16328, 16375, 16375, 16375, 82 (bytes left in the reader?). HTTP/2 and HTTP/3 clients: `term_events` of tunnels a timeout has ended were not compared. Uploads: DATA 15312 and 1063 where C sends 16375 (`cases_h2b.py` `upload-big`, `upload-stall`), unless bulk-rest has mended it.
+From request-futures (server_kept.py): `http-request lua.ab` (act.ABORT): C leaves the server connection open and unused, ours shuts it (transfer/forward.rs, the abandoned branch). `http-response lua.ab` with a `proto h2` server: C sends the client nothing, ours the 200. h2frames.py cases_h2_random.py SEED=62626000 case r013: the request body is cut into other chunks.
+"""

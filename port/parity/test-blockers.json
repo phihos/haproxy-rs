@@ -1,12 +1,13 @@
 [
  {
-  "alone": 2,
+  "alone": 5,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
-   "reg-tests/ssl/ssl_conn_samples.vtc"
+   "reg-tests/http-messaging/http_abortonclose.vtc",
+   "reg-tests/http-messaging/http_hardening_h2.vtc",
+   "reg-tests/proxy/cli_purge_backend.vtc"
   ],
-  "tests": 2
+  "tests": 5
  },
  {
   "alone": 1,

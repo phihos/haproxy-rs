@@ -1,0 +1,12 @@
+title = "HTTP/2 over TLS: requests of the first second wait 1.5 times as long as in C"
+status = "ready"
+priority = 12
+depends_on = ["h2-last-reset"]
+touches = ["crates/hap-net/src/tls", "crates/hap-proxy/src/tls/"]
+subsystems = []
+vtc = []
+details = """
+Measured for h2-last-reset with `h2latency.py --rates 4000 --streams 4 --proto tls --runs 6 --seconds 4`: p99.9 over all requests C 13.2 ms, ours 19.5; without the first second, in which 40 handshakes are made, 3.4 and 3.9 to 5.2. Not new.
+A full handshake with RSA-2048 costs 0.93 ms of CPU and 0.81 in C (the signature is the library's), and one handshake runs between two looks at the sockets in both (tls/turn.rs, TASK_HEAVY). What else is there: is the wait that of a client for its own handshake (then it is the line of 40 times the difference), or of requests on finished connections? Count for both how many steps one handshake takes, how many turns of the loop lie between them and which work of ours outside the signature is above C's.
+Repeat with ECDSA certificates, where ours is cheaper, and with resumed sessions: if the gap is gone there, it is the signature: say so and stop.
+"""

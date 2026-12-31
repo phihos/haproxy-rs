@@ -1,0 +1,16 @@
+title = "Retries with bodies and filters, over HTTP/3 and after a 103"
+status = "ready"
+priority = 13
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+vtc = []
+details = """
+Split off overtaken-rest, which had grown too large; the letters are of that item.
+Moved here from retry-details (do_l7_retry, stream/transfer/replay.rs and request.rs):
+A request with a body and `retry-on` of a status takes in what has arrived of the body before it goes out (`receive_arrived` in stream/transfer.rs), but not when the stream has filters: compare with C, with compression, a bandwidth limit and a Lua filter.
+HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
+QUIC clients: the end of the connection after `retry-on empty-response`, and server connections kept after a response rule, were not compared.
+n. 103, then a reset 0.1 s later with `retry-on empty-response junk-response`: C closes the client's connection, ours leaves it open until its timeout (transfer/response.rs near 600). observe_random 9012 --only 80, 3317 --only 59.
+a. Clients of HTTP/3 are not timed in the queue nor during connect (quic/stream.rs has no `gone_or_idle`; C not measured). A shared HTTP/2 server connection being made waits with `gone(None)` (transfer/connect.rs near 253): try an HTTP/2 client.
+"""

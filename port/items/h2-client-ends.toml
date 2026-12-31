@@ -1,0 +1,21 @@
+title = "Clients which close, reset or send trailers before the server is reached"
+status = "ready"
+priority = 10
+depends_on = ["h2-last-reset"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/front.rs", "crates/hap-proxy/src/stream/"]
+subsystems = []
+vtc = []
+details = """
+Split off overtaken-rest, which had grown too large; the letters are of that item. Take HTTP/2 first. Many cases are few rules: group them by C line before mending any.
+Left by overtaken-requests, whose derivation from C stands at `Conn::gone_seen` in h2/conn.rs. Cases: cases_h2_overtaken.py (78 of 760 differ, C from itself 9) and overtaken_h1.py (about 68 of 336) of compare-http-exchanges.
+HTTP/2, bodies of 16 kB and more: a close or reset in the same write is mostly logged `-1 CR` or `400 CR` by ours, which connects nothing, where C sends the body (`400 CH`) or waits for the connect (`503 sC`). An error of the connection or a reset during `http-request pause`: ours `-1 CR`, C `400 CR` (the abort in stream/phases.rs does not ask `overtaken()`).
+Smaller: hole.0.-.shut.same (ours `CC`, C `CR`); dead.20000 and 40000 with a reset or close in the same write.
+HTTP/1, a client which leaves during the connect: with more body than a buffer takes C does not see the close behind it and forwards after a pause, or meets `timeout connect` (`503 sC`); ours logs `CR` or `CC`. On resets with large bodies ours sends all of the body, C one buffer.
+The cases_h2b*.py files print no summary with h2frames.py: find how they are run, or drop them.
+Proof: both case files, two unused seeds of cases_h2_random.py, uploads.py of compare-filters, load.py at rest.
+b. HTTP/2 CONNECT without END_STREAM, client silent past `timeout client` in queue or connect: C logs cD or cC, counts cli_abrt twice and lets the stream go on; ours sH or CD, one fewer (h2/stream.rs gone_or_idle takes CONNECT as whole).
+c. CONNECT over HTTP/2 with HEADERS, DATA and trailers in one write: C `400 CD` and FIN to the server, ours `400 CH` and a reset (mux_h2.c near 6565, 6763; http_ana.c 5562; stream.c 2057).
+i. Unused seed over HTTP/2: `WORKERS=8 SEED=88202 N=60 BRIEF=1 timeline.py cases_timeline_h2_random.py`, C with itself 3 cases, ours 10: 13 and 47 (CONNECT, client shuts or resets: C closes the server with FIN, ours resets it), 29 and 52 (87 bytes counted for 88, PUT body3), 41 (stats POST which stops: C answers after the client's timeout, ours at once), 54 (CONNECT, GOAWAY: cC in C, sC in ours), 50 (one RST_STREAM too few). Do these first. Over HTTP/1 seed 88101 has none in 60.
+From h2-last-reset: trailers which arrive while the server is not connected: C's `h2c_dec_hdrs` (mux_h2.c near 6565, "waiting for room in h2c rxbuf") waits, so the stream ends with RST 7, then GOAWAY 5; ours (`headers()` in h2/demux.rs) looks only at what is left, takes the trailers and the client's reset and says nothing. `cases_h2_overtaken.py hole.20000.t.*`. The file is now at 130 of 760, C against itself 20 (single reruns take about half of them away).
+haterm: `SEED=5 N=200 cases_haterm_h2_random.py 164` (POST, one byte, SHUT): C sends RST 7, ours 400 (h2/stream.rs `turn()`, `conn.haterm && stream.data_framed`; haterm.c near 1720). `h2tls.py h2close:/silent`: C `{fB,m8m5,...}`, ours `{f3,m8m6,...}`, every run.
+"""
