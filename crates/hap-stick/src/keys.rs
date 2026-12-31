@@ -53,7 +53,7 @@ impl Keys {
     pub(crate) fn remove(&mut self, entry: &Entry) {
         self.all.remove(&entry.key);
         if entry.ordered.load(Ordering::Relaxed) {
-            self.ordered.remove(entry);
+            self.ordered.remove(&entry.key);
         } else {
             // The oldest takes its place, so that nothing else is touched
             // when it is the oldest which goes.
@@ -68,6 +68,17 @@ impl Keys {
             }
             self.give_back();
         }
+    }
+
+    /// Takes out `entry`, which has its place in the order, but for that
+    /// place: [`Keys::sweep`] follows before the bucket is let go.
+    pub(crate) fn remove_but_place(&mut self, entry: &Entry) {
+        self.all.remove(&entry.key);
+    }
+
+    /// Takes out of the order those from `first` to `last` which have left.
+    pub(crate) fn sweep(&mut self, first: &[u8], last: &[u8]) {
+        self.ordered.sweep(first, last);
     }
 
     /// Gives back the room of a table which has been much fuller.

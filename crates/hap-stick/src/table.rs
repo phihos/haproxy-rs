@@ -568,12 +568,20 @@ impl Table {
                 let from = passed.as_ref().map(|e| &e.key[..]);
                 let next = bucket.keys.behind(from).take(HOLD + 1).cloned();
                 some.extend(next);
+                let mut removed = false;
                 for (i, entry) in some.iter().take(HOLD).enumerate() {
                     let free = !held(entry) && !some.get(i + 1).is_some_and(|next| held(next));
                     if free && wanted(&self.values_of(entry)) && self.forget(entry) {
-                        bucket.remove(entry);
+                        bucket.queue.remove(queued_place(entry));
+                        bucket.keys.remove_but_place(entry);
+                        entry.gone.store(true, Ordering::Relaxed);
                         self.used.fetch_sub(1, Ordering::Relaxed);
+                        removed = true;
                     }
+                }
+                if let (true, Some(first)) = (removed, some.first()) {
+                    let last = &some[some.len().min(HOLD) - 1];
+                    bucket.keys.sweep(&first.key, &last.key);
                 }
                 drop(bucket);
                 let more = some.len() > HOLD;

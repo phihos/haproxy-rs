@@ -52,12 +52,36 @@ fn does_as_a_btree_map_does() {
             // Another entry each time: the table gives the same one again.
             let made = entry(&table, &key);
             made.ordered.store(false, Ordering::Relaxed);
+            made.gone.store(false, Ordering::Relaxed);
             map.insert(key.clone(), made.clone());
             keys.insert(made);
         }
         assert_eq!(keys.get(&key).is_some(), map.contains_key(&key));
         if random(100) == 0 {
             keys.order_some(random(40) as usize);
+        }
+        if random(900) == 0 {
+            // As `clear table` takes some of a run in the order out.
+            keys.order_some(usize::MAX);
+            let from = name(random(6000));
+            let run: Vec<_> = keys.behind(Some(&from)).take(300).cloned().collect();
+            let mut taken = false;
+            for entry in &run {
+                if random(3) != 0 {
+                    keys.remove_but_place(entry);
+                    entry.gone.store(true, Ordering::Relaxed);
+                    map.remove(&entry.key[..]);
+                    taken = true;
+                }
+            }
+            if let (true, Some(first), Some(last)) = (taken, run.first(), run.last()) {
+                keys.sweep(&first.key, &last.key);
+            }
+            assert!(
+                keys.behind(None)
+                    .map(|e| &e.key[..])
+                    .eq(map.keys().map(|k| &k[..]))
+            );
         }
         if random(700) == 0 {
             keys.order_some(usize::MAX);

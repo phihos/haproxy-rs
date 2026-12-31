@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering::{Equal, Less};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::entry::Entry;
 
@@ -50,9 +51,6 @@ impl Chunk {
 #[derive(Debug, Default)]
 pub(super) struct Order {
     chunks: Vec<Chunk>,
-    /// Where the last one was taken out: `clear table` takes the next one
-    /// from the same place.
-    hint: (usize, usize),
 }
 
 impl Order {
@@ -103,34 +101,53 @@ impl Order {
         }
     }
 
-    /// Takes out `entry`.
-    pub(super) fn remove(&mut self, entry: &Entry) {
-        let (at, place) = self.hint;
-        let hinted = self
-            .chunks
-            .get(at)
-            .and_then(|chunk| chunk.entries.get(place))
-            .is_some_and(|found| std::ptr::eq(Arc::as_ptr(found), entry));
-        let (at, place) = if hinted {
-            (at, place)
-        } else {
-            match self.find(&entry.key) {
-                (at, Ok(place)) => (at, place),
-                (_, Err(_)) => return,
-            }
+    /// Takes out the entry of `key`.
+    pub(super) fn remove(&mut self, key: &[u8]) {
+        let (at, Ok(place)) = self.find(key) else {
+            return;
         };
-        self.hint = (at, place);
         let chunk = &mut self.chunks[at];
         chunk.entries.remove(place);
+        if place == chunk.entries.len() {
+            chunk.note_last();
+        }
+        self.shrunk(at);
+    }
+
+    /// Takes out those from `first` to `last` which have left the table, all
+    /// of a chunk at once.
+    pub(super) fn sweep(&mut self, first: &[u8], last: &[u8]) {
+        let (mut at, _) = self.find(first);
+        let start = at;
+        while let Some(chunk) = self.chunks.get_mut(at) {
+            let further = chunk.entries.last().is_some_and(|e| *e.key < *last);
+            chunk
+                .entries
+                .retain(|entry| !entry.gone.load(Ordering::Relaxed));
+            chunk.note_last();
+            if !chunk.entries.is_empty() {
+                at += 1;
+            } else {
+                self.chunks.remove(at);
+            }
+            if !further {
+                break;
+            }
+        }
+        // The last one looked at, then the first.
+        self.shrunk(at.saturating_sub(1));
+        self.shrunk(start);
+    }
+
+    /// Sees to the chunk `at` after some have left it.
+    fn shrunk(&mut self, at: usize) {
+        let Some(chunk) = self.chunks.get(at) else {
+            return;
+        };
         let left = chunk.entries.len();
         if left == 0 {
             self.chunks.remove(at);
-            return;
-        }
-        if place == left {
-            chunk.note_last();
-        }
-        if left < CHUNK / 2 {
+        } else if left < CHUNK / 2 {
             // Two neighbours which fit one chunk become one, so that the
             // chunks stay half full.
             let fits = |other: usize| {
