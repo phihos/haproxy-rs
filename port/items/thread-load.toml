@@ -1,0 +1,14 @@
+title = "What several threads cost, measured as one thread is"
+status = "ready"
+priority = 6
+depends_on = ["accept-last"]
+touches = ["crates/hap-proxy/src/listener/", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = []
+vtc = []
+details = """
+All 13 records of port/performance.jsonl are of one thread, while people run many. 31 December, shipped build, 4 threads, load 11 to 15, C and ours (saturate.py): 40 connections 20.9 and 22.7 us of CPU, p50 1795 and 2335 us; 400 connections 28.0 and 26.6 us, p50 37.9 and 27.1 ms; 10 streams of HTTP/2 on 40 connections 19.3 and 20.8 us.
+1. `performance.py --threads 4` becomes part of each record. This machine has four cores, which the load shares: repeat at rest and say what the driver takes.
+2. The 30% higher p50 at 40 connections: chance or real? If real, where: which thread serves what, connections to servers taken from other threads, locks.
+3. Counters, tables, queues and idle connections shared by threads: contention at 4 threads under HTTP/1, HTTP/2 and stick tables, beside C.
+"""

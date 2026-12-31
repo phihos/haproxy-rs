@@ -1,0 +1,16 @@
+title = "CPU of large bodies over TLS"
+status = "ready"
+priority = 5
+depends_on = []
+touches = ["crates/hap-tls/", "crates/hap-net/src/tls.rs"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_from_buf(), ssl_sock_to_buf()"]
+vtc = []
+details = """
+Measured 31 December, shipped build ae06bee and C in turns, one thread, load 11: a response of 1 MB over TLS 758 us of CPU in C and 1025 in ours with HTTP/1, 817 and 1025 with HTTP/2; the same in clear 625 and 592, 16 kB over TLS 44.0 and 43.3. So about 270 us a MB are the encryption's.
+runtime-cost.md has blamed the speed of AES-GCM since December without an item. The CPU of this machine has VAES, VPCLMULQDQ and AVX-512, which OpenSSL uses; what graviola 0.4 uses is to be read.
+1. Proof: bytes a second of AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 for records of 16 kB, OpenSSL (`openssl speed -evp`, also with VAES and AVX-512 hidden by OPENSSL_ia32cap) beside our provider alone; then what is left for copies, record sizes and sends (`strace`, `icount`).
+2. Say how large the gap is on CPUs without VAES.
+3. Ways, each with its figure before it is built: records sealed in place without a second copy; records of the size C writes; a released, maintained, pure Rust cipher with wider vectors, constant time and without an advisory (conditions of docs/ARCHITECTURE.md). No own cipher code and no patched rustls: if nothing else is left, report it, the owner decides.
+4. Uploads (opening records) the same way.
+"""

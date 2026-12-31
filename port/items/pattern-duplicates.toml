@@ -1,0 +1,12 @@
+title = "Deleting duplicate keys and generations of maps and ACLs as upstream does now"
+status = "ready"
+priority = 5
+depends_on = []
+touches = ["crates/hap-pattern/", "crates/hap-lua/src/api/patref.rs", "crates/hap-proxy/src/cli/patterns.rs"]
+subsystems = []
+upstream = ["src/pattern.c: pat_ref_gen_delete(), pat_ref_purge_range()"]
+vtc = []
+details = """
+Upstream d7222dce29db (30 December): `del map`, `del acl`, the actions, Lua and ACME delete every duplicate of a key, not the first alone; `clear map @<ver>` and `clear acl @<ver>` go on past an older generation which still has entries. Ours has copied the behaviour before the fix. One event is published for all duplicates.
+The reference has the fix only after the next `port advance`; compare with it then.
+"""
