@@ -43,6 +43,13 @@ chase CPU time below what code layout moves it (a float loop 0.82 to 0.97 of lib
 `the_host_hook_counts_as_liblua_does`), a script's by logging `debug.getinfo(2,"l").currentline` with a count of 1.
 Where a forced yield falls is asked of liblua with `scripts/slices.py`, which installs haproxy's own hook by
 ctypes (`lua_yieldk` works from a Python hook); in the running reference, the order of the tasks hides it.
+Every coroutine has a count of its own, and library functions count nothing: a script which spends seconds in them
+is not preempted, and the watchdog of a debug build may end it where an optimised one and C go on (use small data).
+Which function runs after a forced yield shows in the running programs: let each one append its name to one global
+list when the last entry is not its own, and log the list at the end (`tune.lua.forced-yield 20`); tasks started
+at load are reproducible, requests only as far as they arrive together. `tokio::task::yield_now` wakes in reverse
+order: what waits for a turn uses `lua::turn()`.
+
 A measurement under `quiet.sh` may wait half an hour for another one: start it in the background.
 
 ## Lua functions which a library function calls
@@ -203,6 +210,9 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 
 ## Speed
 
+- Instructions are steadier than time: scripts of about 20 M instructions under `valgrind --tool=callgrind`,
+  `Collected` of the build before and after. A helper which grows may stop being inlined into `execute` and costs
+  loops which never use it 3%: compare every script, not only the one the change is for.
 - `speed.py` differences of 5% can be a lost inlining: build the old tree (`git archive <commit> | tar x -C DIR`,
   its own `CARGO_TARGET_DIR`, symbols, 5 minutes, in the background) and compare instructions per function.
 - Strings over 40 bytes are not interned: handles of equal ones differ (`StrRef::is_long`). Compare with
