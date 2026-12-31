@@ -70,6 +70,9 @@ impl HostFn {
 /// What the instruction hook decides.
 pub enum Hook {
     Continue,
+    /// Go on, and be called once more for the instruction after the next return of the root
+    /// coroutine, where it may yield by then (`LUA_MASKRET` of haproxy's hook).
+    Trap,
     /// Stop and return [`Resume::Preempted`] to the host. Ignored where the thread cannot yield.
     Yield,
     /// Raise this message as an error.

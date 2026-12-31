@@ -634,6 +634,8 @@ impl Lua {
                     && !self.hook_yielded_here()
                     && !self.trapped_count()
                 {
+                    // C's hook sets the whole count anew, unless it yields: then the host does.
+                    self.short_count = false;
                     let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
                     let hook = match self.soon {
                         // Not here: the count goes on until it can.
@@ -654,12 +656,9 @@ impl Lua {
                         }
                         None => self.run_hook(yieldable),
                     };
-                    // It could not yield: C looks out for the next return.
-                    if !yieldable && self.soon.is_none() && self.hook.is_some() {
-                        self.return_trap = true;
-                    }
                     match hook {
                         Hook::Continue => {}
+                        Hook::Trap => self.return_trap = true,
                         Hook::Yield => {
                             if yieldable {
                                 if let Some(frame) = self.lua_frame() {

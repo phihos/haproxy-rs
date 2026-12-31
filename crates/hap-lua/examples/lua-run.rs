@@ -30,13 +30,12 @@ fn slices(lua: &mut Lua, source: &[u8], count: u64) -> Result<(), LuaError> {
     let thread = lua.create_thread(function)?;
     lua.create_ref(Value::Thread(thread))?;
     for _ in 0..2000 {
-        lua.set_hook(count, |yieldable| {
-            if yieldable {
-                Hook::Yield
-            } else {
-                Hook::Continue
-            }
-        });
+        lua.set_hook(
+            count,
+            |yieldable| {
+                if yieldable { Hook::Yield } else { Hook::Trap }
+            },
+        );
         let status = match lua.resume(thread, &[]) {
             Resume::Preempted => {
                 let globals = lua.globals();

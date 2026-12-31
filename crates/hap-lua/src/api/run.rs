@@ -295,7 +295,7 @@ fn hook(platform: Arc<dyn Platform>, timers: Timers) -> impl FnMut(bool) -> Hook
         match timers.expired(platform.cpu_ms()) {
             Some(Outcome::BurstTimeout) => Hook::Abort(b"burst timeout".to_vec()),
             Some(_) => Hook::Abort(b"execution timeout".to_vec()),
-            None => Hook::Continue,
+            None => Hook::Trap,
         }
     }
 }

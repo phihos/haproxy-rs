@@ -447,6 +447,32 @@ mod tests {
         assert_eq!(reached, expected);
     }
 
+    /// A hook which asks for the trap is called again at each return, one which does not only after
+    /// the whole count.
+    #[test]
+    fn a_hook_is_trapped_to_returns_only_when_it_asks() {
+        let source = b"local function f() end
+tostring(setmetatable({}, {__tostring = function() for i = 1, 10000 do f() end return '' end}))";
+        let calls_of = |answer: fn() -> Hook| {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let counter = calls.clone();
+            let mut lua = Lua::new();
+            lua.open_all().expect("libraries");
+            let function = lua.load(source, b"=count").unwrap();
+            let thread = lua.create_thread(function).unwrap();
+            lua.create_ref(Value::Thread(thread)).unwrap();
+            lua.set_hook(1000, move |_| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                answer()
+            });
+            assert!(matches!(lua.resume(thread, &[]), Resume::Done(_)));
+            calls.load(std::sync::atomic::Ordering::Relaxed)
+        };
+        // 40,000 instructions or so.
+        assert!(calls_of(|| Hook::Continue) <= 45);
+        assert!(calls_of(|| Hook::Trap) > 9000);
+    }
+
     /// Where a script which calls metamethods, unyieldable ones too, and tail calls is preempted:
     /// as `scripts/slices.py` of compare-with-liblua says of liblua.
     #[test]
@@ -469,7 +495,7 @@ end";
         loop {
             lua.set_hook(20, |yieldable| match yieldable {
                 true => Hook::Yield,
-                false => Hook::Continue,
+                false => Hook::Trap,
             });
             if lua.resume(thread, &[]) != Resume::Preempted {
                 break;
