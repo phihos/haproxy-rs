@@ -219,3 +219,10 @@ local co = coroutine.wrap(function()
   return "over"
 end)
 for i = 1, 7 do print(co()) end
+
+--- name a field with a long name which the object has, and its class too
+local class = {a_field_name_which_is_longer_than_forty_bytes_ok = "class"}
+local o = setmetatable({}, {__index = class})
+print(o.a_field_name_which_is_longer_than_forty_bytes_ok)
+o["a_field_name_which_is_longer_than_" .. "forty_bytes_ok"] = "own"
+print(o.a_field_name_which_is_longer_than_forty_bytes_ok)

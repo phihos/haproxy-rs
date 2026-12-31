@@ -126,3 +126,6 @@ closing 2
 in 3
 closing 3
 over
+--- name a field with a long name which the object has, and its class too
+class
+own

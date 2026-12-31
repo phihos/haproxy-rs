@@ -11,7 +11,6 @@ use crate::error::LuaError;
 use crate::heap::{Function, Upvalue};
 use crate::number::float_to_int;
 use crate::table::Table;
-use crate::value::StrRef;
 use crate::value::{TableRef, UpvalRef, Value, copy_slot};
 
 /// The prototypes a run of the loop has at hand. Calls go back and forth
@@ -206,7 +205,7 @@ impl Lua {
     /// `stack[dst] = table[key]` where `table` holds it under a string, so that no metamethod can be
     /// asked. The value goes from the table to the slot without a stop on the way, where it would
     /// stall the next instruction.
-    #[inline(always)]
+    #[inline]
     fn present(&mut self, table: Value, key: Value, dst: usize) -> bool {
         let (Value::Table(table), Value::Str(key)) = (table, key) else {
             return false;
@@ -215,31 +214,6 @@ impl Lua {
             return false;
         };
         let value = table.get_str(key);
-        if value.is_nil() {
-            let metatable = table.metatable;
-            return metatable.is_some_and(|metatable| self.inherited(metatable, key, dst));
-        }
-        self.thread.stack[dst] = *value;
-        true
-    }
-
-    /// [`Lua::present`] for what the table does not have itself but the `__index` table of its `metatable`
-    /// does, as the methods of an object: without looking for the field in the object a second time.
-    #[inline(never)]
-    pub(super) fn inherited(&mut self, metatable: TableRef, key: StrRef, dst: usize) -> bool {
-        let Value::Str(index) = self.event_names[Event::Index as usize] else {
-            return false;
-        };
-        let Some(metatable) = self.heap.tables.get(metatable.index()) else {
-            return false;
-        };
-        let Value::Table(class) = *metatable.get_str(index) else {
-            return false;
-        };
-        let Some(class) = self.heap.tables.get(class.index()) else {
-            return false;
-        };
-        let value = class.get_str(key);
         if value.is_nil() {
             return false;
         }

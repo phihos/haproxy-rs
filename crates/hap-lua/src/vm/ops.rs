@@ -7,7 +7,7 @@ use crate::bytecode::ArithOp;
 use crate::error::LuaError;
 use crate::number::{float_to_int, float_to_string, in_int_range, str_to_number};
 use crate::table::KeyError;
-use crate::value::{Type, Value};
+use crate::value::{StrRef, Type, Value};
 
 /// Steps of an `__index` or `__newindex` chain before it counts as a loop.
 const MAX_TAG_LOOP: usize = 2000;
@@ -220,6 +220,41 @@ impl Lua {
         self.error(error.message())
     }
 
+    /// [`Lua::index_into`] without going round, for what `t` does not have itself but the `__index` table of
+    /// its metatable does: the methods of an object, or of a string.
+    fn inherited(&mut self, t: Value, key: StrRef, dst: usize) -> bool {
+        // Equal long strings have different handles: the general way finds them.
+        if key.is_long() {
+            return false;
+        }
+        let metatable = match t {
+            Value::Table(table) => match self.heap.tables.get(table.index()) {
+                Some(table) if table.get_str(key).is_nil() => table.metatable,
+                _ => None,
+            },
+            Value::Str(_) => self.type_metatables[Type::String as usize],
+            _ => None,
+        };
+        let Some(metatable) = metatable.and_then(|m| self.heap.tables.get(m.index())) else {
+            return false;
+        };
+        let Value::Str(index) = self.event_names[Event::Index as usize] else {
+            return false;
+        };
+        let Value::Table(class) = *metatable.get_str(index) else {
+            return false;
+        };
+        let Some(class) = self.heap.tables.get(class.index()) else {
+            return false;
+        };
+        let value = class.get_str(key);
+        if value.is_nil() {
+            return false;
+        }
+        self.thread.stack[dst] = *value;
+        true
+    }
+
     /// `dst = t[key]` for the running instruction.
     pub(crate) fn index_into(
         &mut self,
@@ -228,10 +263,8 @@ impl Lua {
         mut source: Source,
         dst: usize,
     ) -> Stepped {
-        // `s:sub()`: the strings' own metatable.
-        if let (Value::Str(_), Value::Str(key)) = (t, key)
-            && let Some(metatable) = self.type_metatables[Type::String as usize]
-            && self.inherited(metatable, key, dst)
+        if let Value::Str(name) = key
+            && self.inherited(t, name, dst)
         {
             return Ok(Step::Run);
         }
