@@ -47,6 +47,20 @@ the proxy ended it (answer, silence, close, FIN, garbage, failed verification, v
 `inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
 renewed by what is read or written.
 
+## What many checked servers cost at rest, and when the checks arrive
+
+`scripts/wake.py <reference> c=<reference> ours=BINARY` gives `epoll_wait` calls, context switches and CPU a second for 100
+and 1000 servers, `inter` 100ms and 2s, one thread and four. C reads `now_ms` once a turn of its loop, so all which end in
+one turn are armed for one millisecond and batches gather; adjacent ones merge as the sleeps overshoot, which takes tens of
+seconds (`--settle=60`: 4 s after the start the figures say little). C sleeps `next - now_ms` with the `now_ms` of the last
+poll, so it oversleeps by the turn's work and merges sooner than tokio, which sleeps from the current time: 2 batches of 100
+checks in C where ours has a few more, the same at 1000 servers. The same oversleep is why C's timers come later than ours
+under load. Count on a `quick` build: a debug build's longer turns merge sooner and flatter the figure. A time which a check
+is armed from comes from `checks::now`, never from `Instant::now()`.
+
+`scripts/times.py c=<reference> ours=BINARY --secs=600 [--spread=20]` shows the spread at the start, the gaps (with
+`fastinter`, `downinter`, agent checks) and the drift, both builds at once. C itself drifts 1 to 4 ms a check.
+
 ## `check-reuse-pool`, `show activity` and checks by thread
 
 - `scripts/cases_reuse_random.py` (`SEED=1 N=80`) puts random reuse settings in front of HTTP/1 and HTTP/2 servers, with

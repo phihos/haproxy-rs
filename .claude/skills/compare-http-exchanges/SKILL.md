@@ -123,6 +123,8 @@ scripted server accepts it: give it `option tcp-check`, `tcp-check connect` and 
 Figures at rest miss what a change costs others on the machine: a spin while starting made the first health check of
 `tcp-check_min-recv.vtc` lose twice as often (`compare-checks/scripts/first_check.py`). A rate limit whose turns are
 timers needs its sends and CPU compared besides its rate.
+A script's waits are counted by `hap-lua`, which has no access to the grid: `hap_lua::api::cut_time_with` gives it one, and
+a new wait of `hap-lua` adds its length to `tick_now()`, or it rings a millisecond late.
 A change of timers shows only at moments, so compare the same seed on the build from before and the reference with
 itself: a fifth of the random HTTP/2 cases differ by timing for either build.
 
