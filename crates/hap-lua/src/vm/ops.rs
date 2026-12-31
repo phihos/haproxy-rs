@@ -7,7 +7,7 @@ use crate::bytecode::ArithOp;
 use crate::error::LuaError;
 use crate::number::{float_to_int, float_to_string, in_int_range, str_to_number};
 use crate::table::KeyError;
-use crate::value::Value;
+use crate::value::{Type, Value};
 
 /// Steps of an `__index` or `__newindex` chain before it counts as a loop.
 const MAX_TAG_LOOP: usize = 2000;
@@ -228,6 +228,13 @@ impl Lua {
         mut source: Source,
         dst: usize,
     ) -> Stepped {
+        // `s:sub()`: the strings' own metatable.
+        if let (Value::Str(_), Value::Str(key)) = (t, key)
+            && let Some(metatable) = self.type_metatables[Type::String as usize]
+            && self.inherited(metatable, key, dst)
+        {
+            return Ok(Step::Run);
+        }
         for _ in 0..MAX_TAG_LOOP {
             let handler;
             if let Value::Table(table) = t {

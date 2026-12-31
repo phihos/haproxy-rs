@@ -187,3 +187,35 @@ local function h(...)
   return ...
 end
 print(h(1, 2, 3))
+
+--- name fields found in the __index table, further on, or nowhere
+local base = {far = "far", near = "base"}
+local class = setmetatable({near = "class", method = function(self) return self.own end}, {__index = base})
+local o = setmetatable({own = "own"}, {__index = class})
+for i = 1, 3 do print(o.own, o.near, o.far, o.none, o:method()) end
+o.near = "own near" print(o.near, class.near)
+getmetatable(o).__index = base print(o.method, o.far)
+getmetatable(o).__index = function(_, k) return k .. "!" end print(o.method, o.far)
+getmetatable(o).__index = nil print(o.method, o.far)
+
+--- name string methods follow the strings' metatable
+local s = "Text"
+local index = getmetatable(s).__index
+print(s:upper(), s.lower(s), s.none, #s)
+string.shout = function(x) return x .. "!" end print(s:shout())
+getmetatable("").__index = {upper = function() return "other" end}
+print(s:upper(), s.lower)
+getmetatable("").__index = setmetatable({}, {__index = string})
+print(s:upper(), s:shout())
+getmetatable("").__index = index
+print(pcall(function() return s:none() end))
+
+--- name a __close which yields, and coroutines in loops
+local co = coroutine.wrap(function()
+  for i = 1, 3 do
+    local closing <close> = setmetatable({}, {__close = function() coroutine.yield("closing " .. i) end})
+    coroutine.yield("in " .. i)
+  end
+  return "over"
+end)
+for i = 1, 7 do print(co()) end

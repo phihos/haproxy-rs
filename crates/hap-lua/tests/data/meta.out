@@ -104,3 +104,25 @@ close f
 g
 close h
 1	2	3
+--- name fields found in the __index table, further on, or nowhere
+own	class	far	nil	own
+own	class	far	nil	own
+own	class	far	nil	own
+own near	class
+nil	far
+method!	far!
+nil	nil
+--- name string methods follow the strings' metatable
+TEXT	text	nil	4
+Text!
+other	nil
+TEXT	Text!
+false	case:10: attempt to call a nil value (method 'none')
+--- name a __close which yields, and coroutines in loops
+in 1
+closing 1
+in 2
+closing 2
+in 3
+closing 3
+over
