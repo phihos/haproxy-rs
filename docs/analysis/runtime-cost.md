@@ -223,3 +223,7 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `cache-forward`: hits larger than a buffer go from the cache to an HTTP/1 client's socket without the stream. Instructions (release; before, now, C): 1 MB 627k, 402k, 492k; 5 MB 2.93M, 1.76M, 2.22M. CPU at 5 MB 2.03 ms against 1.81 in C all the same (`cache-forward-h2`).
 
 31 December, `accept-inline`: new connections with optimised builds (before the item, one thread, ours against C): plain 41.5k a second and 20.6 us of CPU against 38.6k and 17.6; TLS 3.2k and 160 us against 1.7k and 302. The "half of C's rate" of `accept-order` was the development build. System calls a connection: 10.6 against 10.0 plain, 36 against 44 with TLS.
+
+31 December, `burst-cost`: letting HTTP/2 answers wait behind the requests of the turn, as C does, was built, measured and not taken. Quick builds had 4 to 17% less CPU in the clear; the shipped build has the same CPU (26.0, 27.1, 25.7 us at 40, 100, 200 connections before, 25.6, 26.9, 25.4 after) and a median 2 to 8% later in the clear, 1 to 5% sooner over TLS with 100 and 200. Also tried and worse: several streams of a connection which each write their answer.
+
+31 December, evening, where the shipped build stands (one thread unless said, load about 11, us of CPU, C and ours): small requests 18.0 and 22.1 at 40 connections, 25.1 and 28.1 at 400; with 4 threads 20.9 and 22.7, 28.0 and 26.6; 1 MB in the clear 625 and 592, over TLS 758 and 1025 (`tls-bulk`); FastCGI 32 and 57 at 400 clients (`fcgi-cost`).
