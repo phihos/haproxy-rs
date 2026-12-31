@@ -87,9 +87,11 @@ fn refused<'r>(stream: &mut Stream<'_>, look: Look) -> Result<(), End<'r>> {
 fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     let held = log::payload(&stream.response);
     let ended = io.response.eom();
-    let mut rest = Message::new(io.response.capacity());
+    // Made only for what finds no room: most turns leave nothing behind.
+    let mut rest: Option<Message> = None;
+    let capacity = io.response.capacity();
     while let Some(block) = io.response.pop_front() {
-        if !rest.is_empty() {
+        if let Some(rest) = &mut rest {
             // Nothing passes what has not found room.
             let _ = rest.push(block);
             continue;
@@ -113,6 +115,7 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
                     _ => stream.response.push_data(&data[..count], false),
                 };
                 if stored < data.len() {
+                    let rest = rest.get_or_insert_with(|| Message::new(capacity));
                     let _ = rest.push_data(&data[stored..], false);
                 }
             }
@@ -123,12 +126,20 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
             }
         }
     }
-    if ended && rest.is_empty() {
-        stream.response.set_eom();
-    } else if ended {
-        rest.set_eom();
+    match rest {
+        Some(mut rest) => {
+            if ended {
+                rest.set_eom();
+            }
+            io.response = rest;
+        }
+        None => {
+            if ended {
+                stream.response.set_eom();
+            }
+            io.response.renew(capacity);
+        }
     }
-    io.response = rest;
     log::payload(&stream.response).saturating_sub(held)
 }
 
@@ -282,8 +293,8 @@ impl Outgoing<'_> {
         }
         stream.sent.res_out += log::payload(message);
         let written = client.send(message, 0, timeout).await;
-        // The message goes back to being empty and open.
-        stream.response = Message::new(shared.message_capacity());
+        // The message goes back to being empty and open, with its allocations.
+        stream.response.renew(shared.message_capacity());
         written.map_err(|_| End::Broken)?;
         if client.complete() {
             self.finish(stream)?;
@@ -493,8 +504,10 @@ pub(super) async fn run<C: Client>(
                 Ok(delivered) => delivered,
                 Err(end) => break Some(end),
             };
+            // One look at the clock for all that follows.
+            let now = Instant::now();
             if delivered {
-                active = Instant::now();
+                active = now;
             }
             if step == Some(Step::Failed) {
                 break Some(End::Broken);
@@ -514,10 +527,8 @@ pub(super) async fn run<C: Client>(
             let room = delivered || out.took || drains;
             let mut until = match step {
                 Some(Step::Wait(at)) if !room => at,
-                Some(Step::Wait(_) | Step::Yield | Step::Done | Step::Failed) => {
-                    Some(Instant::now())
-                }
-                None if delivered => Some(Instant::now()),
+                Some(Step::Wait(_) | Step::Yield | Step::Done | Step::Failed) => Some(now),
+                None if delivered => Some(now),
                 None => None,
             };
             if let Some(at) = filters
@@ -544,7 +555,6 @@ pub(super) async fn run<C: Client>(
                 .chain(out.content.wake())
                 .min();
             let reads = !request.complete() && !io.input_full();
-            let left = timeout.map(|t| t.saturating_sub(active.elapsed()));
             let held = log::payload(&chunk);
             let signal = stream.lua_signal.clone();
             let turn = async {
@@ -563,6 +573,7 @@ pub(super) async fn run<C: Client>(
             };
             let came = async {
                 if reads {
+                    let left = timeout.map(|t| t.saturating_sub(now.saturating_duration_since(active)));
                     request.receive(&mut chunk, left).await
                 } else {
                     request.gone(None).await;

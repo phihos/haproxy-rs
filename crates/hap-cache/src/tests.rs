@@ -223,3 +223,21 @@ fn an_expired_variant_on_the_way_to_the_wanted_one_is_dropped() {
     let (shown, _) = cache.show(Position::default(), 10, later);
     assert_eq!(shown.len(), 1);
 }
+
+#[test]
+fn a_body_in_pieces_reads_as_one() {
+    let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    for step in [1, 1000, 16 * 1024, 16 * 1024 + 1, data.len()] {
+        let mut body = crate::store::Body::default();
+        if step != 1000 {
+            body.expect(data.len());
+        }
+        data.chunks(step).for_each(|part| body.push(part));
+        body.shrink();
+        assert_eq!(body.len(), data.len());
+        for from in [0, 1, 16383, 16384, 16385, 50_000, 99_999, 100_000] {
+            let read: Vec<u8> = body.from(from).flatten().copied().collect();
+            assert_eq!(read, data[from..], "step {step}, from {from}");
+        }
+    }
+}

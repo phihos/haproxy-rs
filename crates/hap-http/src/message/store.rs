@@ -20,6 +20,19 @@ struct Slot {
     addr: u32,
 }
 
+/// Appends the first `count` bytes of `pieces` to `to`.
+fn gather<'a>(to: &mut Vec<u8>, mut count: usize, pieces: impl Iterator<Item = &'a [u8]>) {
+    to.reserve(count);
+    for piece in pieces {
+        let part = piece.len().min(count);
+        to.extend_from_slice(&piece[..part]);
+        count -= part;
+        if count == 0 {
+            break;
+        }
+    }
+}
+
 fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -462,11 +475,18 @@ impl Store {
         Ok(())
     }
 
-    /// Adds as much of `data` as fits, to the last block if it is of the same
-    /// kind and `ended` is not set. Returns the bytes taken.
+    /// Adds as much of `len` bytes, which `pieces` give one after the other, as
+    /// fits, to the last block if it is of the same kind and `ended` is not set.
+    /// Returns the bytes taken.
     /// C: htx_add_data_type
-    pub fn push_data(&mut self, data: &[u8], tunnel: bool, ended: bool) -> usize {
-        let mut take = to_u32(data.len()).min(self.free_data32());
+    pub fn push_pieces<'a>(
+        &mut self,
+        len: usize,
+        pieces: impl Iterator<Item = &'a [u8]>,
+        tunnel: bool,
+        ended: bool,
+    ) -> usize {
+        let mut take = to_u32(len).min(self.free_data32());
         if take == 0 {
             return 0;
         }
@@ -482,7 +502,7 @@ impl Store {
             if let Some(slot) = self.slots.back() {
                 let size = to_u32(slot.block.as_ref().map_or(0, Block::payload_len));
                 let end = slot.addr + size;
-                let room = if size.saturating_add(to_u32(data.len())) >= MAX_BLOCK_LEN {
+                let room = if size.saturating_add(to_u32(len)) >= MAX_BLOCK_LEN {
                     None
                 } else if self.head_addr == 0 {
                     let table = self.table_addr(self.slots.len() - 1);
@@ -497,7 +517,7 @@ impl Store {
                         ..
                     }) = self.slots.back_mut()
                     {
-                        tail.extend_from_slice(&data[..take as usize]);
+                        gather(tail, take as usize, pieces);
                     }
                     if self.head_addr == 0 {
                         self.tail_addr += take;
@@ -509,7 +529,8 @@ impl Store {
                 }
             }
         }
-        let bytes = data[..take as usize].to_vec();
+        let mut bytes = Vec::new();
+        gather(&mut bytes, take as usize, pieces);
         let block = if tunnel {
             Block::Tunnel(bytes)
         } else {

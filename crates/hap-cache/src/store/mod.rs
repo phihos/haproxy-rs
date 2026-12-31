@@ -24,7 +24,7 @@ use crate::hints::Hints;
 use crate::vary::SecondaryKey;
 use queue::Segment;
 use state::{Content, State, TREES, tree_key};
-pub use stored::Stored;
+pub use stored::{Body, Stored};
 
 /// What C's entry takes of the first block (`sizeof(struct cache_entry)`).
 pub const ENTRY_SIZE: u32 = 168;
@@ -190,7 +190,7 @@ impl Writer {
     pub fn expect(&mut self, length: usize) {
         if let Some(stored) = &mut self.stored {
             let most = self.cache.settings.max_object_size as usize;
-            stored.body.reserve_exact(length.min(most));
+            stored.body.expect(length.min(most));
         }
     }
 
@@ -205,7 +205,7 @@ impl Writer {
         }
         (self.filled, self.blocks) = (filled, blocks);
         if let Some(stored) = &mut self.stored {
-            stored.body.extend_from_slice(data);
+            stored.body.push(data);
         }
         true
     }
@@ -237,7 +237,7 @@ impl Writer {
         let Some(mut stored) = self.stored.take() else {
             return;
         };
-        stored.body.shrink_to_fit();
+        stored.body.shrink();
         self.done = true;
         let mut state = self.cache.state.lock();
         if let Some(row) = state.row(self.row) {

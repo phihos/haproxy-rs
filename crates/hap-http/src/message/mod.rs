@@ -326,7 +326,18 @@ impl Message {
     /// Appends as much of `data` as fits, merging with a data block at the end.
     /// Returns the number of bytes taken.
     pub fn push_data(&mut self, data: &[u8], tunnel: bool) -> usize {
-        self.store.push_data(data, tunnel, self.eom)
+        self.push_pieces(data.len(), std::iter::once(data), tunnel)
+    }
+
+    /// [`Message::push_data`] of `len` bytes which `pieces` give one after the
+    /// other, as if they lay together.
+    pub fn push_pieces<'a>(
+        &mut self,
+        len: usize,
+        pieces: impl Iterator<Item = &'a [u8]>,
+        tunnel: bool,
+    ) -> usize {
+        self.store.push_pieces(len, pieces, tunnel, self.eom)
     }
 
     /// [`Message::push_data`] of all of `data` which hands the bytes on instead

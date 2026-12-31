@@ -14,6 +14,6 @@ mod vary;
 pub use hints::{Hints, link_hints};
 pub use policy::{Lifetime, Txn, last_modified, lifetime, not_modified, stored_age};
 pub use store::{
-    Cache, ENTRY_SIZE, Found, Hit, Meta, Miss, Position, Settings, Shown, Stored, Writer,
+    Body, Cache, ENTRY_SIZE, Found, Hit, Meta, Miss, Position, Settings, Shown, Stored, Writer,
 };
 pub use vary::{SECONDARY_KEY_LEN, SecondaryKey, has_vary, reduce, set_encoding, signature};

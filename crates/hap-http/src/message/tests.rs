@@ -256,3 +256,25 @@ fn headers_pushed_together_leave_what_one_by_one_does() {
         }
     }
 }
+
+/// Pieces make the same blocks as the bytes they give, at every room there is.
+#[test]
+fn pieces_go_in_as_one() {
+    let data: Vec<u8> = (0..200).collect();
+    for capacity in 0..260 {
+        for (first, len) in [(1, 200), (7, 100), (100, 150), (200, 200)] {
+            let mut whole = Message::new(capacity);
+            let mut parts = Message::new(capacity);
+            for message in [&mut whole, &mut parts] {
+                let _ = message.push(Block::EndOfHeaders);
+            }
+            for _ in 0..2 {
+                let took = whole.push_data(&data[..len], false);
+                let pieces = std::iter::once(&data[..first]).chain(data[first..].chunks(13));
+                assert_eq!(parts.push_pieces(len, pieces, false), took);
+            }
+            assert!(whole.blocks().eq(parts.blocks()), "{capacity} {first} {len}");
+            assert_eq!(whole.used(), parts.used());
+        }
+    }
+}

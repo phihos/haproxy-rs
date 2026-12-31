@@ -134,6 +134,20 @@ impl Io {
         self.input.extend_from_slice(bytes);
     }
 
+    /// [`Io::write`] of an HTTP service which holds `len` bytes in pieces.
+    pub fn write_pieces<'a>(
+        &mut self,
+        len: usize,
+        pieces: impl Iterator<Item = &'a [u8]>,
+    ) -> usize {
+        debug_assert!(self.http);
+        let count = len.min(self.response.free());
+        if count == 0 {
+            return 0;
+        }
+        self.response.push_pieces(count, pieces, false)
+    }
+
     /// Takes as much of `data` for the response as there is room for.
     pub fn write(&mut self, data: &[u8]) -> usize {
         if self.http {

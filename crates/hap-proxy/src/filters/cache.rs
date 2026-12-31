@@ -526,10 +526,14 @@ impl Service for Delivery {
                 0
             }
         };
-        let body = &self.hit.stored.body()[sent..];
-        let taken = if body.is_empty() { 0 } else { io.write(body) };
+        let body = self.hit.stored.body();
+        let left = body.len() - sent;
+        let taken = match left {
+            0 => 0,
+            _ => io.write_pieces(left, body.from(sent)),
+        };
         self.sent = Some(sent + taken);
-        if taken < body.len() {
+        if taken < left {
             return Step::Wait(None);
         }
         for (name, value) in self.hit.stored.trailers() {
