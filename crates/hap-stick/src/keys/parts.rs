@@ -111,7 +111,11 @@ impl Parts {
             return;
         }
         self.len -= 1;
-        if set.capacity() > SPARE && set.len() < set.capacity() / 8 {
+        // Room is given back late: making a set smaller reads the key of
+        // every entry left in it, which `clear table` would pay for.
+        if set.is_empty() {
+            *set = HashSet::new();
+        } else if set.capacity() > SPARE && set.len() < set.capacity() / 16 {
             set.shrink_to(2 * set.len());
         }
         if self.len == 0 {
