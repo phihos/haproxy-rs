@@ -189,6 +189,14 @@ any change of who reads the body: a proxy whose filters look at no body takes an
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
 
+## Where one chunk ends
+
+The compression filter's output shows C's blocks: it encodes block by block and flushes with the last one of the
+call (`filters/compression.rs`), so compare compressed bytes and chunk sizes exactly, with pieces sent 40 ms apart
+and the reference against itself first. Two parts of a body which leave in one write make one chunk only where they
+came from one HTX block (`Body::resumes`). A filter which replaces all a buffer holds, head forwarded, leaves the
+end of the message on a block of its own (`Body::emptied`).
+
 ## Byte counts
 
 `counters.py <reference> <ours> [--protocols h1,h2,h3] [--filters ...] [--shapes ...] [--sizes ...] [--all]` puts one

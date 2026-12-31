@@ -396,6 +396,11 @@ A long answer is a `Reply::Dump` whose parts are filled to `PART` bytes and hold
 `signed()` write its numbers without a format. Look in C whether the command holds a lock until the last part
 (`show ssl sni` does, so a change is refused meanwhile; `show ssl crt-list` does not).
 
+A handler which moves on before `applet_putchk` loses the line that did not fit, one for each full buffer of
+`tune.bufsize` (`show cache`, `cli/cache.rs`): run it with several sizes and count lines, as hashes and addresses
+differ between runs. `applet_putchk` empties the chunk it has written, so a chunk printed again is empty. A slow
+reader makes C's room smaller than a buffer at times and lose a few more: compare what is read at once.
+
 A client which pipelines lines gets their answers in one write (C holds them while more lines are there): a new way
 to leave the connection's loop in `cli/mod.rs` must send `pending` first.
 
