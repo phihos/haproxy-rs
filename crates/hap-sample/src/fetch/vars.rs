@@ -49,7 +49,11 @@ fn check(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
                 )
             })?
     };
-    args[0] = Arg::Sint(number);
+    // C's array of arguments has this place also when none was given.
+    match args.first_mut() {
+        Some(first) => *first = Arg::Sint(number),
+        None => args.push(Arg::Sint(number)),
+    }
     Ok(())
 }
 

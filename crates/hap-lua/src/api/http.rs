@@ -147,8 +147,10 @@ fn replace(lua: &mut Lua, data: &Shared, response: bool, name: &str, whole: bool
 
 /// `req_set_method`, `_path`, `_query` and `_uri`; C does not count their arguments.
 fn set_part(lua: &mut Lua, data: &Shared, part: Part) -> Outcome {
-    check(lua, data, None, false)?;
+    check_stream(lua, data, |classes| &classes.http)?;
+    // C converts a number before it looks at the direction, and raises what is on top of the stack.
     let value = string(lua, 2)?;
+    check(lua, data, None, false)?;
     edit(false, Edit::Line(part, value), true)
 }
 
