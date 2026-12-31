@@ -831,7 +831,11 @@ with slow readers whose entry is replaced or expires (`GLOBAL="tune.…"` for th
 rounds take half a minute and the reference agrees with itself on all of them. `bodycost.py ir|cpu
 hit,file,errorfile,stats,comp SIZES <binary>...` gives instructions or CPU a request by size. What C does with a hit:
 the first buffer goes through the stream, then what it had kept free for rules (`tune.maxrewrite`) as a chunk of its
-own, then the applet fast-forwards and the H1 mux opens one chunk for all the rest.
+own, then the applet fast-forwards and the H1 mux opens one chunk for all the rest (16384 bytes a send).
+`hitsizes.py h1|h2 SIZE REF OURS [-- GLOBALLINE]` prints the sends or DATA frames of a hit: a length body's pieces show
+nowhere else. Behind a data filter (`filter trace` prints each piece) the later parts hold 16336 bytes, without one and
+past the stream's fast-forwarding 16328: C appends by blocks of the cache and keeps room for one more block.
+`cache_hits.py` with a `GLOBAL=` which turns fast-forwarding off shows one or two rounds which C has against itself too.
 
 `cachecost.py hits|misses|many|full|store|vary|footprint <binary>...` measures the cache at size (release builds);
 `NOCACHE=1` tells what the proxying under it costs, `THREADS=1` steadies the figures. `CALLGRIND=PREFIX` counts each
