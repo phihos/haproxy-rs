@@ -1,0 +1,14 @@
+title = "TLS: names in the trace as they were sent, duplicates in a CA file"
+status = "ready"
+priority = 14
+depends_on = ["tls-resume-rest", "timer-rounding"]
+touches = ["crates/hap-proxy/src/tls/handshake.rs", "crates/hap-tls/src/store/cafile.rs", "crates/hap-tls/src/server/context.rs"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_switchctx_cbk(), ssl_ctx_hash_store()", "src/ssl_ckch.c: ssl_store_load_ca_from_buf()"]
+vtc = []
+details = """
+Left by tls-resume-rest.
+1. Trace lines name the server as rustls has it, without a trailing dot and never an address. In `tls/handshake.rs` both places which take `hello.server_name()` for `extension()`, `picked()` and `refused()` get the name for these calls from `hap_tls::hello::server_name()`; `choose_received()` keeps what it is given.
+2. `CaFile::load` removes all duplicates; OpenSSL's `X509_STORE_add_cert()` keeps one which another subject separates from the first (`A1 B A2 A2`, A1 and A2 of one subject). context.rs has the rule already. Compare `show ssl ca-file` and resumption between lines which differ in that.
+3. Load and leak runs with `allow-0rtt` and four threads (`stress.py`), early data after a HelloRetryRequest, and early data sent with a ticket of a line without `allow-0rtt` which shares its keys.
+"""
