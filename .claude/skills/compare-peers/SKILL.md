@@ -20,7 +20,8 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `lesson.py` | How many of the entries of one burst a lesson asked in its middle holds (one program; run both). |
 | `load.py` | Many connections counting requests in a shared table: both nodes must hold the exact number of every key. |
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
-| `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
+| `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load and how many runs took over a second, which is a lesson sent twice). |
+| `entry_mem.py` | Resident bytes an entry takes, by shape of key and data, before and after a walk of the table. |
 | `lesson_waits.py` | Where the time of a lesson goes: CPU, wait for a core, sleeps and the teacher's `TCP_INFO` (segments, stopped by the window), pairings in turns (release builds, root). |
 | `resync.py` | What a teacher sends a newcomer while entries expire, and what each holds over time (release builds). |
 
@@ -34,6 +35,11 @@ Better than running until the counts are alike: `callgrind_annotate --tree=calli
 one entry ran (`Table::insert`, C's `stktable_set_entry`), with their inclusive cost; compare per call. The reference can
 be the measured binary (`instr.py learn $R/haproxy $R/haproxy out`). Before a structure is changed, time it alone: a
 single file with the old and the new one, `rustc -O`, 100,000 entries.
+
+Keys are found by hash and put in order only when something walks the table (`show table`, dumps, `clear table`), so
+time a walk of a table which has just been filled as well as the next one. To time the structures without the program,
+write one file with the old and the new one behind a trait and run each with 100k, 1M and 3M keys in order and shuffled:
+in order hides most misses, and hides what a structure which puts keys at random places costs.
 
 To time the table without the program, depend on `hap-stick` by path from a crate of your own in the scratchpad
 (copy `Cargo.lock`, build `--release --offline` with a `CARGO_TARGET_DIR` there) and call what `learn.rs` calls
@@ -74,7 +80,7 @@ comparisons, both a matter for any task which talks over a `Transport`:
 
 - A lesson of a million entries is as long as the newcomer's CPU: the teacher takes a third of it and is stopped by the
   newcomer's receive window for most of it, in every pairing (`lesson_waits.py`). Look for time in `peers/learn.rs`,
-  `peers/turn.rs` and `Table::insert`, not in the sockets.
+  `peers/turn.rs` and `hap-stick`, not in the sockets.
 - To see lines under callgrind: `CARGO_PROFILE_QUICK_DEBUG=line-tables-only CARGO_PROFILE_QUICK_STRIP=none cargo build
   --profile quick` (6 minutes the first time), then `callgrind_annotate --auto=yes`. Totals of `instr.py` move by a third
   with how much of the lesson is sent again: compare a function's instructions over its calls.
