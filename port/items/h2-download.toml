@@ -1,5 +1,5 @@
 title = "Copies of a body on its way to an HTTP/2 client"
-status = "active"
+status = "done"
 priority = 5
 depends_on = []
 touches = ["crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/client.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/h1/reader.rs", "crates/hap-proxy/src/h2/"]
