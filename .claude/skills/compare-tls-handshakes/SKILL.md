@@ -262,12 +262,16 @@ CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN k
 - A handshake of a release build costs less CPU than the reference's here; bulk transfer more (records and the AES-GCM of
   the two libraries). `rsa` takes 2.4 ms for an RSA-2048 decryption and 0.25 ms to build the key, OpenSSL 0.6 ms for
   both: microbenchmarks in a temporary `#[test]` with `cargo test --release -p hap-tls` tell them apart in seconds.
-- Where bulk CPU goes: there is no `perf`, and `valgrind` runs no AVX-512, which both AES-GCMs use. A preloaded object
-  (written outside the tree) with `setitimer(ITIMER_PROF)` whose handler `write()`s the RIP and the word at RSP to a high
-  descriptor, symbolised with `nm` on the unstripped release binary, is enough: in `memmove` (shown as
-  `__nss_database_lookup` in the stripped libc) that word is the caller. haproxy blocks or resets other signals, so
-  write as you sample; and curl speaks h2 to a `bind` line unless told not to. The timer ticks with the kernel's 4 ms
-  whatever it is set to, and time in a system call shows under a libc symbol (`__nss_database_lookup` too).
+- Where bulk CPU goes: `scripts/bulkwhere.py perf BINARY [--h2] [--clear] [--upload]` (us per MB by cipher, record
+  layer, copies, kernel), `calls` (system calls and record sizes) and `copies` (who calls memcpy, by gdb). `valgrind`
+  runs no AVX-512, which both AES-GCMs use; `perf` does work after `apt-get install linux-tools-generic`, with
+  `-e cpu-clock` (no PMU). The kernel's share moves by 100 us a MB between runs: compare the user-space parts.
+- What the ciphers cost alone, seal of 16 kB, MB/s on this machine (Sapphire Rapids), OpenSSL 3.5 and graviola 0.4.6:
+  AES-128-GCM 13.0k and 10.8k, AES-256-GCM 11.1k and 9.1k; without VAES/AVX-512 5.1k/4.6k and 4.4k/3.8k;
+  ChaCha20-Poly1305 2.9k and 1.0k (without AVX-512 1.6k). RustCrypto's `chacha20poly1305` 0.11 does 1.0k too.
+  Hide the features from OpenSSL with `OPENSSL_ia32cap=':~0x600c0230000'`; `openssl35.sh` builds the program which
+  has `speed`. Graviola reads a variable only in builds with debug assertions, which halve its speed: to take its
+  other path, patch `HaveAvx512ForAesGcm::check()` in a copy used by a bench of your own.
 - Crafted RSA JSON web keys: send the key in a request header (`req.fhdr`), as `str()` cannot take its commas. Which
   keys OpenSSL still decrypts with follows from `rsa_ossl_mod_exp()`: its result by the theorem, else with `d`.
 - `valgrind` cannot write its file under haproxy's lowered descriptor limit.
