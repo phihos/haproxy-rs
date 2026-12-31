@@ -215,3 +215,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `lua-long-work`: heaps of Lua above 4 MiB are collected in steps. Light requests beside a script which keeps a million tables and makes garbage, one thread: p99 80 ms before, 7.6 now, 118 in C; the longest 102, 15 and 157. The price is memory: 783 MB instead of 576 after repeated dumps of 500k entries (C 351), see `lua-memory`.
 
 31 December, `cache-bodies`: bodies in the cache lie in 16 kB pieces which the next ones use again. Clients which give up amid bodies of 3 kB to 5 MB while entries expire (cache of 64 MB, 4 threads, 2 minutes): 98 MB and flat, as C; before 140 to 168. Instructions of a hit of 5 MB 3.01M before, 2.93M now, 2.22M in C (`cache-forward`).
+
+31 December, `lua-memory` (quick builds; before, now, C): a million small tables 139, 116, 107 MB kept and 370, 241, 229 at the peak; six dumps of 500k entries 788, 471, 355 MB at the peak; states at rest with `nbthread 8` 9.6, 8.6, 18.8 MB for the whole process. Pauses as before. What is left: arenas do not shrink after a peak, and glibc keeps what was freed.

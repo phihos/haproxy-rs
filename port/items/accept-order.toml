@@ -1,0 +1,15 @@
+title = "A connection which has ended is counted out before the next is accepted"
+status = "ready"
+priority = 10
+depends_on = ["lua-memory", "burst-latency"]
+touches = ["crates/hap-proxy/src/listener", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/runtime", "crates/hap-proxy/src/cli/engine/descriptors.rs"]
+subsystems = []
+upstream = ["src/listener.c: listener_accept()", "src/ev_epoll.c", "src/task.c"]
+vtc = []
+details = """
+Found by lua-memory in fetch_calls.py. `nbthread 1`: a client connects, closes and connects again at once, then asks for `dst_conn`. C answers 1 in 1999 of 1999, ours 2 in 1934. Kept connections which the client closes one after the other: ours 2 in 726 of 3000, C never. `txn_id32` differs with it, as the ended one takes its number late.
+What it can change beside the fetch: `maxconn` of frontend and process (a client which comes back at once waits or is refused), `conn_cur` and `conn_rate` of stick tables, `fe_conn`, `src_conn_cur`, `least-conn` listeners, the order of log lines. Count each beside C, one thread and four.
+1. First find which order C has: events of one epoll round are handled in the order epoll gives them, the listener among them, and the session's end runs in which tasklet class before the next round. Then what ours does: accept loops, tokio's order of wakes, when the count goes down (as the task ends, or as its state is dropped).
+2. Mend it without a price for accepting: instructions of a new connection (icount.py) at most 0.5% above, and the latency of light requests beside many new connections not higher.
+3. `show fd` and `show sess` do not show `CO_FL_XPRT_TRACKED` (0x80000000) in `cflg` (cli/engine/descriptors.rs; `Context::transport_tracked` has it).
+"""
