@@ -272,7 +272,7 @@ impl Proxying {
 
 impl Drop for Proxying {
     fn drop(&mut self) {
-        self.shared.state.send_replace(State::Stopping);
+        self.shared.enter(State::Stopping);
         let ended = self
             .running
             .take()

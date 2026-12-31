@@ -521,7 +521,7 @@ pub(crate) fn soft_stop(shared: &Shared) -> Option<Duration> {
         return None;
     };
     // `stopping` from now on, though everything still accepts.
-    shared.state.send_replace(State::Grace);
+    shared.enter(State::Grace);
     let message = format!("Scheduling a soft-stop in {} ms.", shared.global.grace_ms);
     tell(shared, "NOTICE", message.as_bytes());
     log_global(shared, log::WARNING, &message);
@@ -578,7 +578,7 @@ pub(crate) fn stop_now(shared: &Shared) {
     // Before any connection says goodbye: whoever it is said to may come back
     // at once, to the new process.
     shared.listening.stop(|| shared.state.send_modify(|_| {}));
-    shared.state.send_replace(State::Stopping);
+    shared.enter(State::Stopping);
     wake(shared);
     for member in order {
         let (frontend, backend, logged) = match member {
@@ -649,7 +649,7 @@ pub(crate) fn hard_stop(shared: &Shared) {
         .concat();
         warn(shared, Some(member), &message);
     }
-    shared.state.send_replace(State::HardStop);
+    shared.enter(State::HardStop);
 }
 
 /// What is left a second after the hard stop goes with the process.

@@ -297,7 +297,11 @@ pub struct Shared {
     /// The lowest number for the next backend made by `add backend`
     /// (`dynpx_next_id`).
     pub next_backend: AtomicU32,
+    /// Changed by [`Shared::enter`], and waited for by those who subscribe.
     pub state: watch::Sender<State>,
+    /// `state` for those who only look, several times a request: the channel is
+    /// looked into behind a lock.
+    pub stage: AtomicU8,
     /// Until when a soft stop spreads the closing of idle connections
     /// (`close_spread_end`), with `close-spread-time`.
     pub close_spread_end: Mutex<Option<Instant>>,
@@ -460,12 +464,18 @@ impl Shared {
 
     /// `stopping`, which is set during `grace` already.
     pub fn stopping(&self) -> bool {
-        *self.state.borrow() != State::Running
+        self.stage.load(Ordering::Acquire) != State::Running as u8
     }
 
     /// Whether the soft stop has stopped listeners and proxies.
     pub fn stops_proxies(&self) -> bool {
-        *self.state.borrow() >= State::Stopping
+        self.stage.load(Ordering::Acquire) >= State::Stopping as u8
+    }
+
+    /// Goes on to `state`, and wakes those who wait for it.
+    pub(crate) fn enter(&self, state: State) {
+        self.stage.store(state as u8, Ordering::Release);
+        self.state.send_replace(state);
     }
 
     /// Whether connections of the proxy are no longer to be kept: the process

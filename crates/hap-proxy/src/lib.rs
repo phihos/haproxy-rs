@@ -465,6 +465,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         removed_servers: AtomicU32::new(0),
         next_backend: AtomicU32::new(2),
         state: watch::Sender::new(State::Running),
+        stage: AtomicU8::new(State::Running as u8),
         close_spread_end: Mutex::default(),
         cli_paused: AtomicBool::new(false),
         cli_stopped: AtomicBool::new(false),
