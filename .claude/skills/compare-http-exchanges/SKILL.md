@@ -182,6 +182,11 @@ each other). Server connections which `unordered` groups differently mean one si
 
 What the reference does, where guessing goes wrong:
 
+- When the client's GOAWAY leaves no stream, the connection goes once the frame at hand has been read to its end
+  (`h2_process` reads again while it is within one): a write larger than a buffer is answered to its end.
+- A difference in how many frames come back is often the reads: trace both with a wrapper for `REF=`/`OURS=` which
+  runs `strace -D -f -o FILE -e trace=recvmsg,recvfrom,sendmsg,sendto,shutdown HAPROXY "$@"` (`-D`, or `terminate()`
+  stops the tracer and leaves the proxy) and compare the sizes. C reads with `recvmsg`, ours with `recvfrom`.
 - To an HTTP/1 server, the first piece of a body which had arrived with the head leaves room for the head; to an HTTP/2
   client, what a read left over and what has arrived since make one DATA frame.
 - Errors found while the preface or the first SETTINGS are awaited send no GOAWAY. A connection error resets the
