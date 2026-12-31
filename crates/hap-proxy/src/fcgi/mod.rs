@@ -25,6 +25,7 @@ use hap_http::h1::Parser;
 use hap_sample::regex::Regex;
 use tokio::sync::Notify;
 
+use crate::h1::spare;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
@@ -41,6 +42,8 @@ pub use task::{Parked, Pending, resume, start_check};
 pub struct App {
     pub name: Vec<u8>,
     pub docroot: Vec<u8>,
+    /// `SERVER_SOFTWARE`
+    software: Vec<u8>,
     pub index: Vec<u8>,
     pub path_info: Option<Arc<Regex>>,
     /// `option keep-conn`
@@ -75,6 +78,7 @@ pub(crate) fn of_backends<'a>(
             };
             Some(Arc::new(App {
                 name: app.name.clone(),
+                software: [b"HAProxy ", hap_core::version::version().as_bytes()].concat(),
                 docroot: app.docroot.clone().unwrap_or_default(),
                 index: app.index.clone().unwrap_or_default(),
                 path_info: app.path_info.clone(),
@@ -319,6 +323,19 @@ impl Conn {
         self.phase == Phase::Closed || self.ended && !self.held_up
     }
 
+    /// Where records are queued, with the room of a buffer written before.
+    fn queue(&mut self) -> &mut Vec<u8> {
+        if self.out.capacity() == 0 {
+            self.out = spare::take(spare::Use::Output);
+        }
+        &mut self.out
+    }
+
+    /// Nothing waits to be written or demultiplexed.
+    fn settled(&self) -> bool {
+        self.out.is_empty() && self.writing == 0 && self.unread == 0 && !self.held_up
+    }
+
     fn wants_refill(&self) -> bool {
         self.streams.values().any(|s| s.refill)
     }
@@ -406,6 +423,15 @@ impl Multiplexed for Conn {
 
     fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    /// The task has nothing to do for a stream which takes the connection:
+    /// with records left to write it would have to end their timer.
+    fn keeps_claim(&self) -> bool {
+        self.listing
+            .as_ref()
+            .is_some_and(|l| l.connecting.is_none())
+            && self.settled()
     }
 }
 

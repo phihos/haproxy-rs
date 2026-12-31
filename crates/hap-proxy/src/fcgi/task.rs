@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use crate::runtime::timer::sleep_until;
 use hap_net::{Detached, Transport};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_local;
 use tokio::time::Instant;
 
 use super::{Conn, Link, connection};
+use crate::h1::reader::read_lent;
+use crate::h1::spare;
 use crate::runtime::{Shared, discard_arrived};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
@@ -162,13 +164,15 @@ fn put_back(link: &Link, parked: Option<Waiting>, claim: bool) -> bool {
 /// Takes the name of a parked connection off the lists.
 fn forget(server: &Server, link: &Link, parked: &mut Option<Waiting>) {
     mux::unparked(server.id);
-    let parked = parked.take().or_else(|| {
-        link.borrow_mut()
-            .listing
-            .as_mut()
-            .and_then(|s| s.parked.take())
-    });
-    if let Some((_, id)) = parked {
+    let (parked, name) = match link.borrow_mut().listing.as_mut() {
+        Some(listing) => (
+            parked.take().or_else(|| listing.parked.take()),
+            listing.name.take(),
+        ),
+        None => (parked.take(), None),
+    };
+    // What the task listens to may be from before the connection was last used.
+    if let Some(id) = name.or(parked.map(|(_, id)| id)) {
         let place = link.borrow().listing.as_ref().map(|s| s.place);
         if let Some(place) = place {
             crate::server::idle::unpark(server.shared(), place, id);
@@ -190,6 +194,7 @@ fn give(link: &Link, transport: Moving, input: Vec<u8>, output: Vec<u8>, claim: 
     link.borrow_mut().listing = None;
     if let Some(listing) = &mut conn.listing {
         listing.parked = None;
+        listing.name = None;
     }
     let parked = Parked {
         transport,
@@ -286,11 +291,12 @@ async fn run(
         if link.borrow().wants_refill() {
             link.borrow_mut().demux(&mut input, &mut errors);
             if input.len() < bufsize && !link.borrow().ended {
-                input.reserve(bufsize - input.len());
-                let mut limited = (&mut reader).take((bufsize - input.len()) as u64);
+                let room = bufsize - input.len();
                 tokio::select! {
                     biased;
-                    read = limited.read_buf(&mut input) => active |= read.is_ok_and(|n| n > 0),
+                    read = read_lent(&mut reader, &mut input, room, bufsize) => {
+                        active |= read.is_ok_and(|n| n > 0);
+                    }
                     () = std::future::ready(()) => {}
                 }
             }
@@ -306,7 +312,8 @@ async fn run(
                 conn.wake_streams();
             }
             if written == output.len() && !conn.out.is_empty() {
-                output = std::mem::take(&mut conn.out);
+                let done = std::mem::replace(&mut output, std::mem::take(&mut conn.out));
+                spare::give(spare::Use::Output, done);
                 written = 0;
                 conn.writing = output.len();
             }
@@ -342,8 +349,7 @@ async fn run(
             let conn = link.borrow();
             !conn.ended && !conn.over() && input.len() < bufsize
         };
-        input.reserve(bufsize.saturating_sub(input.len()));
-        let mut limited = (&mut reader).take(bufsize.saturating_sub(input.len()) as u64);
+        let room = bufsize.saturating_sub(input.len());
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
         {
             let mut conn = link.borrow_mut();
@@ -354,7 +360,10 @@ async fn run(
             claimed = claimed(&mut parked) => Event::Claimed(claimed),
             wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
             () = wake.notified() => Event::Woken,
-            read = limited.read_buf(&mut input), if reading => Event::Read(read.unwrap_or(0)),
+            // As in C the connection has a buffer only while there is something in it.
+            read = read_lent(&mut reader, &mut input, room, bufsize), if reading => {
+                Event::Read(read.unwrap_or(0))
+            }
             () = async {
                 match deadline {
                     Some(at) => sleep_until(at).await,
@@ -404,7 +413,7 @@ async fn run(
                 active = !conn.left_over;
                 conn.writing = output.len() - written;
                 if written == output.len() {
-                    output.clear();
+                    spare::give(spare::Use::Output, std::mem::take(&mut output));
                     written = 0;
                 }
                 conn.writable.notify_waiters();

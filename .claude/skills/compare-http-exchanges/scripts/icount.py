@@ -3,7 +3,8 @@
 instructions go.
 
     icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up fcgi
-(`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server)
+(`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
+with SIZE bytes, default 100)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
     icount.py sum OUT N callees PATTERN [TOP]     what the functions which match spend it in, their callees included
@@ -158,7 +159,7 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
         elif mode == "fcgi":
             source = os.path.join(HERE, "../../compare-fastcgi/scripts/fcgi_app.rs")
             subprocess.run(["rustc", "-O", source, "-o", d + "/app"], check=True)
-            procs.append(subprocess.Popen([d + "/app", "%d=100" % be]))
+            procs.append(subprocess.Popen([d + "/app", "%d=%s" % (be, os.environ.get("SIZE", "100"))]))
         elif not mode.startswith("ret") and mode != "h2ret":
             procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
         cfg = configure(d, mode, fe, be)

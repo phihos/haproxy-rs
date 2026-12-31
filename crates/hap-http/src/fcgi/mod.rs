@@ -102,12 +102,35 @@ pub fn param_size(name: usize, value: usize) -> usize {
 /// for what is neither a letter nor a digit.
 /// C: fcgi_encode_param
 pub fn put_param(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
-    put_length(out, name.len());
+    put_pair(out, b"", name, value);
+}
+
+/// What each byte of a name is sent as.
+const IN_NAME: [u8; 256] = {
+    let mut table = [b'_'; 256];
+    let mut c = 0u8;
+    loop {
+        if c.is_ascii_alphanumeric() {
+            table[c as usize] = c.to_ascii_uppercase();
+        }
+        if c == u8::MAX {
+            break table;
+        }
+        c += 1;
+    }
+};
+
+/// [`put_param`] of the name which `prefix` and `name` make.
+fn put_pair(out: &mut Vec<u8>, prefix: &[u8], name: &[u8], value: &[u8]) {
+    put_length(out, prefix.len() + name.len());
     put_length(out, value.len());
-    out.extend(name.iter().map(|&c| match c {
-        c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase(),
-        _ => b'_',
-    }));
+    for part in [prefix, name] {
+        let at = out.len();
+        out.extend_from_slice(part);
+        for c in &mut out[at..] {
+            *c = IN_NAME[usize::from(*c)];
+        }
+    }
     out.extend_from_slice(value);
 }
 

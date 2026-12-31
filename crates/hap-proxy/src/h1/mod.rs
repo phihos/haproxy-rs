@@ -4,7 +4,7 @@
 pub mod encode;
 mod front;
 mod h1s;
-mod reader;
+pub(crate) mod reader;
 pub(crate) mod spare;
 #[cfg(test)]
 mod tests;

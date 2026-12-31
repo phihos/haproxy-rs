@@ -3,9 +3,10 @@
 //! C: mux_fcgi.c: fcgi_strm_send_params, fcgi_set_default_param,
 //! fcgi_encode_default_param
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use super::{HEADER, MAX_CONTENT, param_size, put_param};
+use super::{HEADER, MAX_CONTENT, param_size, put_pair};
 use crate::message::{Block, Message, RequestLine};
 use crate::uri;
 
@@ -71,18 +72,24 @@ struct Given {
     software: bool,
 }
 
-/// The record being filled.
-struct Record {
-    content: Vec<u8>,
-    limit: usize,
+/// The record being filled, at the end of `content`.
+struct Record<'a> {
+    content: &'a mut Vec<u8>,
+    /// Where the content may end.
+    end: usize,
 }
 
-impl Record {
+impl Record<'_> {
     fn add(&mut self, name: &[u8], value: &[u8]) -> Result<(), Unsendable> {
-        if self.content.len() + param_size(name.len(), value.len()) > self.limit {
+        self.header(b"", name, value)
+    }
+
+    /// The parameter named `prefix` and `name`.
+    fn header(&mut self, prefix: &[u8], name: &[u8], value: &[u8]) -> Result<(), Unsendable> {
+        if self.content.len() + param_size(prefix.len() + name.len(), value.len()) > self.end {
             return Err(Unsendable::TooLarge);
         }
-        put_param(&mut self.content, name, value);
+        put_pair(self.content, prefix, name, value);
         Ok(())
     }
 
@@ -112,29 +119,36 @@ impl Scratch {
     }
 }
 
-/// The content of the PARAMS record of the request whose head `message` has.
-pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unsendable> {
+/// Appends to `content` that of the PARAMS record of the request whose head
+/// `message` has, and returns its length. On an error `content` ends in part of
+/// it.
+pub fn request_params(
+    message: &Message,
+    with: &Request,
+    content: &mut Vec<u8>,
+) -> Result<u16, Unsendable> {
+    let before = content.len();
+    // Room for what a request mostly has, so that it grows once or not.
+    content.reserve(1024);
+    // The header and one byte to spare in a buffer of at most one record.
+    let limit = with
+        .bufsize
+        .min(HEADER + MAX_CONTENT)
+        .saturating_sub(HEADER + 1);
     let mut record = Record {
-        // Room for what a request mostly has, so that it grows once or not.
-        content: Vec::with_capacity(1024),
-        // The header and one byte to spare in a buffer of at most one
-        // record.
-        limit: with
-            .bufsize
-            .min(HEADER + MAX_CONTENT)
-            .saturating_sub(HEADER + 1),
+        content,
+        end: before + limit,
     };
     let mut given = Given::default();
     let mut line: Option<&RequestLine> = None;
     let mut host: &[u8] = b"";
     let (mut docroot, mut script_name, mut path_info, mut request_uri) = (None, None, None, None);
-    // One buffer for every header's name.
-    let mut prefixed = Vec::new();
     for block in message.blocks() {
         match block {
             Block::Request(request) => line = Some(request),
             Block::Header(field) => {
                 let (mut name, mut value) = (&field.name[..], &field.value[..]);
+                let mut prefix: &[u8] = b"";
                 if let Some(param) = name.strip_prefix(b":fcgi-") {
                     name = param;
                     match param {
@@ -190,16 +204,13 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
                     if with.server_name.is_some_and(|(header, _)| header == name) {
                         continue;
                     }
-                    prefixed.clear();
-                    prefixed.extend_from_slice(b"http_");
-                    prefixed.extend_from_slice(name);
-                    name = &prefixed;
+                    prefix = b"http_";
                 }
-                record.add(name, value)?;
+                record.header(prefix, name, value)?;
             }
             Block::EndOfHeaders => {
                 if let Some((header, server)) = with.server_name {
-                    record.add(&[b"http_", header].concat(), server)?;
+                    record.header(b"http_", header, server)?;
                 }
                 break;
             }
@@ -273,8 +284,8 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
     // C leaves before SERVER_SOFTWARE when it has a script name and lacks
     // the path info or the query string.
     let mut software = with.software;
-    let mut script: Vec<u8> = script_name.map(<[u8]>::to_vec).unwrap_or_default();
-    let mut info: Vec<u8> = path_info.map(<[u8]>::to_vec).unwrap_or_default();
+    let mut script = Cow::Borrowed(script_name.unwrap_or_default());
+    let mut info = Cow::Borrowed(path_info.unwrap_or_default());
     if !(given.script_name && given.path_info && given.query) {
         let path = uri::path(request_uri);
         if !given.script_name && path.is_none_or(<[u8]>::is_empty) {
@@ -296,7 +307,7 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
             }
             scratch.keep(path.len());
             decoded = hap_core::encode::url_decode(path, false).map_err(|_| Unsendable::BadPath)?;
-            script = decoded.clone();
+            script = Cow::Borrowed(&decoded[..]);
             let mut empty_at = None;
             if let Some(matching) = with.path_info {
                 if decoded.contains(&b'\n') || decoded.contains(&0) {
@@ -306,11 +317,11 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
                     && let Some(name) = captures.script_name
                 {
                     empty_at = name.is_empty().then_some(name.start);
-                    script = decoded.get(name).unwrap_or_default().to_vec();
+                    script = Cow::Borrowed(decoded.get(name).unwrap_or_default());
                     if !given.path_info
                         && let Some(rest) = captures.path_info
                     {
-                        info = decoded.get(rest).unwrap_or_default().to_vec();
+                        info = Cow::Borrowed(decoded.get(rest).unwrap_or_default());
                     }
                 }
             }
@@ -323,7 +334,7 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
                 if !(scratch.keep(script.len()) && scratch.keep(with.index.len())) {
                     return Err(Unsendable::BadPath);
                 }
-                script.extend_from_slice(with.index);
+                script.to_mut().extend_from_slice(with.index);
             }
         }
     }
@@ -355,5 +366,6 @@ pub fn request_params(message: &Message, with: &Request) -> Result<Vec<u8>, Unse
     if with.https {
         record.default(given.https, "HTTPS", b"on")?;
     }
-    Ok(record.content)
+    // `limit` keeps it below 65536.
+    Ok(u16::try_from(record.content.len() - before).unwrap_or(u16::MAX))
 }

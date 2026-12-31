@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use crate::runtime::timer::timeout;
 use hap_http::fcgi::{
-    Captures, MAX_CONTENT, Request, kind, put_begin_request, put_record, request_params, status,
+    Captures, MAX_CONTENT, Request, kind, put_begin_request, put_header, put_record,
+    request_params, status,
 };
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, State};
 use hap_http::message::{Block, LineFlags, Message};
@@ -21,7 +22,7 @@ use tokio::sync::Notify;
 
 use super::{Conn, Link, Phase, Stream};
 use crate::cli::errors::BUFFER_OVERHEAD;
-use crate::h1::BUFFER_HEADER;
+use crate::h1::{BUFFER_HEADER, spare};
 use crate::h2::backend::Taken;
 use crate::runtime::ThreadInfo;
 use crate::server::ServerMux;
@@ -319,7 +320,6 @@ impl Handle {
                 path_info: group(2),
             })
         };
-        let software = [b"HAProxy ", hap_core::version::version().as_bytes()].concat();
         let with = Request {
             docroot: &app.docroot,
             index: &app.index,
@@ -331,21 +331,25 @@ impl Handle {
             source: (!client.check).then(|| end(client.source)),
             destination: Some(end(client.destination)),
             https: client.https,
-            software: &software,
+            software: &app.software,
             bufsize: conn.bufsize,
         };
-        let Ok(params) = request_params(message, &with) else {
+        let (keep_conn, out) = (conn.keep_conn, conn.queue());
+        put_begin_request(out, id, keep_conn);
+        // The parameters are written where they are to be sent from.
+        let begun = out.len();
+        put_header(out, kind::PARAMS, id, 0);
+        let Ok(length) = request_params(message, &with, out) else {
             // The request has been begun by then, and is given up.
-            put_begin_request(&mut conn.out, id, conn.keep_conn);
-            put_record(&mut conn.out, kind::ABORT_REQUEST, id, &[]);
+            out.truncate(begun);
+            put_record(out, kind::ABORT_REQUEST, id, &[]);
             conn.max_id = i32::from(id);
             conn.wake.notify_one();
             self.refused.set(Some(Refusal::Params));
             return Err(SendError::Unwritable);
         };
-        put_begin_request(&mut conn.out, id, conn.keep_conn);
-        put_record(&mut conn.out, kind::PARAMS, id, &params);
-        put_record(&mut conn.out, kind::PARAMS, id, &[]);
+        out[begun + 4..begun + 6].copy_from_slice(&length.to_be_bytes());
+        put_record(out, kind::PARAMS, id, &[]);
         let ends = message.eom();
         let keep = conn.keep_conn;
         let first = conn.max_id < 0 && conn.phase == Phase::Open;
@@ -361,7 +365,7 @@ impl Handle {
         // Nothing follows the headers.
         let ended = ends && message.is_empty();
         if ended {
-            put_record(&mut conn.out, kind::STDIN, id, &[]);
+            put_record(conn.queue(), kind::STDIN, id, &[]);
         }
         let options = options(&self.server, conn);
         let stream = Stream {
@@ -467,7 +471,7 @@ impl Handle {
                     .min(stdin_room(conn.bufsize, queued, ends_in_data))
             };
             let (part, left) = rest.split_at(take);
-            put_record(&mut conn.out, kind::STDIN, id, part);
+            put_record(conn.queue(), kind::STDIN, id, part);
             conn.trace(&ft::SENDING_STDIN_RECORD_4356, Some(id));
             conn.trace(&ft::SENDING_STDING_DATA, Some(id));
             conn.trace(&ft::STDIN_RECORD_XFERRED_2382, Some(id));
@@ -477,7 +481,7 @@ impl Handle {
         if ended && self.wanted(id) {
             self.room(inactivity).await?;
             let mut conn = self.link.borrow_mut();
-            put_record(&mut conn.out, kind::STDIN, id, &[]);
+            put_record(conn.queue(), kind::STDIN, id, &[]);
             if let Some(stream) = conn.streams.get_mut(&id) {
                 stream.sent_end = true;
             }
@@ -562,10 +566,16 @@ impl Handle {
             };
             stream.rx.drain(..parsed.consumed);
             stream.taken += parsed.consumed;
+            if stream.rx.is_empty() {
+                spare::give(spare::Use::Read, std::mem::take(&mut stream.rx));
+            }
             let stuck = parsed.consumed == 0 && !parsed.congested;
             stream.news = !stuck && !stream.rx.is_empty();
             if parsed.consumed != 0 {
-                conn.wake.notify_one();
+                // There is nothing else for the task to do with the room.
+                if held_up || conn.unread > 0 {
+                    conn.wake.notify_one();
+                }
                 // As in C the buffer is filled up again, from what has been
                 // read, before the stream looks at it the next time.
                 if held_up && !stream.parser.is_done() {
@@ -779,7 +789,8 @@ impl Drop for Handle {
                 conn.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
             }
             self.ties.left.set(conn.seen(id));
-            if let Some(stream) = conn.streams.remove(&id) {
+            if let Some(mut stream) = conn.streams.remove(&id) {
+                spare::give(spare::Use::Read, std::mem::take(&mut stream.rx));
                 if stream.status == status::CANT_MPX_CONN {
                     conn.mpxs = false;
                     conn.limit = 1;
@@ -789,16 +800,24 @@ impl Drop for Handle {
                 }
                 let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
                 if usable && !stream.closed && !stream.sent_end {
-                    put_record(&mut conn.out, kind::ABORT_REQUEST, id, &[]);
+                    put_record(conn.queue(), kind::ABORT_REQUEST, id, &[]);
                 }
-                // The connection may have waited for this stream to take.
-                conn.held_up = false;
             }
             conn.attached = conn.attached.saturating_sub(1);
             // A request which was never begun as a stream was sent for good.
             conn.left_over = self.refused.get() == Some(Refusal::Params);
             conn.writable.notify_waiters();
-            conn.wake.notify_one();
+            // The task looks at the connection if something is left to it: C's
+            // mux is not woken either by a stream which leaves nothing behind.
+            let stopping = conn
+                .listing
+                .as_ref()
+                .is_none_or(|l| l.closing || self.server.shared().closing(l.place.backend));
+            if !conn.settled() || conn.is_done_for() || stopping {
+                conn.wake.notify_one();
+            }
+            // The connection may have waited for this stream to take.
+            conn.held_up = false;
         }
         self.server.detached(self.thread);
     }

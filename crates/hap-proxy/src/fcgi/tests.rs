@@ -15,6 +15,7 @@ fn conn(get_values: bool) -> Conn {
     let app = Arc::new(App {
         name: b"a".to_vec(),
         docroot: b"/".to_vec(),
+        software: Vec::new(),
         index: Vec::new(),
         path_info: None,
         keep_conn: true,

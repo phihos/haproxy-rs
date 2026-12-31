@@ -2,6 +2,7 @@
 //! C: mux_fcgi.c: fcgi_process_demux and the handlers of each type
 
 use crate::cli::errors::BUFFER_OVERHEAD;
+use crate::h1::spare;
 use hap_http::fcgi::{HEADER, Header, decode_param, end_request_status, kind};
 
 use hap_core::number::str2ui_unchecked;
@@ -277,10 +278,20 @@ impl Conn {
         }
         if stream.rx.is_empty() {
             stream.taken = 0;
+            // The room of a buffer read into before: it never takes more.
+            if stream.rx.capacity() == 0 && (taken < input.len() || taken <= self.bufsize / 2) {
+                stream.rx = spare::take(spare::Use::Read);
+                stream.rx.reserve(self.bufsize);
+            }
         }
-        stream.rx.extend_from_slice(&input[..taken]);
+        // C: where all that was read is the record's, the buffers change places.
+        if stream.rx.is_empty() && taken == input.len() && taken > self.bufsize / 2 {
+            std::mem::swap(&mut stream.rx, input);
+        } else {
+            stream.rx.extend_from_slice(&input[..taken]);
+            input.drain(..taken);
+        }
         stream.news = true;
-        input.drain(..taken);
         stream.readable.notify_one();
         let record = Record {
             content: record.content - taken,

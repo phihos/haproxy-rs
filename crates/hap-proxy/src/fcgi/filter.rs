@@ -29,8 +29,8 @@ pub(crate) fn attach(config: &Arc<FcgiFilter>) -> Box<dyn Filter> {
 fn holding<'a>(
     rules: &'a [CompiledRule],
     target: &mut dyn Target,
-) -> SmallVec<[(&'a [u8], &'a CompiledRule); 8]> {
-    let mut chosen: SmallVec<[(&[u8], &CompiledRule); 8]> = SmallVec::new();
+) -> SmallVec<[(&'a [u8], &'a CompiledRule); 16]> {
+    let mut chosen: SmallVec<[(&[u8], &CompiledRule); 16]> = SmallVec::new();
     for rule in rules {
         let holds = rule
             .condition

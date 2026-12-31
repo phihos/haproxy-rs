@@ -80,7 +80,7 @@ fn request<'a>() -> Request<'a> {
 #[test]
 fn a_request_as_parameters() {
     let message = message(b"/a%20b/?q=%00", &[("te", "trailers, x"), ("te", "gzip")]);
-    let params = request_params(&message, &request()).unwrap();
+    let params = params_of(&message, &request()).unwrap();
     assert_eq!(
         pairs(&params),
         [
@@ -106,7 +106,7 @@ fn a_request_as_parameters() {
 #[test]
 fn a_given_script_name_leaves_the_software_out() {
     let message = message(b"/x", &[(":fcgi-script_name", "/y")]);
-    let params = pairs(&request_params(&message, &request()).unwrap());
+    let params = pairs(&params_of(&message, &request()).unwrap());
     assert!(
         params.contains(&"SCRIPT_FILENAME=/srv/y".into()),
         "{params:?}"
@@ -117,12 +117,12 @@ fn a_given_script_name_leaves_the_software_out() {
 #[test]
 fn what_cannot_be_sent() {
     let with = request();
-    let refused = |uri: &[u8]| request_params(&message(uri, &[]), &with).unwrap_err();
+    let refused = |uri: &[u8]| params_of(&message(uri, &[]), &with).unwrap_err();
     assert_eq!(refused(b"*"), Unsendable::NoPath);
     assert_eq!(refused(b"/%zz"), Unsendable::BadPath);
     let mut small = request();
     small.bufsize = 100;
-    let long = request_params(&message(b"/", &[("x", "y")]), &small).unwrap_err();
+    let long = params_of(&message(b"/", &[("x", "y")]), &small).unwrap_err();
     assert_eq!(long, Unsendable::TooLarge);
 }
 
@@ -137,7 +137,7 @@ fn path_info_splits_the_script() {
     };
     let mut with = request();
     with.path_info = Some(&split);
-    let params = pairs(&request_params(&message(b"/a.php/b", &[]), &with).unwrap());
+    let params = pairs(&params_of(&message(b"/a.php/b", &[]), &with).unwrap());
     for want in [
         "SCRIPT_NAME=/a.php",
         "PATH_INFO=/b",
@@ -206,4 +206,12 @@ fn an_unsized_response_of_http_1_0_ends_with_the_application() {
     let (out, done) = response(b"\r\nabc", 2, false).unwrap();
     assert_eq!(status_line(&out), (200, "200 OK".into(), false));
     assert!(done && out.eom());
+}
+
+/// The content [`request_params`] appends behind what is there.
+fn params_of(message: &Message, with: &Request) -> Result<Vec<u8>, Unsendable> {
+    let mut out = b"before".to_vec();
+    let length = request_params(message, with, &mut out)?;
+    assert_eq!(out.len(), 6 + usize::from(length));
+    Ok(out.split_off(6))
 }
