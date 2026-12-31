@@ -141,6 +141,9 @@ impl Txn for Stream {
         true
     }
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {
+        if name == b"txn.boom" {
+            panic!("on purpose");
+        }
         self.vars.get(name).cloned()
     }
     fn set_var(&mut self, name: &[u8], value: Scalar, _: bool) -> bool {
@@ -1442,4 +1445,42 @@ fn a_command_of_the_cli_is_kept_once() {
     let commands = states.post_init(1, &mut Stream::default()).expect("starts")[0].commands();
     let words: Vec<_> = commands.iter().map(|(words, _)| words.len()).collect();
     assert_eq!(words, [2, 1]);
+}
+
+#[test]
+fn a_panic_under_a_keyword_or_an_action_is_an_error_of_that_call() {
+    let script = "
+        core.register_fetches('boom', function(txn) return txn:get_var('txn.boom') end)
+        core.register_fetches('ok', function() return 'fine' end)
+    ";
+    let (loaded, mut stream, _) = load(script, Settings::default());
+    let states = loaded.expect("loaded");
+    let mut states = states.post_init(1, &mut stream).expect("post init");
+    let mut context = StreamContext::default();
+    for _ in 0..3 {
+        let mut call = |name: &[u8]| {
+            states[0].call_keyword(
+                (KeywordKind::Fetch, name),
+                None,
+                &[],
+                (true, false),
+                &mut context,
+                &mut stream,
+            )
+        };
+        let ran = call(b"boom");
+        let Some(Err(Outcome::Panic(message))) = ran else {
+            panic!("no panic: {ran:?}");
+        };
+        assert!(message.ends_with(b"on purpose"), "{message:?}");
+        assert_eq!(call(b"ok"), Some(Ok(Some(Data::Str("fine".into())))));
+    }
+    // No `pcall` of the script sees it.
+    let (outcomes, stream) = run(
+        &action("pcall(txn.get_var, txn, 'txn.boom') core.Info('after')"),
+        Settings::default(),
+        true,
+    );
+    assert!(matches!(outcomes[..], [Outcome::Panic(_)]), "{outcomes:?}");
+    assert!(stream.logs.is_empty());
 }

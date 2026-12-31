@@ -36,7 +36,7 @@ fn run(source: &[u8]) -> Vec<u8> {
                 Resume::Preempted => Some(b"preempted".to_vec()),
                 Resume::Error(e) => {
                     let status = match e.kind {
-                        ErrorKind::Runtime => 2,
+                        ErrorKind::Runtime | ErrorKind::Panic => 2,
                         ErrorKind::Syntax => 3,
                         ErrorKind::Memory => 4,
                         ErrorKind::Handler => 5,

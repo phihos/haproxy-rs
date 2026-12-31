@@ -223,6 +223,10 @@ pub(crate) fn run_action(
             fail(&[b"': ", &text[..], b"."].concat());
             None
         }
+        Outcome::Panic(text) => {
+            fail(&[b"': ", &text[..], b"."].concat());
+            Some(Step::Failed)
+        }
         Outcome::Timeout => {
             fail(b"': execution timeout.");
             None

@@ -991,7 +991,9 @@ impl Lua {
             outcome = self.run_thread(thread, &[], host);
         }
         // As `lua_pcall`, and unlike `lua_resume`, an error closes what the call still has open.
-        if let Resume::Error(e) = outcome {
+        if let Resume::Error(e) = outcome
+            && e.kind != ErrorKind::Panic
+        {
             outcome = Resume::Error(self.close_failed(thread, e, host));
         }
         self.release(anchor);

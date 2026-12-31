@@ -167,7 +167,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
                 continue;
             }
             Outcome::Done { .. } => b"",
-            Outcome::Error(ref text) => text,
+            Outcome::Error(ref text) | Outcome::Panic(ref text) => text,
             Outcome::Timeout => b"execution timeout",
             Outcome::BurstTimeout => b"burst timeout",
             Outcome::OutOfMemory => b"unknown error",

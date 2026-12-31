@@ -55,6 +55,8 @@ pub enum Outcome {
     Again(Wake),
     /// The text of the error.
     Error(Vec<u8>),
+    /// A host function panicked, which C has no case of: the request fails.
+    Panic(Vec<u8>),
     Timeout,
     BurstTimeout,
     OutOfMemory,
@@ -789,7 +791,7 @@ impl State {
                     break (End::Again(again), wake);
                 }
                 Resume::Error(error) => {
-                    if exit {
+                    if exit && error.kind != ErrorKind::Panic {
                         break (End::Exit(error.value), wake);
                     }
                     break (
@@ -905,6 +907,12 @@ impl State {
         }
         let text = self.text_of(error.value);
         let mut message = format!("[state-id {}] ", self.id).into_bytes();
+        if error.kind == ErrorKind::Panic {
+            // The frames are gone with the call.
+            message.extend_from_slice(b"runtime error: ");
+            message.extend(text.unwrap_or_default());
+            return Outcome::Panic(message);
+        }
         if error.kind == ErrorKind::Handler {
             // Only the value and the line made of it are read.
             self.lua.report_calls(thread, 2, host);

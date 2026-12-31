@@ -510,3 +510,40 @@ fn a_function_which_allocates_nothing_leaves_no_growing_heap() {
         "{used:?}"
     );
 }
+
+#[test]
+fn a_panic_of_a_host_function_ends_its_coroutine_only() {
+    let mut lua = Lua::new();
+    lua.open_all().unwrap();
+    global_function(&mut lua, "boom", |_| panic!("on purpose"));
+    run(&mut lua, "n = 0 function count() n = n + 1 return n end").unwrap();
+    for source in [
+        "boom()",
+        "return pcall(boom)",
+        "local co = coroutine.wrap(function() local x = 7 kept = function() return x end boom() end) co()",
+        "table.sort({3, 2, 1}, function(a, b) boom() return a < b end)",
+        "return ('x'):gsub('x', function() boom() end)",
+    ] {
+        let thread = thread_of(&mut lua, source);
+        let Resume::Error(e) = lua.resume(thread, &[]) else {
+            panic!("no error: {source}");
+        };
+        assert_eq!(e.kind, ErrorKind::Panic, "{source}");
+        assert_eq!(text(&lua, e.value), "internal error: on purpose");
+        assert!(matches!(lua.resume(thread, &[]), Resume::Error(_)));
+        assert_eq!(
+            run(&mut lua, "return count() > 0"),
+            Ok(vec![Value::Bool(true)])
+        );
+    }
+    // What a closure saw stays, and the state collects and runs as before.
+    assert_eq!(
+        run(&mut lua, "collectgarbage() return kept()"),
+        Ok(vec![Value::Int(7)])
+    );
+    let thread = thread_of(
+        &mut lua,
+        "local t = {3, 2, 1} table.sort(t, function(a, b) return a < b end) return t[1]",
+    );
+    assert_eq!(lua.resume(thread, &[]), Resume::Done(vec![Value::Int(1)]));
+}

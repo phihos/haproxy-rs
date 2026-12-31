@@ -427,7 +427,7 @@ fn run_keyword(
         Ok(data) => data,
         Err(outcome) => {
             match outcome {
-                Outcome::Error(text) => fail(&[&text[..], b"."].concat()),
+                Outcome::Error(text) | Outcome::Panic(text) => fail(&[&text[..], b"."].concat()),
                 Outcome::Timeout => fail(b"execution timeout."),
                 Outcome::BurstTimeout => fail(b"burst timeout."),
                 Outcome::OutOfMemory => fail(b"out of memory error."),

@@ -77,7 +77,7 @@ impl State {
             let what: &[u8] = match error.kind {
                 ErrorKind::Memory => return out_of_memory(),
                 ErrorKind::Handler => b"Lua message handler error: ",
-                ErrorKind::Runtime | ErrorKind::Syntax => b"Lua runtime error: ",
+                ErrorKind::Runtime | ErrorKind::Syntax | ErrorKind::Panic => b"Lua runtime error: ",
             };
             LoadError::Message([what, &self.error_text(&error)].concat())
         })

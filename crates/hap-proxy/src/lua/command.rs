@@ -202,7 +202,7 @@ where
         let wake = match outcome {
             Outcome::Again(wake) => wake,
             Outcome::Done { .. } => break Ok(()),
-            Outcome::Error(text) => {
+            Outcome::Error(text) | Outcome::Panic(text) => {
                 failed(&text);
                 break Ok(());
             }

@@ -86,7 +86,7 @@ pub enum FilterError {
 impl From<Outcome> for FilterError {
     fn from(outcome: Outcome) -> FilterError {
         match outcome {
-            Outcome::Error(text) => FilterError::Error(text),
+            Outcome::Error(text) | Outcome::Panic(text) => FilterError::Error(text),
             Outcome::Timeout => FilterError::Timeout,
             Outcome::BurstTimeout => FilterError::BurstTimeout,
             Outcome::OutOfMemory => FilterError::OutOfMemory,
@@ -230,7 +230,9 @@ impl State {
                 let what: &[u8] = match error.kind {
                     ErrorKind::Memory => return Err(b"out of memory error".to_vec()),
                     ErrorKind::Handler => b"message handler error : ",
-                    ErrorKind::Runtime | ErrorKind::Syntax => b"runtime error : ",
+                    ErrorKind::Runtime | ErrorKind::Syntax | ErrorKind::Panic => {
+                        b"runtime error : "
+                    }
                 };
                 let text = self.text_of(error.value);
                 Err([what, &text.unwrap_or_else(|| b"(null)".to_vec())].concat())

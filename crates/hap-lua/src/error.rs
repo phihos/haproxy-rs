@@ -13,6 +13,8 @@ pub enum ErrorKind {
     Handler,
     /// `LUA_ERRSYNTAX`, from [`crate::Lua::load`].
     Syntax,
+    /// A host function panicked: the coroutine is dead and no `pcall` of the script sees it.
+    Panic,
 }
 
 /// An error raised in Lua. The value is usually the message string; it is valid until the next call into the state.

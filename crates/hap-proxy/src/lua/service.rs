@@ -250,7 +250,9 @@ impl Service for LuaService {
                 Step::Wait(Some(Instant::now() + Duration::from_millis(millis)))
             }
             Outcome::Again(Wake::Event | Wake::Sent) => Step::Wait(None),
-            Outcome::Error(text) => self.fail(stream, &[b": ", &text[..], b"."].concat()),
+            Outcome::Error(text) | Outcome::Panic(text) => {
+                self.fail(stream, &[b": ", &text[..], b"."].concat())
+            }
             Outcome::Timeout => self.fail(stream, b": execution timeout."),
             Outcome::BurstTimeout => self.fail(stream, b": burst timeout."),
             Outcome::OutOfMemory => self.fail(stream, b": out of memory error."),

@@ -1,5 +1,8 @@
 //! Calls, returns, errors and coroutine switches. Nothing here recurses with the depth of the Lua program.
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use super::exec::Protos;
 use super::hooks;
 use super::thread::{
@@ -182,14 +185,56 @@ impl Lua {
         self.switch_to(thread);
         self.root = thread;
         self.thread.c_depth = 1 + self.thread.c_calls;
-        let step = self.enter_thread(args);
-        let outcome = self.run(step, host);
+        // What a panic would leave as the run found it.
+        let (directs, finalizing) = (self.directs, self.finalizing);
+        let pinned = self.pinned.len();
+        // Nothing of the run is looked at after a panic but what is put right below.
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let step = self.enter_thread(args);
+            self.run(step, host)
+        }));
+        let panicked = run.is_err();
+        let outcome = run.unwrap_or_else(|panic| {
+            (self.directs, self.finalizing) = (directs, finalizing);
+            self.pinned.truncate(pinned);
+            self.abandon(thread, panic.as_ref())
+        });
         self.switch_to(home);
         self.root = home;
-        if thread != self.main && home == self.main {
+        if thread != self.main && home == self.main && !panicked {
             self.collect_between_runs(&outcome);
         }
         outcome
+    }
+
+    /// Ends the coroutines a panic has gone through, so that the state serves on: the running one and the one
+    /// which was resumed. Neither is resumed again, and their frames are dropped.
+    fn abandon(&mut self, thread: ThreadRef, panic: &(dyn Any + Send)) -> Resume {
+        let text = panic
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("unknown panic");
+        let message = format!("internal error: {text}");
+        let value = self.new_string(&message).unwrap_or(self.memory_message);
+        for _ in 0..2 {
+            // Closures made before keep what they saw.
+            self.close_upvalues(0);
+            self.thread.frames.clear();
+            self.thread.to_close.clear();
+            self.thread.c_depth = 0;
+            self.thread.c_calls = 0;
+            self.thread.finalizers = 0;
+            self.thread.state = ThreadState::Dead;
+            if self.thread_ref == thread {
+                break;
+            }
+            self.switch_to(thread);
+        }
+        Resume::Error(LuaError {
+            value,
+            kind: ErrorKind::Panic,
+        })
     }
 
     /// What the host's calls have allocated is collected here too: a function which only hands out
