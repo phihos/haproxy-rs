@@ -110,6 +110,14 @@ about two minutes because the reference loops on some lines (below) and each cos
 background. C collects the complaints of one list in a single string that grows while loading goes on, so compare whole
 messages, not first lines.
 
+## `@system-ca`
+
+    python3 -B scripts/system_ca.py <reference haproxy> <ours> [preload]
+
+Every line that takes a CA file under the environment keywords. `-c` shows which directory was asked only where it
+does not exist; whether the certificates of one are trusted takes a server check or a request (`ssl verify required`
+with `sni`, the directory in `SSL_CERT_DIR` holding the CA as `*.pem`).
+
 ## Which messages a batch reached
 
 `messages.py` of catch-up has `reached()`/`unreached()`. Run the instrumented `../upstream/ref-cov` with `GCOV_PREFIX` in a

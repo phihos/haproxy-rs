@@ -349,7 +349,7 @@ pub(crate) fn prepare_peer_tls(
     let env = certificates.env.clone();
     let files = Files {
         system,
-        ca_dir: CA_DIR,
+        ca_dir: env.get(b"SSL_CERT_DIR").unwrap_or(CA_DIR),
         env: &env,
     };
     let mut prefix = Prefix::new(Vec::new());

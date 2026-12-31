@@ -85,6 +85,15 @@ sessions (those of Lua sockets and of the httpclient too) and every asynchronous
 has been handled; `hard-stop-after` shuts the streams. A CLI connection whose client does not close stays until
 `stats timeout` in C (ours does not yet keep it): a driver must close it, or C never ends for a reason of its own.
 
+## How long the old process takes
+
+    quiet.sh unshare -n python3 scripts/endtime.py <haproxy> LABEL [--modes usr1,reload,cli] [--strace]
+
+Milliseconds from the signal to the worker's exit and to the master's line; `cli` also says how often the answer to
+`reload` already holds `Former worker`, which is what `max-reloads` and `bad-global-section` of `scenarios.py` show.
+That answer comes from `_loadstatus`, which looks every 50 ms: the line is in it unless the new worker became ready
+just before a look. Measure optimised builds only: a debug worker takes twice as long to start and more to end.
+
 ## `mcli-debug-mode`
 
 `scenarios.py ... mcli-debug-mode`. The master forwards each command of a line on its own, so no setting of one command

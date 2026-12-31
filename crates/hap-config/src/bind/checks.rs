@@ -422,8 +422,7 @@ pub(crate) fn prepare(
     let env = certificates.env.clone();
     let files = Files {
         system,
-        // Only `@system-ca` asks, and CA files are loaded already.
-        ca_dir: certificates::CA_DIR,
+        ca_dir: env.get(b"SSL_CERT_DIR").unwrap_or(certificates::CA_DIR),
         env: &env,
     };
     if !bind.tls.enabled {
