@@ -1,5 +1,5 @@
 title = "HTTP/2 over TLS: requests of the first second wait 1.5 times as long as in C"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["h2-last-reset"]
 touches = ["crates/hap-net/src/tls", "crates/hap-proxy/src/tls/"]
