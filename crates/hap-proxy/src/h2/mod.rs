@@ -99,12 +99,12 @@ async fn expired(mut sleep: Pin<&mut Sleep>, deadline: Option<Instant>) {
     let Some(at) = deadline else {
         return std::future::pending().await;
     };
-    if sleep.deadline() > at {
+    if sleep.rings_after(at) {
         sleep.as_mut().reset(at);
     }
     loop {
         sleep.as_mut().await;
-        if sleep.deadline() >= at {
+        if !sleep.rings_before(at) {
             return;
         }
         sleep.as_mut().reset(at);

@@ -961,7 +961,7 @@ pub(crate) fn counting<F: Future>(
         std::future::poll_fn(|cx| {
             let done = work.as_mut().poll(cx);
             while let Some(next) = count() {
-                if timer.deadline() != next {
+                if timer.rings_before(next) || timer.rings_after(next) {
                     timer.as_mut().reset(next);
                 }
                 if timer.as_mut().poll(cx).is_pending() {

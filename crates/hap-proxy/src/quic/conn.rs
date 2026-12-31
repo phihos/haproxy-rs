@@ -1381,7 +1381,7 @@ fn arm(alarm: std::pin::Pin<&mut crate::runtime::timer::Sleep>, deadline: Option
     let Some(at) = deadline else {
         return false;
     };
-    if at < alarm.deadline() || alarm.is_elapsed() {
+    if alarm.rings_after(at) || alarm.is_elapsed() {
         alarm.reset(at);
     }
     true

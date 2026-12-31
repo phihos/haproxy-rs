@@ -1,20 +1,20 @@
 //! Every deadline the runtime sleeps to. C adds a length to `now_ms`, the clock
-//! cut to a millisecond, and polls for what is left, so what it waits for may be
-//! up to 1 ms short of the length and is never longer. tokio rounds a deadline
-//! up to the next of its milliseconds: a deadline armed 999,999 ns early comes
-//! out at the millisecond which `now_ms` + length names.
+//! cut to a millisecond, and polls for what is left: what it waits for ends at a
+//! millisecond of its clock, up to 1 ms short of the length and never longer.
+//! tokio rounds a deadline up to the next of its milliseconds, so a deadline is
+//! armed at the last point of a grid of milliseconds at or before it, which is
+//! the one `now_ms` + length names.
+//!
+//! One grid is shared by all: each thread's runtime is built on one of its
+//! points ([`on_the_grid`]), and every clock which counts whole milliseconds
+//! starts on one ([`on_grid`]). A wait which such a clock works out then rings
+//! when that clock says it is over.
 //!
 //! The deadlines themselves stay what they are, so that sums, differences and
 //! what `show sess` and logs print of them are unchanged. A deadline which is
 //! compared with the time, after a wait for it or in place of one, is asked
 //! with [`is_over`]: compared with `Instant::now()` it would not be over yet
 //! when its own timer has rung, and a loop would spin until it is.
-//!
-//! For that to be the millisecond of `now_ms`, one grid of milliseconds is
-//! shared by all: each thread's runtime is built on one of its points
-//! ([`on_the_grid`]), and every clock which counts whole milliseconds starts on
-//! one ([`on_grid`]). A wait which such a clock works out then rings when that
-//! clock says it is over.
 //!
 //! Nothing but this file takes a timer from `tokio::time`; a test sees to it.
 //! C: `tick_add`, `tick_is_expired`, `compute_poll_timeout`
@@ -26,9 +26,6 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::time::{Instant, Timeout};
-
-/// What a deadline is armed early by.
-const CUT: Duration = Duration::from_nanos(999_999);
 
 /// Where the grid of milliseconds begins.
 static GRID: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
@@ -62,11 +59,13 @@ pub(crate) fn on_the_grid<R>(mut build: impl FnMut() -> R) -> R {
     }
 }
 
+/// When the timer of `deadline` is set to ring.
 fn armed(deadline: Instant) -> Instant {
-    deadline.checked_sub(CUT).unwrap_or(deadline)
+    on_grid(deadline.into_std()).into()
 }
 
-/// Whether the timer of `deadline` may have rung (`tick_is_expired`).
+/// Whether `deadline` has come (`tick_is_expired`): the millisecond of the grid
+/// which it falls into has begun.
 pub(crate) fn is_over(deadline: Instant) -> bool {
     Instant::now() >= armed(deadline)
 }
@@ -81,9 +80,14 @@ pin_project_lite::pin_project! {
 }
 
 impl Sleep {
-    pub(crate) fn deadline(&self) -> Instant {
-        let armed = self.inner.deadline();
-        armed.checked_add(CUT).unwrap_or(armed)
+    /// Whether it is set to ring later than a timer of `deadline` would.
+    pub(crate) fn rings_after(&self, deadline: Instant) -> bool {
+        self.inner.deadline() > armed(deadline)
+    }
+
+    /// Whether it is set to ring sooner than a timer of `deadline` would.
+    pub(crate) fn rings_before(&self, deadline: Instant) -> bool {
+        self.inner.deadline() < armed(deadline)
     }
 
     pub(crate) fn is_elapsed(&self) -> bool {
@@ -135,11 +139,13 @@ mod tests {
     use super::*;
 
     fn run(test: impl Future<Output = ()>) {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .expect("a runtime")
-            .block_on(test);
+        on_the_grid(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("a runtime")
+        })
+        .block_on(test);
     }
 
     #[test]
@@ -177,35 +183,33 @@ mod tests {
 
     #[test]
     fn a_clock_on_the_grid_agrees_with_the_timer() {
-        let runtime = on_the_grid(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-                .expect("a runtime")
-        });
-        let epoch = on_grid(std::time::Instant::now());
-        let ms = || epoch.elapsed().as_millis();
-        runtime.block_on(async {
-            let mut early = 0;
-            for _ in 0..40 {
+        run(async {
+            let epoch = on_grid(std::time::Instant::now());
+            let ms = || epoch.elapsed().as_millis();
+            for turn in 0..40 {
                 let due = ms() + 2;
+                let deadline = Instant::now() + Duration::from_micros(1100 + turn * 41);
+                let other = Instant::now() + Duration::from_millis(2);
                 sleep(Duration::from_millis(2)).await;
-                early += u32::from(ms() < due);
+                assert!(ms() >= due, "{turn}");
+                // Over when its timer has rung, and not before.
+                sleep_until(deadline).await;
+                assert!(is_over(deadline) && is_over(other));
                 std::thread::sleep(Duration::from_micros(170));
             }
-            // None, unless the machine was slow while the runtime was made.
-            assert!(early == 0, "{early}");
         });
     }
 
     #[test]
-    fn a_deadline_keeps_its_value() {
+    fn a_deadline_stands_for_its_millisecond() {
         run(async {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let point = Instant::from(on_grid(std::time::Instant::now())) + Duration::from_secs(5);
+            let deadline = point + Duration::from_micros(700);
             let mut timer = std::pin::pin!(sleep_until(deadline));
-            assert_eq!(timer.deadline(), deadline);
-            timer.as_mut().reset(deadline + CUT);
-            assert_eq!(timer.deadline(), deadline + CUT);
+            assert!(!timer.rings_after(point) && !timer.rings_before(point));
+            assert!(timer.rings_before(deadline + Duration::from_millis(1)));
+            timer.as_mut().reset(deadline + Duration::from_millis(1));
+            assert!(timer.rings_after(deadline));
             assert!(!is_over(deadline));
         });
     }
@@ -213,7 +217,7 @@ mod tests {
     #[test]
     fn what_is_over_already_waits_for_nothing() {
         run(async {
-            let past = Instant::now();
+            let past = Instant::now() - Duration::from_millis(1);
             assert!(is_over(past));
             sleep_until(past).await;
             assert!(timeout_at(past, std::future::ready(1)).await.is_ok());
