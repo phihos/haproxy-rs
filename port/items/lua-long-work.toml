@@ -2,7 +2,7 @@ title = "Long work in one Lua call or collection ends the process"
 status = "ready"
 priority = 11
 depends_on = ["lua-args-last", "table-insert"]
-touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/watchdog"]
+touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/watchdog"]
 subsystems = []
 upstream = ["src/hlua.c: hlua_timer_check(), hlua_hook()", "src/wdt.c", "src/debug.c"]
 vtc = []
@@ -11,5 +11,7 @@ Found by table-insert: with `nbthread 1`, a Lua action which calls `stktable:dum
 1. Find out which part takes too long: the walk, the building of the tables, or the collection of the garbage of the calls before (gc.rs: is a cycle done in one piece, or its sweep, when the heap is some hundred MB?).
 2. A script may be ended by its limits as in C; the process has to go on. The collector works in steps bounded by what has been allocated, so that no step takes longer than about a millisecond with a large heap: measure the longest pause of light requests beside a script which keeps 1M small tables and makes garbage, with `yield_latency.py`'s method.
 3. The same for the end of a stream whose state holds that much, and for `gsub`, `sort` and `table.concat` of 10 MB (lua-calls: the debug build was ended by the watchdog, C only warned).
+4. Left by lua-args-last: `txn.f:resp_ver()` and `capture_res_ver` in a request rule ("15.15" and "HTTP/1.15" in C, nil in ours; `fetch_calls.py` seed 70707), `dst_conn` (C 1, ours 2), `fs_debug_str(24)` (`conn.flg`). Look at which value the C code has there before the response is known. And with `tune.vars.proc-max-size` reached, C's check of a variable argument fails where ours only declines to declare the variable.
+5. Cost, only what comes cheap: `ParseEnv` built and dropped for each keyword with a check (200 instructions), methods of a txn which lock the state to find their class (137 against 53), `VarScopes::put` (261 against 113), SipHash in the pattern index (200 of `map:lookup`; every map and ACL lookup of a configuration has it too: `rules_cost.py`).
 Limits as in lua-calls: no row of speed.py more than 2% above what it was in instructions, no `unsafe`.
 """
