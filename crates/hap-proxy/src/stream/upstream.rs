@@ -1,6 +1,7 @@
 //! The server's side of an exchange, whichever protocol it speaks: where the
 //! request is written to and where the response is read from.
 
+use crate::h1::split::{ReadHalf, WriteHalf};
 use crate::h1::Glitched;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -9,7 +10,6 @@ use crate::runtime::timer::timeout_at;
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, Snapshot};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
-use tokio::io::{ReadHalf, WriteHalf};
 use tokio::time::Instant;
 
 use crate::h1::{Exchange, ReadError, Reader, Writer, announced};

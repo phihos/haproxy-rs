@@ -1033,7 +1033,7 @@ fn http1(
     transport.set_meter(Some(H1Connection::new(
         &shared.states[session.frontend].h1_front,
     )));
-    let (read, writer) = tokio::io::split(transport);
+    let (read, writer) = crate::h1::split::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
         writer,

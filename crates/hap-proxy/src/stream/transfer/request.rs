@@ -1,5 +1,6 @@
 //! Sending the request and its body, and reading it from the client.
 
+use crate::h1::split::WriteHalf;
 use super::Signal;
 use crate::filters::{Filters, Step};
 use crate::h1::spare;
@@ -23,7 +24,7 @@ use std::cell::RefCell;
 use std::future::{Future, poll_fn};
 use std::task::Poll;
 use std::time::Duration;
-use tokio::io::{AsyncWriteExt, WriteHalf};
+use tokio::io::AsyncWriteExt;
 use tokio::task::yield_now;
 
 use super::{Progress, UploadError, rest_of_chunk};

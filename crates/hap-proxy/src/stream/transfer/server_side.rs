@@ -1,5 +1,6 @@
 //! The server's side of one exchange: its connection, or its stream of one.
 
+use crate::h1::split::{ReadHalf, WriteHalf};
 use super::connect::Upstream;
 use crate::h1::Glitched;
 use crate::h1::{Reader, Want, Writer};
@@ -16,7 +17,7 @@ use hap_http::h1::Parser;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
 use hap_net::Transport;
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::AsyncWriteExt;
 
 /// The server's side of one exchange.
 pub(super) enum Server {
@@ -61,7 +62,7 @@ impl Server {
                 // Only a request whose end is not there yet is ever held back: the others
                 // are spared the flag.
                 let more = (!stream.request.eom()).then(|| transport.more_flag());
-                let (read, writer) = tokio::io::split(*transport);
+                let (read, writer) = crate::h1::split::split(*transport);
                 let mut request_writer = Writer::new(false);
                 request_writer.drop_trailers = drop_trailers;
                 request_writer.more = more;

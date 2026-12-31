@@ -2,6 +2,7 @@
 //! as tunnel blocks of messages. `mode tcp` streams have no messages and use
 //! [`crate::tcp::pipe`].
 
+use crate::h1::split::{ReadHalf, WriteHalf};
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use hap_http::h1::Parser;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_net::{Probe, SpliceHandle, Transport};
 use hap_sample::Direction;
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 

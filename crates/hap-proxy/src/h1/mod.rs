@@ -6,6 +6,7 @@ mod front;
 mod h1s;
 pub(crate) mod reader;
 pub(crate) mod spare;
+pub(crate) mod split;
 #[cfg(test)]
 mod tests;
 

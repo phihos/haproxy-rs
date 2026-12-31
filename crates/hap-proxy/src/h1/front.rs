@@ -1,6 +1,7 @@
 //! The client side of HTTP/1: a connection, and for each request a parser and
 //! the connection mode.
 
+use crate::h1::split::{ReadHalf, WriteHalf};
 use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io::{self, ErrorKind};
@@ -16,7 +17,7 @@ use hap_http::h1::{Hardening, MsgFlags, Options, ParseError, Parser};
 use hap_http::message::BLOCK_OVERHEAD;
 use hap_http::message::Message;
 use hap_net::{HangUp, SpliceHandle, Transport};
-use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::{
     Exchange, GlitchLimit, Glitched, H1s, ReadError, Reader, Want, WriteError, Writer, announced,
