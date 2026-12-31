@@ -198,10 +198,12 @@ impl Server {
             let ended = reader.ended;
             let mut transport = reader.into_inner().unsplit(writer);
             // Its end may have come behind the response (`term_events`).
-            let reset = reset && !ended && !transport.note_waiting_end();
-            if reset {
-                transport.set_linger_risk(true);
-            } else {
+            let ended = ended || reset && transport.note_waiting_end();
+            if reset || ended {
+                transport.set_linger_risk(!ended);
+            }
+            if !reset && !ended || ended && transport.is_tls() {
+                // Without TLS C does no `shutdown` once it has read the end.
                 let _ = transport.shutdown().await;
             }
             stream.parting = Some(Parting::new(counted, transport, lease));

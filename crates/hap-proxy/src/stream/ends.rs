@@ -911,8 +911,12 @@ fn conclude_tcp(
     // The queue's time is none of the stream's (`timeout queue`); a client
     // which has ended by then is told as one which ends now.
     let queued = cause == b's' && state == b'Q';
-    let unreached = matches!(&outline.termination, b"SC" | b"sC") || queued && !eos && !reset;
-    let timeout = matches!(cause, b'c' | b's') && outline.termination != *b"sC" && !queued;
+    // An attempt which failed: a client which had ended is still told as one.
+    let failed = matches!(&outline.termination, b"SC" | b"sC");
+    let unreached = (failed || queued && !reset) && !eos;
+    // `CC`: the connection was being made.
+    let established = connected && state != b'C';
+    let timeout = matches!(cause, b'c' | b's') && !failed && !queued;
     let mut stream = |server: bool, event: u8| ends.stream.report(Place::Stream, server, event);
     let mut client_mux = TermLog::default();
     let mut server_mux = TermLog::default();
@@ -959,7 +963,7 @@ fn conclude_tcp(
         stream(server, event::SHUTR);
         stream(!server, event::SHUTW);
         // A server which was never there ends nothing.
-        if connected {
+        if established && !failed && !queued {
             stream(!server, event::SHUTR);
         }
         stream(server, event::SHUTW);
@@ -970,9 +974,13 @@ fn conclude_tcp(
         };
         first.report(Place::Mux, server, event::SHUTR);
         first.report(Place::Mux, server, event::SHUTW);
-        second.report(Place::Mux, !server, event::SHUTW);
-        second.report(Place::Mux, !server, event::SHUTR);
-        second.report(Place::Mux, !server, event::SHUTW);
+        if connected || server {
+            second.report(Place::Mux, !server, event::SHUTW);
+        }
+        if established {
+            second.report(Place::Mux, !server, event::SHUTR);
+            second.report(Place::Mux, !server, event::SHUTW);
+        }
         if eos && server_eos {
             ends.swapped = Some(!server);
         }
@@ -1074,6 +1082,37 @@ mod tests {
             ends.server_endpoint,
         ];
         assert_eq!(logs.map(written), ["m1", "e1", "S2s1", "E2E1"]);
+    }
+
+    #[test]
+    fn tcp_streams_which_never_reached_a_server_or_ended_by_halves() {
+        let ran = |termination: &[u8; 2], eos, connected| {
+            let outline = Outline {
+                termination: *termination,
+                closes: true,
+                request_complete: false,
+                response_rule: false,
+                close_delimited: false,
+                tcp: true,
+                multiplexed: false,
+                client_reset: false,
+                client_failed: false,
+                client_refused: false,
+                client_quic: false,
+                upgraded: None,
+                server_first: false,
+            };
+            let mut ends = Ends::default();
+            conclude_tcp(&mut ends, &outline, (eos, false), (false, false), connected);
+            [written(ends.client_mux), written(ends.stream)]
+        };
+        // The queue's time, with the client gone and with it there.
+        assert_eq!(ran(b"sQ", true, false), ["m2m1", "s2S1s1"]);
+        assert_eq!(ran(b"sQ", false, false), ["m1", "S1s1"]);
+        assert_eq!(ran(b"cQ", false, false), ["m1", "s7S1s1"]);
+        // The client ends, and the server is silent.
+        assert_eq!(ran(b"sD", true, true), ["m2m1", "s2S1S7s1"]);
+        assert_eq!(ran(b"sD", false, true), ["m1", "s7S7S1s1"]);
     }
 
     #[test]
