@@ -1187,10 +1187,18 @@ between two runs of one binary: compare two runs of C first.
 - Tail latency of HTTP/2, TLS or clear, at a chosen rate and number of streams: `scripts/h2latency.py C=REF base=A new=B`
   under quiet.sh (`--max` first, to choose the rates). Read `all` and `later` apart: a p999 over every request of a
   short run is that of the first second, where the handshakes of all connections are made while requests wait.
-- The order in which requests which are there at once are answered: `scripts/burst.py C=REF old=A new=B [--proto clear|tls|h1|h1tls]`
-  stops the proxy, writes every connection's requests and lets it go on, so neither handshakes nor a load generator's timers
-  decide what arrives together (`first` and `last` answer of a burst: a proxy which works each step off for all requests
-  has `first` close to `last`). `--strace DIR`, then `scripts/burstorder.py DIR/LABEL.PROTO.strace` shows the reads and
+- Latency when many connections send at the same instant: `scripts/burst.py C=REF old=A old2=A new=B --proto h1,h1tls,clear,tls
+  --conns 1,10,40,200 --threads 1,4` (p50, p99, first and last answer of a burst, CPU a request; `--return` for answers
+  without a server). It stops the proxy, writes every connection's requests and lets it go on, so neither handshakes nor a
+  load generator's timers decide what arrives together (a proxy which works each step off for all requests has `first`
+  close to `last`). `--client-cost` says what the Python client adds itself: 1 ms for 200 HTTP/1 answers, 2 ms over TLS,
+  beside the proxy on another CPU, a fifth or less of what a proxy takes. `old` twice gives the spread.
+  Believe a `last` or a p99 only at a low load (`uptime`): at load 10 on 4 CPUs one build showed 3 ms for a burst which
+  takes 1.2 at load 3, at the same CPU a request. Before reading a gap as order or waiting, set `last` beside connections
+  times `cpu`, and count the calls of one burst in a `--strace` (and once with the `trace=` filter taken out, for
+  `epoll_ctl`, `futex` and `connect`): in December 2026 both proxies made the same reads, writes and `epoll_wait` calls
+  but one look at the kept server connection (HTTP/2 client), and the gap was CPU.
+  `--strace DIR`, then `scripts/burstorder.py DIR/LABEL.PROTO.strace` shows the reads and
   writes of one burst round by round. Read `cpu` first: a burst's `p50` follows it, and `user`/`sys` say whether it is
   writes or our own work. What was tried against the order and did not pay is in the history of item burst-latency.
   Temporary environment switches in one `--profile quick` build, each behind a wrapper script named `haproxy`
