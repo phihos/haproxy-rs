@@ -1,5 +1,5 @@
 title = "Deleting duplicate keys and generations of maps and ACLs as upstream does now"
-status = "active"
+status = "done"
 priority = 5
 depends_on = []
 touches = ["crates/hap-sample/src/pattern/", "crates/hap-lua/src/api/patref.rs", "crates/hap-proxy/src/cli/patterns.rs"]
