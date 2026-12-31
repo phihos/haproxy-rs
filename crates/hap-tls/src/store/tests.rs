@@ -763,6 +763,16 @@ fn ca_payloads_keep_the_order_of_their_objects() {
 }
 
 #[test]
+fn a_certificate_comes_before_the_list_of_its_entry() {
+    let mut file = CaFile::new(CaKind::Certificates);
+    assert!(file.add_payload(&[CRL, CA].concat()));
+    assert_eq!(
+        file.objects,
+        [CaObject::Certificate(0), CaObject::RevocationList(0)]
+    );
+}
+
+#[test]
 fn keys_are_written_as_pkcs8() {
     let mut phrases = Vec::new();
     for key in [LEAF_KEY, RSA_KEY, include_bytes!("testdata/ed.key")] {

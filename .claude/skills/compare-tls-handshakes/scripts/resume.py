@@ -65,11 +65,14 @@ def ca_files(d):
     write("ca-ri.crt", read("root.crt") + read("inter.crt"))
     write("ca-ir.crt", read("inter.crt") + read("root.crt"))
     write("ca-riri.crt", read("root.crt") + read("inter.crt") + read("root.crt") + read("inter.crt"))
+    # One which is there twice side by side counts once, behind another subject again.
+    write("ca-rrii.crt", read("root.crt") * 2 + read("inter.crt") * 2)
+    write("ca-rir.crt", read("root.crt") + read("inter.crt") + read("root.crt"))
 
 
 # Lines compared with each other alone, under the group they are in.
 PARTS = {
-    "store": ["ri", "ir", "riri", "r-i", "i-r"],
+    "store": ["ri", "ir", "riri", "rrii", "rir", "r-i", "i-r"],
 }
 
 
@@ -113,6 +116,8 @@ VARIANTS = {
     "ri": "crt {d}/ab.pem ca-file {d}/ca-ri.crt verify required",
     "ir": "crt {d}/ab.pem ca-file {d}/ca-ir.crt verify required",
     "riri": "crt {d}/ab.pem ca-file {d}/ca-riri.crt verify required",
+    "rrii": "crt {d}/ab.pem ca-file {d}/ca-rrii.crt verify required",
+    "rir": "crt {d}/ab.pem ca-file {d}/ca-rir.crt verify required",
     "r-i": "crt {d}/ab.pem ca-file {d}/ca.crt ca-verify-file {d}/inter.crt verify required",
     "i-r": "crt {d}/ab.pem ca-file {d}/inter.crt ca-verify-file {d}/ca.crt verify required",
 }

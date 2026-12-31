@@ -26,7 +26,7 @@ pub struct CaFile {
     pub certificates: Vec<Certificate>,
     /// Revocation lists, DER.
     pub revocation_lists: Vec<Vec<u8>>,
-    /// Both of them in the order they came, as OpenSSL numbers them.
+    /// Both of them in the order of OpenSSL's store, which numbers them.
     pub objects: Vec<CaObject>,
 }
 
@@ -68,6 +68,25 @@ impl CaFile {
             Ok(()) => true,
             Err("no certificate or crl found") => has_key(payload),
             Err(_) => false,
+        }
+    }
+
+    /// Adds what one `X509_INFO` holds: the certificate before the list,
+    /// whichever came first.
+    fn take(&mut self, entry: Entry, held: &mut Held) {
+        if let Some(certificate) = entry.certificate
+            && held.certificate(&certificate)
+        {
+            self.objects
+                .push(CaObject::Certificate(self.certificates.len()));
+            self.certificates.push(certificate);
+        }
+        if let Some(list) = entry.list
+            && held.list(&list)
+        {
+            self.objects
+                .push(CaObject::RevocationList(self.revocation_lists.len()));
+            self.revocation_lists.push(list);
         }
     }
 
@@ -149,8 +168,9 @@ impl CaFile {
         if certificates.is_empty() && lists.is_empty() {
             return Err("no certificate or crl found");
         }
-        // OpenSSL keeps the order of the file, certificates and lists mixed,
-        // and not every object which is there already.
+        // OpenSSL adds them as `PEM_X509_INFO_read_bio()` groups them: a new
+        // entry begins with a block of a kind which the current one has. Not
+        // every object which is there already is added again.
         let mut held = Held::default();
         for object in &self.objects {
             match *object {
@@ -164,33 +184,41 @@ impl CaFile {
         }
         let mut reader = Reader::new(content);
         let (mut certificates, mut lists) = (certificates.into_iter(), lists.into_iter());
+        let mut entry = Entry::default();
         while let Ok(block) = reader.next_block() {
             match block.name.as_slice() {
                 b"CERTIFICATE" | b"X509 CERTIFICATE" | b"TRUSTED CERTIFICATE" => {
-                    let Some(certificate) = certificates.next() else {
-                        continue;
-                    };
-                    if held.certificate(&certificate) {
-                        self.objects
-                            .push(CaObject::Certificate(self.certificates.len()));
-                        self.certificates.push(certificate);
+                    if entry.certificate.is_some() {
+                        self.take(std::mem::take(&mut entry), &mut held);
                     }
+                    entry.certificate = certificates.next();
                 }
                 b"X509 CRL" => {
-                    let Some(list) = lists.next() else {
-                        continue;
-                    };
-                    if held.list(&list) {
-                        self.objects
-                            .push(CaObject::RevocationList(self.revocation_lists.len()));
-                        self.revocation_lists.push(list);
+                    if entry.list.is_some() {
+                        self.take(std::mem::take(&mut entry), &mut held);
                     }
+                    entry.list = lists.next();
+                }
+                name if name.windows(11).any(|w| w == b"PRIVATE KEY") => {
+                    if entry.key {
+                        self.take(std::mem::take(&mut entry), &mut held);
+                    }
+                    entry.key = true;
                 }
                 _ => {}
             }
         }
+        self.take(entry, &mut held);
         Ok(())
     }
+}
+
+/// One `X509_INFO`.
+#[derive(Default)]
+struct Entry {
+    certificate: Option<Certificate>,
+    list: Option<Vec<u8>>,
+    key: bool,
 }
 
 /// Whether there is a key block, which `PEM_X509_INFO_read_bio()` counts.
