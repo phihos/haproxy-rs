@@ -1,5 +1,5 @@
 title = "When an old worker ends after a reload, and SSL_CERT_DIR in the rest of the configuration"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["env-last"]
 touches = ["crates/haproxy/src/", "crates/hap-config/src/proxy/server/validate.rs", "crates/hap-config/src/bind/checks.rs"]
