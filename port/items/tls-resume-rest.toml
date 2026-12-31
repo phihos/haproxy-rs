@@ -1,0 +1,16 @@
+title = "TLS sessions: lines with and without allow-0rtt, and what the context of a session is made of"
+status = "ready"
+priority = 14
+depends_on = ["tls-resume-name"]
+touches = ["crates/hap-tls/src/server/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_set_session_id_context(), ssl_ctx_hash_X509(), ssl_ctx_hash_store()"]
+vtc = []
+details = """
+Left by tls-resume-name, whose `resume.py` (compare-tls-handshakes) has the cases.
+1. Lines with and without `allow-0rtt` which share a `tls-ticket-keys` file: C resumes from one to the other (stateless tickets on both), ours keeps the sessions of early lines in the cache and makes a full handshake (`resume.py REF OURS random 777 1200`: `keys twin:a.test>earlytwin:x.example.com`, `keys alpn:c.test>earlytwin:g1.gen`; matrix: `... keys early`, 6 cases).
+2. The context of a session: `context_id()` in server/mod.rs hashes the whole certificates; C hashes what `ssl_ctx_hash_X509()` hashes, for the certificate and those of the store. Hash the same.
+3. `own earlytwin:192.0.2.1>reqverifyfile:c.test early`: a line which asks for a certificate is offered early data and gets none: s_client says "Early data was rejected alert 116" with ours and "was not sent" with C. Chance, or does C close elsewhere?
+4. Trace lines (`searched()`) say the server name as rustls has it, without its trailing dot and never an address.
+Only what `resume.py` marks `!!` is forbidden: a session taken up by ours alone.
+"""
