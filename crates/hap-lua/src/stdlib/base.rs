@@ -551,9 +551,16 @@ fn collectgarbage(lua: &mut Lua) -> Outcome {
             give(lua, Value::Bool(running))
         }
         // The collector has no parameters to tune; report the defaults.
-        b"setpause" => give(lua, Value::Int(200)),
-        b"setstepmul" => give(lua, Value::Int(100)),
+        b"setpause" | b"setstepmul" => {
+            lua.opt_integer(2, 0)?;
+            let default = if option == b"setpause" { 200 } else { 100 };
+            give(lua, Value::Int(default))
+        }
         b"incremental" | b"generational" => {
+            let last = if option == b"incremental" { 4 } else { 3 };
+            for n in 2..=last {
+                lua.opt_integer(n, 0)?;
+            }
             let mode = lua.new_string("incremental")?;
             give(lua, mode)
         }

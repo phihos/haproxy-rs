@@ -130,3 +130,9 @@ for _, a in ipairs{7, -7, 7.0, -7.0} do
   end
 end
 print(1 % math, pcall)
+--- collectgarbage takes numbers behind the options which set something
+for _, a in ipairs({{"step", "x"}, {"step", 1.5}, {"setpause", "x"}, {"setstepmul", {}}, {"incremental", {}},
+    {"incremental", 1, 2, "x"}, {"generational", 1, "x"}, {"count", "x"}}) do
+  print(a[1], (pcall(function() collectgarbage(table.unpack(a)) end)))
+  print(select(2, pcall(function() collectgarbage(table.unpack(a)) end)))
+end
