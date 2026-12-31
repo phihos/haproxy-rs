@@ -1,5 +1,5 @@
 title = "Ends which the log and term_events still tell otherwise: uploads cut by the server's answer, early resets in mode tcp, FastCGI"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["server-ends-last", "send-together"]
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
