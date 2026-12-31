@@ -3,7 +3,8 @@
 
     bodies_load.py BINARY SECONDS
 
-`tune.disable-fast-forward`, so that bodies between HTTP/1 connections go through the message and its writer too.
+`tune.disable-fast-forward`, so that bodies between HTTP/1 connections go through the message and its writer too;
+with `FORWARD=1` in the environment they are read straight from one connection into what the other sends.
 curl over HTTP/1 and HTTP/2 uploads to and downloads from an HTTP/1 server, with `content-length` and chunked."""
 import hashlib, os, random, socket, subprocess, sys, tempfile, threading, time, resource
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
 binary, seconds = os.path.abspath(sys.argv[1]), float(sys.argv[2])
 BODY = os.urandom(3 << 20)
+FORWARD = "" if os.environ.get("FORWARD") else "tune.disable-fast-forward"
 SIZES = [0, 1, 4095, 4096, 4097, 15000, 16336, 16384, 65536, 1 << 20, 3 << 20]
 
 
@@ -70,7 +72,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 h1, h2 = free(), free()
 work = tempfile.mkdtemp(prefix="bodies-")
 open(work + "/c.cfg", "w").write(
-    "global\n  nbthread 2\n  tune.disable-fast-forward\ndefaults\n  mode http\n  timeout client 30s\n"
+    f"global\n  nbthread 2\n  {FORWARD}\ndefaults\n  mode http\n  timeout client 30s\n"
     "  timeout server 30s\n  timeout connect 5s\nlisten li\n  bind 127.0.0.1:%d\n  bind 127.0.0.1:%d proto h2\n"
     "  server s 127.0.0.1:%d\n" % (h1, h2, server.server_address[1]))
 for size in SIZES:

@@ -1024,7 +1024,8 @@ impl Response for H1Response<'_> {
             if self.buffer.capacity() == 0 {
                 self.buffer = spare::take(spare::Use::Head);
             }
-            if !std::mem::take(&mut self.lent) {
+            let lent = std::mem::take(&mut self.lent);
+            if !lent {
                 self.buffer.clear();
             }
             self.note_stop();
@@ -1062,6 +1063,11 @@ impl Response for H1Response<'_> {
             let sent = write_out(self.io, &mut self.buffer, inactivity).await;
             if let Some(more) = self.more {
                 more.store(false, Ordering::Relaxed);
+            }
+            // Between the pieces of a body the server may take long: C's buffer is released
+            // once it has been sent.
+            if lent || self.buffer.is_empty() {
+                spare::give(spare::Use::Head, std::mem::take(&mut self.buffer));
             }
             sent.map_err(send_error)?;
             written.map_err(|error| match error {
