@@ -1,0 +1,19 @@
+title = "CPU of a FastCGI request"
+status = "ready"
+priority = 10
+depends_on = []
+touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-http/src/fcgi/"]
+subsystems = []
+upstream = ["src/mux_fcgi.c: fcgi_strm_send_params(), fcgi_strm_send_stdin(), fcgi_strm_handle_stdout(), fcgi_process_demux(), fcgi_send(), fcgi_recv(), fcgi_io_cb()", "src/fcgi.c: fcgi_encode_param()"]
+vtc = []
+details = """
+Measured 31 December with the shipped build (pgo, ae06bee) and C in turns, `performance.py` of compare-fastcgi, one thread, load 3.5 to 18; CPU us a request, C and ours:
+kept, 1 kB, 40 clients 24 and 31; 400 clients 32 and 57; 1 MB, 40 clients 817 and 990; 400 clients 1123 and 1403.
+no keep-conn, 1 kB, 40 clients 48 and 67; 400 clients 69 and 106; 1 MB 913 and 1060; 1063 and 1380.
+client closes, 1 kB 71 and 84; 71 and 94; 1 MB 950 and 1117; 1267 and 1620.
+Latency (p50 us) kept 1 kB 40 clients 2293 and 2961, 400 clients 25588 and 39773.
+1. The proof first: instructions and system calls a request beside C's, and the same request over plain HTTP/1 to a server in both, so that what is FastCGI's own stands alone. Why does the cost of ours nearly double from 40 to 400 clients (57 against 31) while C's grows by a third? Candidates: a task of its own for each application connection and the wake-ups between it and the stream (task.rs, handle.rs); a buffer for each connection which leaves the cache; reads of few bytes; a send for each record.
+2. The largest shares, one after the other, each with its gain stated before it is built. C runs the application's connection in one tasklet and wakes the stream directly.
+3. 1 MB answers: how many bytes a read takes in and how often the data is copied, beside C's (records of up to 65535 bytes, zero-copy swaps of whole buffers, `fcgi_strm_handle_stdout`).
+4. Memory for each application connection, idle and busy, beside C's.
+"""
