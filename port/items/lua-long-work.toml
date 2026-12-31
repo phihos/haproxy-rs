@@ -1,5 +1,5 @@
 title = "Long work in one Lua call or collection ends the process"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["lua-args-last", "table-insert"]
 touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/watchdog"]
