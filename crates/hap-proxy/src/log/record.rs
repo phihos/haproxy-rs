@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use hap_http::message::{BLOCK_OVERHEAD, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_sample::logformat::LogAddress;
 
 use crate::server::Failure;
@@ -13,6 +13,8 @@ use crate::session::Session;
 pub(crate) fn payload(message: &Message) -> u64 {
     message
         .blocks()
+        // It only tells the writer that a message is torn (`filters::torn_trailers`).
+        .filter(|b| !matches!(b, Block::Trailer(f) if f.name.as_slice() == b":"))
         .map(|b| (b.size() - BLOCK_OVERHEAD) as u64)
         .sum()
 }
