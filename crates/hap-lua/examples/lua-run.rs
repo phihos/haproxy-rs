@@ -23,6 +23,40 @@ fn say(text: &[u8]) {
     let _ = out.write_all(text);
 }
 
+/// `LUA_RUN_SLICE=N`: preempted every `N` instructions as haproxy does, printing the global `p`
+/// after each time (`scripts/slices.py` of compare-with-liblua).
+fn slices(lua: &mut Lua, source: &[u8], count: u64) -> Result<(), LuaError> {
+    let function = lua.load(source, b"=case")?;
+    let thread = lua.create_thread(function)?;
+    lua.create_ref(Value::Thread(thread))?;
+    for _ in 0..2000 {
+        lua.set_hook(count, |yieldable| {
+            if yieldable {
+                Hook::Yield
+            } else {
+                Hook::Continue
+            }
+        });
+        let status = match lua.resume(thread, &[]) {
+            Resume::Preempted => {
+                let globals = lua.globals();
+                let p = lua.get_field(globals, "p")?;
+                let p = lua.to_number(p).unwrap_or(Value::Int(0));
+                if let Value::Int(p) = p {
+                    say(format!("{p}\n").as_bytes());
+                }
+                continue;
+            }
+            Resume::Done(_) => 0,
+            Resume::Yielded(_) => 1,
+            Resume::Error(_) => 2,
+        };
+        say(format!("end {status}\n").as_bytes());
+        break;
+    }
+    Ok(())
+}
+
 fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
         eprintln!("usage: lua-run FILE [LIMIT]");
@@ -45,6 +79,15 @@ fn main() {
     }
     let limit = std::env::args().nth(2).and_then(|l| l.parse().ok());
     lua.set_memory_limit(limit.unwrap_or(256 << 20));
+    if let Some(count) = std::env::var("LUA_RUN_SLICE")
+        .ok()
+        .and_then(|n| n.parse().ok())
+    {
+        if let Err(e) = slices(&mut lua, &source, count) {
+            say(&message(&lua, e));
+        }
+        return;
+    }
     // Stop scripts that loop.
     let mut left = 2000;
     lua.set_hook(100_000, move |_| {

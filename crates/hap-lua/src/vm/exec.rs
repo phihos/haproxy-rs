@@ -39,6 +39,15 @@ impl Protos {
     }
 }
 
+/// Whether the instruction at `pc` is the `return` which the compiler puts behind a tail call.
+fn follows_tail_call(code: &[Op], pc: usize) -> bool {
+    matches!(code.get(pc), Some(Op::Return { .. }))
+        && matches!(
+            pc.checked_sub(1).and_then(|before| code.get(before)),
+            Some(Op::TailCall { .. })
+        )
+}
+
 /// What a `for` loop does with its limit.
 enum Limit {
     Skip,
@@ -58,8 +67,17 @@ impl Lua {
     #[inline]
     fn uncount(&mut self) {
         if self.untrapped.is_none() {
-            self.countdown += 1;
+            self.countdown = self.countdown.wrapping_add(1);
         }
+    }
+
+    /// Whether the instruction about to run is the return after a tail call of a function of the
+    /// library, which C does not fetch: the host's hook is not due there, but in the caller.
+    fn returns_at_once(&mut self, code: &[Op]) -> bool {
+        self.untrapped.is_none()
+            && self
+                .lua_frame()
+                .is_some_and(|frame| follows_tail_call(code, frame.pc))
     }
 
     /// The count has run out in the frame at which the host's hook last yielded: it starts again, and
@@ -69,11 +87,46 @@ impl Lua {
         if !here.is_some_and(|frame| std::mem::take(&mut frame.hook_yielded)) {
             return false;
         }
-        self.countdown = match self.soon {
-            Some(_) => 1,
-            None => self.hook.as_ref().map_or(u64::MAX, |(count, _)| *count),
+        self.countdown = match self.hook.as_ref() {
+            _ if self.soon.is_some() || self.short_count => 1,
+            Some((count, _)) => *count,
+            None => u64::MAX,
         };
         true
+    }
+
+    /// The count has run out before the trapped return came: the hook finds its mask for returns still
+    /// set, and only shortens the count to one instruction.
+    fn trapped_count(&mut self) -> bool {
+        if !std::mem::take(&mut self.return_trap) {
+            return false;
+        }
+        self.short_count = true;
+        self.countdown = 1;
+        true
+    }
+
+    /// Counts for the host's hook the second instruction C has for arithmetic which calls a
+    /// metamethod or converts a string. `true` when the hook is due before it: the instruction at
+    /// `pc` then runs again, after the hook, without counting it twice.
+    fn count_second(&mut self, pc: usize) -> bool {
+        if self.untrapped.is_some() {
+            return false;
+        }
+        let due = self.countdown == 0;
+        let Some(frame) = self.lua_frame() else {
+            return false;
+        };
+        if std::mem::take(&mut frame.second_counted) {
+            return false;
+        }
+        if due {
+            frame.second_counted = true;
+            frame.pc = pc;
+        } else {
+            self.countdown -= 1;
+        }
+        due
     }
 
     pub(crate) fn skip_instruction(&mut self) {
@@ -369,6 +422,7 @@ impl Lua {
                 varargs: 0,
                 hook_pc: 0,
                 hook_yielded: false,
+                second_counted: false,
             }),
             ret: func,
             then: Then::Results { wanted },
@@ -418,6 +472,7 @@ impl Lua {
             Some(_) => caller_top,
             None => ret + count,
         };
+        self.returned();
         true
     }
 
@@ -505,6 +560,7 @@ impl Lua {
         let Some((value, work)) = result else {
             return false;
         };
+        self.returned();
         self.work(u64::from(work));
         self.thread.stack[func] = value;
         // As `deliver` leaves the stack of a Lua caller.
@@ -573,7 +629,11 @@ impl Lua {
                 {
                     return step;
                 }
-                if self.countdown == 0 && !self.hook_yielded_here() {
+                if self.countdown == 0
+                    && !self.returns_at_once(code)
+                    && !self.hook_yielded_here()
+                    && !self.trapped_count()
+                {
                     let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
                     let hook = match self.soon {
                         // Not here: the count goes on until it can.
@@ -594,6 +654,10 @@ impl Lua {
                         }
                         None => self.run_hook(yieldable),
                     };
+                    // It could not yield: C looks out for the next return.
+                    if !yieldable && self.soon.is_none() && self.hook.is_some() {
+                        self.return_trap = true;
+                    }
                     match hook {
                         Hook::Continue => {}
                         Hook::Yield => {
@@ -612,7 +676,8 @@ impl Lua {
                         }
                     }
                 }
-                self.countdown -= 1;
+                // From 0 only for an instruction which C does not fetch, and which gives it back.
+                self.countdown = self.countdown.wrapping_sub(1);
                 let Some(frame) = self.lua_frame() else {
                     return Ok(Step::Run);
                 };
@@ -813,8 +878,9 @@ impl Lua {
                             Err(ops::ArithError::NotNumbers) => {
                                 // C calls the metamethod, or converts a string, by a second
                                 // instruction.
-                                if self.untrapped.is_none() {
-                                    self.work(1);
+                                // The count runs out at that one: stop here as before any other.
+                                if self.count_second(pc) {
+                                    continue;
                                 }
                                 let (x, y) = (rk(self, b), rk(self, c));
                                 step!(self.arithmetic_fallback(op, x, y, reg(a)));
@@ -948,10 +1014,7 @@ impl Lua {
                     }
                     Op::Return { a, b } => {
                         // After a tail call of a function of the library C returns at once.
-                        if matches!(
-                            pc.checked_sub(1).map(|before| code[before]),
-                            Some(Op::TailCall { .. })
-                        ) {
+                        if follows_tail_call(code, pc) {
                             self.uncount();
                         }
                         let first = reg(a);

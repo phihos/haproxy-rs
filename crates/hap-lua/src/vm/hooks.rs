@@ -95,6 +95,9 @@ impl Lua {
         if current {
             self.follow_script_hook();
         }
+        if thread == self.root {
+            self.return_trap = false;
+        }
     }
 
     /// Sets the count of instructions up to the next stop of the run loop by
@@ -442,5 +445,42 @@ mod tests {
         }
         let expected = [19, 58, 97, 136, 175].map(Value::Int);
         assert_eq!(reached, expected);
+    }
+
+    /// Where a script which calls metamethods, unyieldable ones too, and tail calls is preempted:
+    /// as `scripts/slices.py` of compare-with-liblua says of liblua.
+    #[test]
+    fn a_forced_yield_waits_for_the_return_after_an_unyieldable_call() {
+        let source = "p = 0
+local m = setmetatable({}, {__add = function() return 1 end,
+  __tostring = function() local x = 1 x = x + 1 x = x + 1 return 'm' end})
+local function r(n) if n > 0 then return r(n - 1) end return math.abs(n) end
+for i = 1, 12 do
+p = p + 1 local a = m + 1
+p = p + 1 local s = tostring(m)
+p = p + 1 r(2)
+end";
+        let mut lua = Lua::new();
+        lua.open_all().expect("libraries");
+        let function = lua.load(source.as_bytes(), b"=slices").unwrap();
+        let thread = lua.create_thread(function).unwrap();
+        lua.create_ref(Value::Thread(thread)).unwrap();
+        let mut reached = Vec::new();
+        loop {
+            lua.set_hook(20, |yieldable| match yieldable {
+                true => Hook::Yield,
+                false => Hook::Continue,
+            });
+            if lua.resume(thread, &[]) != Resume::Preempted {
+                break;
+            }
+            let globals = lua.globals();
+            reached.push(lua.get_field(globals, "p").unwrap());
+        }
+        let expected = [
+            1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 21, 22, 24, 25, 27, 28, 30, 31, 33, 34,
+            36,
+        ];
+        assert_eq!(reached, expected.map(Value::Int));
     }
 }

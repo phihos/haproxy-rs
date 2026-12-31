@@ -162,6 +162,12 @@ pub struct Lua {
     hook: Option<(u64, HookFn)>,
     /// Functions [`Lua::call_direct`] is running, one inside the other.
     directs: u8,
+    /// The host's hook could not yield: C has it look at the next return of the root coroutine
+    /// (`LUA_MASKRET`), and yield at the instruction after that one.
+    return_trap: bool,
+    /// The trap has set the host's count to 1, which it stays until the hook is set anew.
+    short_count: bool,
+
     pub(crate) countdown: u64,
     /// The count of the host's hook while the running thread has a script's,
     /// which is looked at before every instruction.
@@ -232,6 +238,8 @@ impl Lua {
             memory_message,
             hook: None,
             directs: 0,
+            return_trap: false,
+            short_count: false,
             countdown: u64::MAX,
             untrapped: None,
             soon: None,
@@ -287,6 +295,9 @@ impl Lua {
         // before the `count`th. One instruction runs in any case: C does not
         // call the hook again for the one it yielded at.
         self.countdown = (count - 1).max(1);
+        self.return_trap = false;
+        self.short_count = false;
+
         self.untrapped = None;
         self.soon = None;
     }
@@ -310,13 +321,25 @@ impl Lua {
         } else if let Some(thread) = self.heap.threads.get_mut(root.index()) {
             thread.script = None;
         }
+        self.return_trap = false;
         if self.hook.is_some() && self.soon.is_none() {
             self.soon = Some(self.countdown);
             self.countdown = 0;
         }
     }
 
+    /// A function has returned (`rethook`): what a trap set by the hook waits for.
+    #[inline]
+    pub(crate) fn returned(&mut self) {
+        if self.return_trap && self.thread_ref == self.root {
+            self.return_trap = false;
+            self.short_count = true;
+            self.countdown = 0;
+        }
+    }
+
     pub fn clear_hook(&mut self) {
+        self.return_trap = false;
         self.hook = None;
         self.countdown = u64::MAX;
         self.untrapped = None;
@@ -327,6 +350,7 @@ impl Lua {
         match &mut self.hook {
             Some((count, hook)) => {
                 self.countdown = *count;
+                self.short_count = false;
                 hook(yieldable)
             }
             None => {

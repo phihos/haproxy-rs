@@ -96,6 +96,7 @@ impl Lua {
                 varargs: 0,
                 hook_pc: 0,
                 hook_yielded: false,
+                second_counted: false,
             }),
             ret: func,
             then: Then::Direct { wanted: results },
@@ -142,6 +143,7 @@ impl Lua {
             stack[ret + n..ret + wanted].fill(Value::Nil);
         }
         self.thread.top = ret + wanted;
+        self.returned();
         true
     }
 }

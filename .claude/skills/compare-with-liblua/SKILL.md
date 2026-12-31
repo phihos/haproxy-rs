@@ -38,6 +38,9 @@ ours. The compiler loads a constant by an instruction of its own where C's has n
 arithmetic which calls a metamethod, `oldpc` after any return) and `uncount`/`work(1)` in `vm/exec.rs` for the
 host's. The host's count can be asked of liblua with `lua_sethook(s, hook, 8, 1)` (the test
 `the_host_hook_counts_as_liblua_does`), a script's by logging `debug.getinfo(2,"l").currentline` with a count of 1.
+Where a forced yield falls is asked of liblua with `scripts/slices.py`, which installs haproxy's own hook by
+ctypes (`lua_yieldk` works from a Python hook); in the running reference, the order of the tasks hides it.
+A measurement under `quiet.sh` may wait half an hour for another one: start it in the background.
 
 ## Lua functions which a library function calls
 

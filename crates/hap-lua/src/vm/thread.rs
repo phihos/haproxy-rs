@@ -86,6 +86,9 @@ pub(crate) struct LuaFrame {
     /// frame runs, the hook is not called. C sets the hook anew before a resume, so that it cannot tell
     /// that this is another instruction than the one it yielded at.
     pub hook_yielded: bool,
+    /// The running arithmetic instruction goes on as C's second one, which the host's hook has
+    /// been told of.
+    pub second_counted: bool,
 }
 
 pub(crate) struct Protect {

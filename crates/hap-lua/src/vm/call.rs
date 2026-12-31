@@ -464,6 +464,7 @@ impl Lua {
                         varargs,
                         hook_pc: 0,
                         hook_yielded: false,
+                        second_counted: false,
                     }),
                     ret,
                     then,
@@ -876,6 +877,7 @@ impl Lua {
     /// The top frame returns the `n` values on top of the stack.
     pub(crate) fn finish(&mut self, n: usize) -> Stepped {
         let n = n.min(self.thread.top);
+        self.returned();
         if self.thread.script.is_some()
             && let Some(step) = self.return_hook(n)
         {
@@ -958,6 +960,11 @@ impl Lua {
                     f.pc -= 1;
                 }
                 self.hook_has_seen_it();
+                // Nor does the host's hook count it again.
+                if self.untrapped.is_none() {
+                    self.countdown = self.countdown.saturating_add(1);
+                }
+
                 self.thread.top = top;
                 Ok(Step::Run)
             }
