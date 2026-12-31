@@ -7,7 +7,8 @@ OURS is a release build, `cargo build --release` or one of scripts/release/build
 median of the rounds counts. Latency is taken at a fixed rate over 40 connections, well below what either can do, so that it shows the time a
 request spends inside the proxy and not a queue; the line `server` is the same load without a proxy, to be subtracted in thought. Memory is
 VmRSS per connection with 2000 connections which have made one request and wait. New connections are not in it (icount.py has
-them, compare-tls-handshakes the handshakes). A figure of a loaded machine (the load is printed) is not one.
+them, compare-tls-handshakes the handshakes). `split POST` is one client which writes head and body apart with Nagle's algorithm on, as
+many do: 40 ms there are an acknowledgement held back. A figure of a loaded machine (the load is printed) is not one.
 """
 import argparse
 import hashlib
@@ -138,7 +139,29 @@ def measure(process):
         full, rate = load(url, *extra, "-n40000")
         figures[kind] = {"p50": at(times, 0.5), "p99": at(times, 0.99), "p999": at(times, 0.999),
                          "cpu": (cpu(process) - before) / len(full) * 1e6, "rate": rate}
+    times = split_post()
+    figures["split POST"] = {"p50": at(times, 0.5), "p99": at(times, 0.99), "p999": at(times, 0.999)}
     return figures
+
+
+def split_post():
+    """One request after the other whose head and body are written apart; times in us."""
+    client = socket.create_connection(("127.0.0.1", KEEP))
+    client.settimeout(5)
+    times = []
+    for _ in range(500):
+        began = time.perf_counter()
+        client.sendall(b"POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 100\r\n\r\n")
+        client.sendall(b"a" * 100)
+        got = b""
+        while not got.endswith(b"x" * 100):
+            piece = client.recv(4096)
+            if not piece:
+                sys.exit("split POST: closed after %r" % got)
+            got += piece
+        times.append((time.perf_counter() - began) * 1e6)
+    client.close()
+    return sorted(times)
 
 
 def memory(binary):
@@ -180,7 +203,7 @@ print(f"ours is a build of kind: {kind_of_build}")
 if kind_of_build in ("debug", "quick", "unknown"):
     print("  figures against the reference are those of a release build")
 result = {"time": time.strftime("%Y-%m-%dT%H:%M", time.gmtime()), "build": kind_of_build, "load": began, "threads": args.threads, "idle_kb": kept}
-for kind in KINDS:
+for kind in [*KINDS, "split POST"]:
     row = {name: {key: round(statistics.median(r[kind][key] for r in rounds[name]), 1) for key in rounds[name][0][kind]} for name in rounds}
     result[kind] = row
     c, o = row["ref"], row["ours"]
