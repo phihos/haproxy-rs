@@ -83,6 +83,16 @@ fn refused<'r>(stream: &mut Stream<'_>, look: Look) -> Result<(), End<'r>> {
     Err(End::Rule(end))
 }
 
+/// Makes a message which has been emptied ready for more. Its table of blocks is used again, but not the one
+/// which held the head: a client which reads slowly would keep that for as long as the response takes.
+fn clear_for_more(message: &mut Message, head: bool, capacity: usize) {
+    if head {
+        *message = Message::new(capacity);
+    } else {
+        message.renew(capacity);
+    }
+}
+
 /// Moves what the service has produced into the response of the stream, as far as there is room.
 fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     let held = log::payload(&stream.response);
@@ -90,6 +100,7 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     // Made only for what finds no room: most turns leave nothing behind.
     let mut rest: Option<Message> = None;
     let capacity = io.response.capacity();
+    let head = io.response.status_line().is_some();
     while let Some(block) = io.response.pop_front() {
         if let Some(rest) = &mut rest {
             // Nothing passes what has not found room.
@@ -137,7 +148,7 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
             if ended {
                 stream.response.set_eom();
             }
-            io.response.renew(capacity);
+            clear_for_more(&mut io.response, head, capacity);
         }
     }
     log::payload(&stream.response).saturating_sub(held)
@@ -296,9 +307,10 @@ impl Outgoing<'_> {
         }
         stream.sent.res_out += log::payload(message);
         let announced = if forwards { follows } else { 0 };
+        let head = message.status_line().is_some();
         let written = client.send(message, announced, timeout).await;
-        // The message goes back to being empty and open, with its allocations.
-        stream.response.renew(shared.message_capacity());
+        // The message goes back to being empty and open.
+        clear_for_more(&mut stream.response, head, shared.message_capacity());
         written.map_err(|_| End::Broken)?;
         if client.complete() {
             self.finish(stream)?;
