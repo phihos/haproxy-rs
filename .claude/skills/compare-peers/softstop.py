@@ -5,7 +5,8 @@ connection made before, at several times.
 
   softstop.py <reference haproxy> <our haproxy> <first seed> <cases>
 
-C against itself differs in 2 to 6 cases of 100: `shutdown frontend g` before the stop sometimes empties g."""
+`shutdown frontend g` wakes the proxy's task: with the signal right behind it, C's task runs after the stop and empties
+g in about two of three runs (and never with 0.2 s between them), so the script waits."""
 import os, socket, subprocess, sys, time, random, signal, threading, tempfile, shutil, re
 REF, OURS = sys.argv[1], sys.argv[2]
 
@@ -103,6 +104,7 @@ frontend g
         time.sleep(0.2)
         if case["shut"]:
             out.append(("shut", cli.cmd("shutdown frontend g").strip()))
+            time.sleep(0.2)
         p.send_signal(signal.SIGUSR1)
         start = time.time()
         def show(tag):
