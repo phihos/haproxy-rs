@@ -619,7 +619,11 @@ impl Filter for CompressionFilter {
             .collect();
         // The end of the message is marked on the last data block only if no
         // trailer block follows it.
-        let ends_with_data = body.ended && body.trailers(0, usize::MAX).next().is_none();
+        // Nor if a filter in front has replaced all there was: the mark has a
+        // block of its own then (see [`Body::emptied`]).
+        let ends_with_data =
+            body.ended && !body.emptied && body.trailers(0, usize::MAX).next().is_none();
+        let noop = body.emptied && window.end() == body.len();
         let lengths: SmallVec<[usize; 4]> = body.blocks(from, to).map(<[u8]>::len).collect();
         let (mut at, mut end) = (from, window.end());
         for (number, &length) in lengths.iter().enumerate() {
@@ -650,7 +654,7 @@ impl Filter for CompressionFilter {
             end = end + out.len() - length;
         }
         // `identity` copies.
-        if self.processing && !fields.is_empty() {
+        if self.processing && (!fields.is_empty() || noop) {
             let added = self.end_stream();
             self.processing = false;
             let data_end = body.data_len();
@@ -658,7 +662,7 @@ impl Filter for CompressionFilter {
             self.given += added.len() as u64;
             end += added.len();
         }
-        let size: u64 = fields.iter().sum();
+        let size: u64 = fields.iter().sum::<u64>() + u64::from(noop);
         self.taken += size;
         self.given += size;
         self.count();

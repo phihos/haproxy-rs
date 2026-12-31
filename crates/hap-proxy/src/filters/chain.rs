@@ -1043,6 +1043,7 @@ impl Chain {
         {
             *target.message_mut(direction) = taken;
         }
+        let starts = !body.resumes;
         let gone = if failed.is_some() {
             0
         } else {
@@ -1068,6 +1069,7 @@ impl Chain {
                 flow.holes = 0;
             }
             flow.body = body;
+            flow.sends.starts_block(starts);
             flow.passed = passed;
             flow.moved = moved;
             // A head in front, data which waits, or the block which ends a chunked body leaves C's

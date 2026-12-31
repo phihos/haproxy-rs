@@ -16,6 +16,8 @@ pub(crate) struct Sends {
     asked: bool,
     /// What waits for the next wake.
     left: Option<Message>,
+    /// The data passed on last starts where a block does, so it does not join what waits.
+    starts: bool,
 }
 
 impl Sends {
@@ -32,6 +34,11 @@ impl Sends {
     /// Whether the wake is one which the stream has asked for.
     pub fn asked(&self) -> bool {
         self.asked
+    }
+
+    /// Says of what [`Sends::pace`] is given next whether its first data is a block of its own.
+    pub fn starts_block(&mut self, starts: bool) {
+        self.starts = starts;
     }
 
     /// Whether something waits for the next wake.
@@ -67,7 +74,7 @@ impl Sends {
         partial: bool,
     ) -> (Message, bool) {
         if let Some(mut left) = self.left.take() {
-            append(&mut left, &mut passed);
+            append(&mut left, &mut passed, self.starts);
             passed = left;
         }
         if passed.is_empty() && !passed.eom() && !(partial && self.count == 2) {
@@ -93,13 +100,14 @@ impl Sends {
     }
 }
 
-/// Puts the blocks of `from` behind those of `to`, data joining data.
-fn append(to: &mut Message, from: &mut Message) {
+/// Puts the blocks of `from` behind those of `to`. The first data joins that of `to`, unless it `starts` a
+/// block.
+fn append(to: &mut Message, from: &mut Message, mut starts: bool) {
     let eom = from.eom();
     while let Some(block) = from.pop_front() {
         // Neither has a limit which could be reached.
         match block {
-            Block::Data(data) => {
+            Block::Data(data) if !std::mem::replace(&mut starts, true) => {
                 to.push_data(&data, false);
             }
             block => {

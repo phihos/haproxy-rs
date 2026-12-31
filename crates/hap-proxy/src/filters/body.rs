@@ -24,6 +24,9 @@ pub(crate) struct Body {
     /// A filter has removed all there was of a message which had ended: C's buffer keeps a block of one
     /// byte then to carry the end, which the byte counts see. C: htx_set_eom
     pub emptied: bool,
+    /// The data which is passed on next goes on in the block of what was passed on before: a write which
+    /// takes both shows one block then, and two otherwise.
+    pub resumes: bool,
 }
 
 fn size(block: &Block) -> usize {
@@ -88,6 +91,8 @@ impl Body {
             }
         }
         self.data.splice(from..to, insert.iter().copied());
+        // Put where there is nothing, it is a block of its own.
+        self.resumes &= !(len == 0 && !insert.is_empty());
     }
 
     /// The data between the positions `from` and `to`, block by block.
@@ -136,6 +141,7 @@ impl Body {
                 taken = cut;
             }
             out.push(Block::Data(data))?;
+            self.resumes = !self.cuts.contains(&gone);
             self.cuts.retain(|&cut| cut > gone);
             for cut in &mut self.cuts {
                 *cut -= gone;
@@ -263,6 +269,21 @@ mod tests {
             [Block::Data(b"<abc".to_vec()), Block::Data(b"en".to_vec())]
         );
         assert_eq!(body.data(0, 100), b"d");
+    }
+
+    #[test]
+    fn what_stops_within_a_block_is_resumed() {
+        let mut body = Body::default();
+        body.push_data(b"abcd".to_vec());
+        body.splice(4, 4, b"ef");
+        let mut out = Message::new(1000);
+        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert!(body.resumes);
+        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert!(!body.resumes);
+        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        body.splice(0, 0, b"g");
+        assert!(!body.resumes);
     }
 
     #[test]
