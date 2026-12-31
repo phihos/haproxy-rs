@@ -477,6 +477,13 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
                 }
                 _ => 0x300 | u32::from(noted.is_some_and(|n| n.rcvd_proxy)) << 29,
             };
+            // `CO_FL_XPRT_TRACKED`, once the session is complete.
+            let tracked = match (stands, shared.listeners[at].owner) {
+                (Some(Stands::Shaking { .. }), _) => false,
+                (_, Owner::Frontend { proxy, .. }) => shared.transport_tracked(proxy),
+                _ => false,
+            };
+            let flags = flags | u32::from(tracked) << 31;
             let _ = write!(out, " back=0 cflg=0x{flags:08x} cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" fe=");

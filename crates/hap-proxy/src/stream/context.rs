@@ -543,8 +543,7 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn transport_tracked(&self) -> bool {
-        let needs = self.shared.logs.proxies[self.session.frontend].needs;
-        needs.contains(crate::log::Needs::XPRT)
+        self.shared.transport_tracked(self.session.frontend)
     }
 
     fn mux(&self, server: bool) -> Option<Option<Mux>> {

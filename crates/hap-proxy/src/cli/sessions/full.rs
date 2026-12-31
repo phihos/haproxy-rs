@@ -336,6 +336,14 @@ impl Described<'_> {
             }
             _ => flags,
         };
+        // `CO_FL_XPRT_TRACKED`, of the client's connection.
+        let identity = &self.entry.identity;
+        let tracked = !back
+            && !identity.cli
+            && !self.of_script()
+            && self.internal().is_none()
+            && self.shared.transport_tracked(identity.frontend);
+        let flags = flags | u32::from(tracked) << 31;
         let _ = write_to(
             out,
             format_args!(

@@ -407,6 +407,14 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Whether the logs of the frontend `proxy` need its connections' transport
+    /// to the end (`CO_FL_XPRT_TRACKED`).
+    pub(crate) fn transport_tracked(&self, proxy: usize) -> bool {
+        self.logs.proxies[proxy]
+            .needs
+            .contains(crate::log::Needs::XPRT)
+    }
+
     /// The figures of the process, which any expression may ask for.
     pub fn measure(&self, what: Measure) -> Option<i64> {
         let value = match what {
