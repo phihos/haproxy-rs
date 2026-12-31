@@ -10,6 +10,7 @@ pub(crate) mod thread;
 
 use std::sync::Arc;
 
+use crate::stdlib::base::GcParams;
 use crate::api::{Host, NoHost};
 use crate::compiler;
 use crate::error::{ErrorKind, LuaError};
@@ -182,6 +183,7 @@ pub struct Lua {
     pub(crate) print: PrintFn,
     /// `collectgarbage("stop")`.
     pub(crate) gc_stopped: bool,
+    pub(crate) gc_params: GcParams,
     /// Finalizers being run by `collectgarbage`.
     pub(crate) finalizing: usize,
     /// Told now and then by work which takes long and ends by itself.
@@ -281,6 +283,7 @@ impl Lua {
             soon: None,
             print: Box::new(|_| {}),
             gc_stopped: false,
+            gc_params: GcParams::default(),
             finalizing: 0,
             working: Working::default(),
         };

@@ -136,3 +136,13 @@ for _, a in ipairs({{"step", "x"}, {"step", 1.5}, {"setpause", "x"}, {"setstepmu
   print(a[1], (pcall(function() collectgarbage(table.unpack(a)) end)))
   print(select(2, pcall(function() collectgarbage(table.unpack(a)) end)))
 end
+--- collectgarbage gives back what was set, as C keeps it: a quarter in one byte
+print(collectgarbage("setpause"), collectgarbage("setpause"))
+print(collectgarbage("setpause", 150), collectgarbage("setpause", 1023), collectgarbage("setpause", 1024))
+print(collectgarbage("setpause", -8), collectgarbage("setpause", -3), collectgarbage("setpause", 1 << 40))
+print(collectgarbage("setpause", (1 << 32) + 500), collectgarbage("setpause", 200))
+print(collectgarbage("setstepmul", 7), collectgarbage("setstepmul", 400), collectgarbage("setstepmul"), collectgarbage("setstepmul"))
+print(collectgarbage("generational"), collectgarbage("generational", 10, 200), collectgarbage("incremental"))
+print(collectgarbage("incremental"), collectgarbage("incremental", 120, 300, 10), collectgarbage("setpause"), collectgarbage("setstepmul"))
+print(collectgarbage("incremental", 0, 0, 0), collectgarbage("setpause", 200), collectgarbage("setstepmul", 100))
+print(collectgarbage("generational", 0, 800), collectgarbage("collect"), collectgarbage("generational"), collectgarbage("incremental"))

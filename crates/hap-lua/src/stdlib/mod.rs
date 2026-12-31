@@ -1,7 +1,7 @@
 //! The libraries. Each is opened by one function taking the state; `lua-stdlib` adds its own the same way, with
 //! [`register`].
 
-mod base;
+pub(crate) mod base;
 pub(crate) mod buffer;
 mod coroutine;
 mod debug;

@@ -521,6 +521,37 @@ const COLLECTOR_OPTIONS: [&[u8]; 10] = [
     b"generational",
 ];
 
+/// What `collectgarbage` keeps of the collector's parameters.
+pub(crate) struct GcParams {
+    pause: GcParam,
+    stepmul: GcParam,
+    generational: bool,
+}
+
+impl Default for GcParams {
+    fn default() -> GcParams {
+        GcParams {
+            pause: GcParam::of(200),
+            stepmul: GcParam::of(100),
+            generational: false,
+        }
+    }
+}
+
+/// A percentage as `setgcparam` stores it: a quarter of it, in one byte.
+#[derive(Clone, Copy)]
+struct GcParam(u8);
+
+impl GcParam {
+    fn of(value: i32) -> GcParam {
+        GcParam((value / 4) as u8)
+    }
+
+    fn get(self) -> i64 {
+        i64::from(self.0) * 4
+    }
+}
+
 fn collectgarbage(lua: &mut Lua) -> Outcome {
     let option = lua.opt_string(1, b"collect")?;
     // The collector cannot be driven from a finalizer.
@@ -550,18 +581,44 @@ fn collectgarbage(lua: &mut Lua) -> Outcome {
             let running = !lua.gc_stopped;
             give(lua, Value::Bool(running))
         }
-        // The collector has no parameters to tune; report the defaults.
+        // Our pace does not go by these: a script is only told what it has set.
         b"setpause" | b"setstepmul" => {
-            lua.opt_integer(2, 0)?;
-            let default = if option == b"setpause" { 200 } else { 100 };
-            give(lua, Value::Int(default))
+            // `(int)luaL_optinteger`
+            let data = lua.opt_integer(2, 0)? as i32;
+            let pause = option == b"setpause";
+            let param = if pause {
+                &mut lua.gc_params.pause
+            } else {
+                &mut lua.gc_params.stepmul
+            };
+            let before = param.get();
+            *param = GcParam::of(data);
+            give(lua, Value::Int(before))
         }
         b"incremental" | b"generational" => {
-            let last = if option == b"incremental" { 4 } else { 3 };
-            for n in 2..=last {
-                lua.opt_integer(n, 0)?;
+            let generational = option == b"generational";
+            let mut given = [0; 3];
+            let taken = if generational { 2 } else { 3 };
+            for (n, value) in given.iter_mut().take(taken).enumerate() {
+                *value = lua.opt_integer(n + 2, 0)? as i32;
             }
-            let mode = lua.new_string("incremental")?;
+            let before = lua.gc_params.generational;
+            // 0 leaves a parameter as it is. Those of the generational mode, and the step size, are not read back.
+            if !generational {
+                if given[0] != 0 {
+                    lua.gc_params.pause = GcParam::of(given[0]);
+                }
+                if given[1] != 0 {
+                    lua.gc_params.stepmul = GcParam::of(given[1]);
+                }
+            }
+            lua.gc_params.generational = generational;
+            let mode = if before {
+                "generational"
+            } else {
+                "incremental"
+            };
+            let mode = lua.new_string(mode)?;
             give(lua, mode)
         }
         _ => {
