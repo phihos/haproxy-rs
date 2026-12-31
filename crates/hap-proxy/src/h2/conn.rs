@@ -713,8 +713,8 @@ impl Conn {
         self.tail = self.config.bufsize;
     }
 
-    /// Notes that `length` bytes are about to be added to the output.
-    pub fn filling(&mut self, length: usize) {
+    /// Makes room for `length` bytes about to be added to the output.
+    fn reserve(&mut self, length: usize) {
         // Room at once for what several streams are about to say, instead of growing by doubling. Not past what
         // an idle connection keeps. A large output is one which was written before (see [`retire`]):
         // a transfer does not allocate and grow one for each write.
@@ -729,8 +729,23 @@ impl Conn {
             self.out
                 .reserve(length.saturating_mul((self.attached as usize).clamp(1, 12)));
         }
-        if length <= self.tail_room() {
-            self.tail = if self.pending() == 0 { 0 } else { self.tail } + length;
+        self.out.reserve(length);
+    }
+
+    /// Notes that `length` bytes are being added to the output.
+    pub fn filling(&mut self, length: usize) {
+        self.reserve(length);
+        self.fills(length, self.pending());
+    }
+
+    /// Which of C's buffers `length` bytes behind `before` bytes of output go to.
+    fn fills(&mut self, length: usize, before: usize) {
+        let room = match before {
+            0 => self.config.bufsize,
+            _ => self.config.bufsize.saturating_sub(self.tail),
+        };
+        if length <= room {
+            self.tail = if before == 0 { 0 } else { self.tail } + length;
         } else {
             self.tail = length.min(self.config.bufsize);
         }
@@ -746,6 +761,37 @@ impl Conn {
         self.filling(hap_http::h2::FRAME_HEADER_SIZE + payload.len());
         self.out.extend_from_slice(&header.to_bytes());
         self.out.extend_from_slice(payload);
+    }
+
+    /// A DATA frame of what `fill` appends to the output, `most` bytes at most, which it is
+    /// given room for, and says how many there are. It returns whether the stream ends with
+    /// them. Without any there is no frame.
+    pub fn data_from(
+        &mut self,
+        sid: u32,
+        most: usize,
+        fill: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> usize {
+        let header = hap_http::h2::FRAME_HEADER_SIZE;
+        self.reserve(header + most);
+        let at = self.out.len();
+        self.out
+            .extend_from_slice(&[0; hap_http::h2::FRAME_HEADER_SIZE]);
+        let end = fill(&mut self.out);
+        let length = self.out.len() - at - header;
+        if length == 0 {
+            self.out.truncate(at);
+            return 0;
+        }
+        let made = FrameHeader {
+            len: length as u32,
+            ft: frame_type::DATA,
+            flags: if end { flag::END_STREAM } else { 0 },
+            sid,
+        };
+        self.out[at..at + header].copy_from_slice(&made.to_bytes());
+        self.fills(header + length, at + self.writing);
+        length
     }
 
     pub fn window_update(&mut self, sid: u32, increment: u32) {

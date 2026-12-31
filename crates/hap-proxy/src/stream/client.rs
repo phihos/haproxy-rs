@@ -254,6 +254,23 @@ pub trait Response {
         Ok(None)
     }
 
+    /// Whether what [`Response::reserve`] has said there is room for may be read straight into the
+    /// buffer of the client's connection, with [`Response::forward`].
+    fn lends(&self) -> bool {
+        false
+    }
+
+    /// One piece of the body, of at most `room` bytes, which `fill` appends to what is to be
+    /// written; it says whether the body ends with them. Nothing appended, nothing is sent.
+    /// C: h2_done_ff
+    fn forward(
+        &mut self,
+        _room: usize,
+        _fill: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> Result<(), SendError> {
+        Ok(())
+    }
+
     /// The server's mux hands a body on without HTX where its length is told
     /// (C's zero-copy forwarding), which HTTP/3 shows on the wire.
     fn fast_forwards(&mut self) {}

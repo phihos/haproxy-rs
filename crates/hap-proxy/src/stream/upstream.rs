@@ -2,6 +2,7 @@
 //! request is written to and where the response is read from.
 
 use crate::h1::Glitched;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::runtime::timer::timeout_at;
@@ -255,6 +256,69 @@ impl Source<'_> {
             () = std::future::ready(()) => return true,
         };
         read.is_ok()
+    }
+
+    /// Whether the body may be read past this reader into the buffer of who takes it
+    /// ([`Source::lend`]). A source whose lines are traced hands it over as it did.
+    pub fn lends(&self) -> bool {
+        matches!(self, Source::H1 { reader, .. } if reader.trace.is_none())
+    }
+
+    /// Whether the others are to have their turn before more is read ([`Reader::owes_turn`]).
+    pub fn owes_turn(&self) -> bool {
+        matches!(self, Source::H1 { reader, .. } if reader.owes_turn())
+    }
+
+    pub fn turn_had(&mut self) {
+        if let Source::H1 { reader, .. } = self {
+            reader.turn_had();
+        }
+    }
+
+    /// The next wait is only for something to lend. Not over TLS, whose records have to be read
+    /// to be seen.
+    pub fn await_only(&mut self) {
+        if let Source::H1 {
+            reader,
+            splice: Some(_),
+            ..
+        } = self
+        {
+            reader.await_only();
+        }
+    }
+
+    /// Appends to `out`, `room` bytes at most of which it has room for, what has arrived of the
+    /// body: what was read already, and behind it, or where there is none, what one read gives.
+    /// The parser has then passed it. `behind` is whether a read behind a rest is to be tried.
+    /// Says what the read brought, pending where there was none. C: h1_fastfwd
+    pub fn lend(
+        &mut self,
+        context: &mut Context<'_>,
+        out: &mut Vec<u8>,
+        room: usize,
+        behind: bool,
+    ) -> Poll<Result<usize, ReadError>> {
+        let Source::H1 { reader, parser, .. } = self else {
+            return Poll::Pending;
+        };
+        let left = parser.body_left().unwrap_or(0);
+        let room = usize::try_from(left).map_or(room, |left| left.min(room));
+        let rest = reader.buffer.len().min(room);
+        let at = out.len();
+        out.extend_from_slice(&reader.buffer[..rest]);
+        reader.consume(rest);
+        let read = if rest < room && (rest == 0 || behind) {
+            reader.poll_read_into(context, out, room - rest)
+        } else {
+            Poll::Pending
+        };
+        parser.pass_body((out.len() - at) as u64);
+        // What the reader held is no read of this one.
+        match read {
+            Poll::Ready(Ok(n)) if rest != 0 => Poll::Ready(Ok(rest + n)),
+            read => read,
+        }
     }
 
     pub fn read_for(&mut self, room: usize) {

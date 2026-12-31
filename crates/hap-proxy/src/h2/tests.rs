@@ -531,3 +531,30 @@ fn a_read_which_had_to_wait_is_noted() {
         assert!(waited);
     });
 }
+
+/// A frame made in the output is the one [`Conn::frame`] makes of the same bytes, and takes the
+/// same room in C's buffers, with and without something ahead of it.
+#[test]
+fn a_frame_filled_in_place_is_as_one_which_is_copied() {
+    let (mut copied, mut filled) = (Conn::new(config()), Conn::new(config()));
+    for length in [100, 16375, 9000, 9000, 1] {
+        let payload = vec![b'x'; length];
+        copied.frame(frame_type::DATA, 0, 1, &payload);
+        let sent = filled.data_from(1, 16375, |out| {
+            out.extend_from_slice(&payload);
+            false
+        });
+        assert_eq!(sent, length);
+        assert_eq!(filled.out, copied.out);
+        assert_eq!(filled.tail_room(), copied.tail_room());
+    }
+    // Nothing there, no frame; the last one says so.
+    let before = filled.out.len();
+    assert_eq!(filled.data_from(1, 16375, |_| true), 0);
+    assert_eq!(filled.out.len(), before);
+    filled.data_from(1, 16375, |out| {
+        out.push(b'y');
+        true
+    });
+    assert_eq!(filled.out[before + 4], flag::END_STREAM);
+}

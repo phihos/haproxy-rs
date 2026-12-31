@@ -30,9 +30,11 @@ use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
 use std::hint::cold_path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
+use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
@@ -590,12 +592,19 @@ pub(super) fn receive_response<'r>(
                 && !closed
                 && !source.is_done();
             // There the body is read into the client's buffer, as much as that takes in one piece.
+            // Without a copy of its own, where both sides can.
+            let lends = forwarded && source.lends() && client.lends();
+            if lends && source.owes_turn() {
+                parked!(yield_now().await);
+                source.turn_had();
+            }
             let mut reserved = None;
             if forwarded && let Some(left) = source.body_left() {
                 reserved = parked!(client.reserve(left, client_timeout).await)?;
             }
+            let lends = lends && reserved.is_some_and(|room| room != 0);
             if let Some(room) = reserved {
-                if !(came_short && asked >= room) && !source.top_up_for(room).await {
+                if !lends && !(came_short && asked >= room) && !source.top_up_for(room).await {
                     closed = true;
                 }
             } else if forwarded && !source.top_up(stream.response.free_data()).await {
@@ -720,7 +729,59 @@ pub(super) fn receive_response<'r>(
                 0
             };
             let used_before = stream.response.used();
-            let mut parsed = source.parse(&mut stream.response, room, record);
+            let mut lent = 0;
+            let mut parsed = if lends {
+                let room = reserved.unwrap_or_default();
+                let behind = !(came_short && asked >= room);
+                let left = forwarding
+                    .as_ref()
+                    .and_then(|_| source.unbuffered_body_left());
+                let mut read = Poll::Pending;
+                parked!(
+                    poll_fn(|context| {
+                        let sent = client.forward(room, |out| {
+                            let at = out.len();
+                            read = source.lend(context, out, room, behind);
+                            lent = out.len() - at;
+                            source.is_done()
+                        });
+                        Poll::Ready(sent)
+                    })
+                    .await
+                )
+                .map_err(|error| match error {
+                    SendError::Gone if source.is_done() => ResponseError::ClientGoneLast,
+                    error => error.into(),
+                })?;
+                // Where nothing had been read this was the read which the wait is for.
+                match read {
+                    Poll::Ready(Ok(n)) => {
+                        came_short = n < room;
+                        if let Some(forwarding) = &mut forwarding {
+                            forwarding.read(n, left);
+                        }
+                        lane.streamer
+                            .received(n, buffer_size(shared), filled(shared));
+                    }
+                    Poll::Ready(Err(ReadError::Closed)) => closed = true,
+                    Poll::Ready(Err(_)) if lent == 0 => {
+                        return Err(ResponseError::ServerClosed);
+                    }
+                    Poll::Ready(Err(_)) => closed = true,
+                    Poll::Pending => {}
+                }
+                if source.is_done() {
+                    stream.response.set_eom();
+                }
+                if lent != 0 {
+                    stream.record.bytes_out += lent as u64;
+                    stream.sent.res_out += lent as u64;
+                    progress.server_read();
+                }
+                Ok(crate::stream::upstream::Parsed { consumed: lent })
+            } else {
+                source.parse(&mut stream.response, room, record)
+            };
             // C's multiplexer reads again before the stream sends what it was given, and that goes with it.
             if parsed.is_ok() && source.refills() {
                 parked!(yield_now().await);
@@ -1525,6 +1586,10 @@ pub(super) fn receive_response<'r>(
                 Some(room) => {
                     asked = room;
                     source.read_for(room);
+                    if room != 0 && source.body_left().is_some() && client.lends() && source.lends()
+                    {
+                        source.await_only();
+                    }
                 }
                 None if head_done => source.read_at_most(usize::MAX),
                 None => source.read_at_most(shared.head_read_limit()),
@@ -1641,6 +1706,8 @@ pub(super) fn receive_response<'r>(
             };
             from_read = matches!(read, Some(Ok(_)));
             match read {
+                // Nothing but that there is something to read.
+                Some(Ok(0)) => {}
                 Some(Ok(n)) => {
                     came_short = reserved.is_some_and(|room| n < room);
                     if let Some(forwarding) = &mut forwarding

@@ -45,6 +45,8 @@ pub struct Reader<R> {
     asked: bool,
     /// A read of the current request's body has had to be waited for.
     pub body_awaited: bool,
+    /// The next wait with nothing buffered brings no bytes ([`Reader::await_only`]).
+    peeks: bool,
     /// Bytes taken from the front since the buffer was last empty.
     taken: usize,
     /// What the reads have brought since the others last had a turn or there
@@ -71,6 +73,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             most: capacity,
             asked: false,
             body_awaited: false,
+            peeks: false,
             taken: 0,
             held: 0,
             errno: None,
@@ -86,6 +89,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn read_at_most(&mut self, most: usize) {
         self.most = most.max(1);
         self.asked = false;
+        self.peeks = false;
     }
 
     /// The next reads are into the buffer of who passes the bytes on, `room` bytes of which are
@@ -94,6 +98,14 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn read_for(&mut self, room: usize) {
         self.most = room.max(1);
         self.asked = true;
+        self.peeks = false;
+    }
+
+    /// The next fill with nothing buffered only waits until there may be something to read,
+    /// which is then read with [`Reader::poll_read_into`]. It says that nothing came. Only for a
+    /// source which answers a read of nothing truthfully, a `Transport` without TLS.
+    pub fn await_only(&mut self) {
+        self.peeks = true;
     }
 
     pub fn errno(&self) -> Option<i32> {
@@ -203,6 +215,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         if self.glitched == Glitched::Fails {
             return Poll::Ready(Err(ReadError::Failed));
         }
+        if std::mem::take(&mut self.peeks) && self.buffer.is_empty() {
+            let mut none = ReadBuf::new(&mut []);
+            let ready = Pin::new(&mut self.io).poll_read(context, &mut none);
+            if ready.is_pending() {
+                self.peeks = true;
+            }
+            return ready.map(|ready| match ready {
+                Ok(()) => Ok(0),
+                Err(error) => self.note_read(Err(error), 0, 0),
+            });
+        }
         let room = if self.asked {
             self.most
         } else {
@@ -224,7 +247,33 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             room,
             self.capacity
         ));
-        Poll::Ready(match read {
+        Poll::Ready(self.note_read(read, rest, room))
+    }
+
+    /// Reads once, at most `room` bytes of what is there, behind what `out` holds instead of into
+    /// the own buffer, which holds nothing. `out` has the room. C: h1_fastfwd
+    pub(crate) fn poll_read_into(
+        &mut self,
+        context: &mut Context<'_>,
+        out: &mut Vec<u8>,
+        room: usize,
+    ) -> Poll<Result<usize, ReadError>> {
+        if self.glitched == Glitched::Fails {
+            return Poll::Ready(Err(ReadError::Failed));
+        }
+        let mut limited = (&mut self.io).take(room as u64);
+        let read = ready!(pin!(limited.read_buf(out)).poll(context));
+        Poll::Ready(self.note_read(read, 0, room))
+    }
+
+    /// Notes what a read of at most `room` bytes has brought, `rest` having waited.
+    fn note_read(
+        &mut self,
+        read: io::Result<usize>,
+        rest: usize,
+        room: usize,
+    ) -> Result<usize, ReadError> {
+        match read {
             Ok(0) => {
                 self.ended = true;
                 if let Some(side) = &self.trace {
@@ -248,7 +297,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 }
                 Err(ReadError::Failed)
             }
-        })
+        }
     }
 
     /// [`Reader::fill`] with a limit of inactivity and a deadline.
@@ -386,6 +435,27 @@ mod tests {
         assert_eq!(reader.buffer, b"b");
         reader.consume(1);
         assert_eq!(reader.buffer.capacity(), 0);
+    }
+
+    #[test]
+    fn a_read_into_another_buffer_leaves_the_own_one_alone() {
+        let (near, mut far) = tokio::io::duplex(100);
+        let mut reader = Reader::new(near, 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        reader.await_only();
+        assert!(pin!(reader.fill()).poll(&mut context).is_pending());
+        assert!(pin!(far.write_all(b"abcd")).poll(&mut context).is_ready());
+        let mut out = b"> ".to_vec();
+        out.reserve(10);
+        let read = reader.poll_read_into(&mut context, &mut out, 3);
+        assert_eq!(read, Poll::Ready(Ok(3)));
+        assert_eq!(out, b"> abc");
+        assert_eq!(reader.buffer.capacity(), 0);
+        // Asked for anew, a wait brings bytes again.
+        reader.await_only();
+        reader.read_for(10);
+        assert!(pin!(reader.fill()).poll(&mut context).is_ready());
+        assert_eq!(reader.buffer, b"d");
     }
 
     #[test]

@@ -1154,6 +1154,50 @@ impl Response for H2Response<'_> {
             .map(Some)
     }
 
+    /// Not where the connection is traced, which says of each frame where it came from.
+    fn lends(&self) -> bool {
+        !self.link.borrow().traced()
+    }
+
+    fn forward(
+        &mut self,
+        room: usize,
+        fill: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> Result<(), SendError> {
+        let mut conn = self.link.borrow_mut();
+        let Some(stream) = conn.streams.get(&self.sid) else {
+            return Err(SendError::Gone);
+        };
+        let tunnel = stream.flags.tunnel;
+        let mut ends = false;
+        let sent = conn.data_from(self.sid, room, |out| {
+            ends = fill(out);
+            ends && !tunnel
+        });
+        let end = ends && !tunnel && !self.sent.tunnel;
+        if sent == 0 {
+            return Ok(());
+        }
+        conn.stream_output = true;
+        conn.window -= sent as i64;
+        if let Some(stream) = conn.streams.get_mut(&self.sid) {
+            stream.window -= sent as i64;
+        }
+        if end {
+            conn.end_sent(self.sid);
+        }
+        conn.wake.notify_one();
+        conn.wake_sender();
+        self.sent.data = true;
+        self.sent.waiting = None;
+        self.sent.kept = false;
+        if end {
+            self.sent.done = true;
+            conn.write_now();
+        }
+        Ok(())
+    }
+
     fn multiplexed(&self) -> bool {
         true
     }
