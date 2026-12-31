@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""stall_memory.py BINARY N: VmRSS a transfer of N which stand still: downloads which the client does not read or the server
+pauses, uploads which the server does not read or the client pauses. Run it for the reference too."""
+import socket,subprocess,sys,time,threading,tempfile,shutil,resource
+resource.setrlimit(resource.RLIMIT_NOFILE,(20000,20000))
+b,n=sys.argv[1],int(sys.argv[2]); W=tempfile.mkdtemp(prefix='stall-')
+def free():
+    with socket.socket() as s: s.bind(('127.0.0.1',0)); return s.getsockname()[1]
+srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096); srv.bind(('127.0.0.1',0)); srv.listen(4096); sp=srv.getsockname()[1]
+keep=[]
+def serve(c):
+    buf=b''
+    while b'\r\n\r\n' not in buf:
+        d=c.recv(4096)
+        if not d: return
+        buf+=d
+    if buf.startswith(b'GET /pause'):
+        c.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n'+b'a'*40000)
+    elif buf.startswith(b'GET'):
+        c.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 8000000\r\n\r\n')
+        try:
+            c.sendall(b'a'*8000000)
+        except OSError: pass
+def accept():
+    while True:
+        c,_=srv.accept(); keep.append(c); threading.Thread(target=serve,args=(c,),daemon=True).start()
+threading.stack_size(65536)
+threading.Thread(target=accept,daemon=True).start()
+port=free()
+open(f'{W}/c','w').write(f"global\n nbthread 1\n maxconn 1000\ndefaults\n mode http\n timeout client 60s\n timeout server 60s\n timeout connect 5s\nfrontend f\n bind 127.0.0.1:{port}\n default_backend b\nbackend b\n server s 127.0.0.1:{sp}\n")
+p=subprocess.Popen([b,'-db','-f',f'{W}/c'],stdout=-3); time.sleep(1)
+def rss():
+    return int([l for l in open(f'/proc/{p.pid}/status') if l.startswith('VmRSS')][0].split()[1])
+def run(kind):
+    cs=[]; before=rss()
+    for i in range(n):
+        s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096); s.connect(('127.0.0.1',port)); cs.append(s)
+        if kind=='down-unread': s.sendall(b'GET /x HTTP/1.1\r\nHost: x\r\n\r\n')
+        elif kind=='down-paused': s.sendall(b'GET /pause HTTP/1.1\r\nHost: x\r\n\r\n')
+        else:
+            s.sendall(b'POST /x HTTP/1.1\r\nHost: x\r\ncontent-length: 8000000\r\n\r\n'+b'b'*40000)
+            s.setblocking(False)
+            if kind=='up-unread':
+                try: s.send(b'b'*4000000)
+                except OSError: pass
+    time.sleep(3)
+    if kind=='down-paused':
+        for s in cs:
+            s.settimeout(1); got=0
+            while got<40000:
+                d=s.recv(65536)
+                if not d: break
+                got+=len(d)
+    after=rss()
+    for s in cs: s.close()
+    time.sleep(2)
+    print(f'{kind}: {(after-before)/n:.1f} kB each, after close {(rss()-before)/n:.1f}')
+for k in ['down-unread','down-paused','up-paused','up-unread']: run(k)
+p.kill(); p.wait(); shutil.rmtree(W)

@@ -809,6 +809,14 @@ says which functions and which callers the instructions are (`sum`). What it has
 - `scripts/cases_heads_random.py` (`SEED=`, `CASES_N=300` in under two minutes) draws request and response heads
   with long and short parts, lists in `Connection` and rules which edit them; `scripts/bodies_load.py BINARY SECONDS`
   checks every byte of bodies which go through the message and its writer.
+- Who reads how much before it writes: `scripts/sequence.py BINARY SIZE [--upload|--chunked|--close|--clear]` prints the
+  receives and sends of one exchange in order. C moves a body between two HTTP/1 connections from one socket straight into
+  what the other sends, a `tune.bufsize` at a time, once the first buffer of a message and the 40 bytes it left have gone
+  (`h1_fastfwd`; ours: `Source::lend` into `Response::forward`, `Request::poll_lend`). `bodies_load.py` checks that path
+  only with `FORWARD=1`. A rule which makes up a `content-length` has to stay on the path through the message
+  (`h1_clen_short_payload.vtc`).
+- `scripts/stall_memory.py BINARY 300` gives the memory of a transfer which stands still, in each direction: a buffer
+  kept past its send shows here (16 kB a stream) and in no other figure.
 - `scripts/upload_cpu.py BINARY` gives the CPU per GB of bodies uploaded over HTTP/2: what a copy of a body costs
   (handing a piece on instead of copying it into the HTTP/1 output was 0.06 of 0.41 s/GB of user CPU).
 - `scripts/server_kept.py BINARY` says for each rule which ends a stream whether the server connection serves the
