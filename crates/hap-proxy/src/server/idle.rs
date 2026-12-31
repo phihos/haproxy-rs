@@ -886,7 +886,7 @@ impl Private {
         owned.shared = Some(shared.clone());
         owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];
-        if owned.connections.len() as i64 >= i64::from(most) || server.settings().maint {
+        if owned.connections.len() as i64 >= i64::from(most) || server.peek(|s| s.maint) {
             return None;
         }
         let place = lease.place;
@@ -974,7 +974,7 @@ impl Private {
         owned.shared = Some(shared.clone());
         owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];
-        if owned.connections.len() as i64 >= i64::from(most) || server.settings().maint {
+        if owned.connections.len() as i64 >= i64::from(most) || server.peek(|s| s.maint) {
             return Some((transport, lease));
         }
         let place = lease.place;
@@ -1094,7 +1094,7 @@ fn wanted(shared: &Arc<Shared>, thread: ThreadInfo, safe: bool, lease: &Lease) -
     let settings = &proxy.servers[place.server].settings;
     let state = &shared.states[place.backend].servers[place.server];
     if settings.pool_purge_delay == 0
-        || state.settings().maint
+        || state.peek(|s| s.maint)
         || proxy.persistence.reuse == Reuse::Never
         || used_descriptors(shared)
             >= descriptor_limit(shared, shared.global.tune.pool_high_fd_ratio)

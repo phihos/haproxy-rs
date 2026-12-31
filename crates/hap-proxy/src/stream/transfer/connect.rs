@@ -752,6 +752,6 @@ pub(super) fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
         let room = load.max_conn(server) == 0
             || servers[server].current.load(Ordering::Relaxed) < load.dynamic_max(server);
         (insists || patience == 0 || room || load.queued(server) + 1 < patience)
-            && servers[server].settings().usable()
+            && servers[server].peek(|s| s.usable())
     })
 }

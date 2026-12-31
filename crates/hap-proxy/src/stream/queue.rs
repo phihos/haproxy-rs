@@ -80,7 +80,7 @@ impl Drop for Slot {
 fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize, group: usize) {
     let load = state.balancer.load();
     let run = &state.servers[server];
-    let waits = load.queued(server) != 0 || load.backend_queued() != 0 && run.settings().usable();
+    let waits = load.queued(server) != 0 || load.backend_queued() != 0 && run.peek(|s| s.usable());
     if waits
         && (load.max_conn(server) == 0
             || u64::from(run.current.load(Ordering::Relaxed)) < u64::from(load.dynamic_max(server)))
@@ -100,7 +100,7 @@ pub(crate) fn dequeue(state: &ProxyState, queues: &mut Queues, server: usize, gr
     if load.total_queued() == 0 {
         return 0;
     }
-    let any = state.servers[server].settings().usable() && !state.balancer.is_spare(server);
+    let any = state.servers[server].peek(|s| s.usable()) && !state.balancer.is_spare(server);
     let served = queues.process(load, server, group, any);
     if served != 0 {
         state.balancer.load_changed(server);
@@ -330,7 +330,7 @@ impl Stream<'_> {
         };
         // One which only stops taking new load is not down (`cur_state <
         // SRV_ST_RUNNING`).
-        state.servers[server].settings().operational == Operational::Stopped
+        state.servers[server].peek(|s| s.operational == Operational::Stopped)
             || retries.checked_rem(every) == Some(0)
             || !self.persist.direct
                 && state.balancer.active_servers() > 1
