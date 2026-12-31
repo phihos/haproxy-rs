@@ -33,7 +33,7 @@ def main():
             text = (f"global\n  stats socket {d}/{name}.s level admin\n  nbthread {args.nbthread}\n"
                     "defaults\n  timeout client 30s\n  timeout server 30s\n  timeout connect 1s\n"
                     "peers p\n" + "".join(f"  peer {n} 127.0.0.1:{p}\n" for n, p in ports.items()) +
-                    "backend t\n  stick-table type string len 32 size 200k expire 1h "
+                    f"backend t\n  stick-table type string len 32 size {max(args.entries, 200_000)} expire 1h "
                     "store gpc0,conn_cnt,http_req_rate(10s) peers p\n")
             with open(f"{d}/{name}.cfg", "w") as f:
                 f.write(text)
