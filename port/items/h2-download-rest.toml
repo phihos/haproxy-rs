@@ -1,8 +1,8 @@
 title = "HTTP/2 downloads: the work per frame, servers over HTTP/2, frame sizes with settings"
 status = "ready"
 priority = 8
-depends_on = ["h2-download", "request-lines"]
-touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/upstream.rs"]
+depends_on = ["h2-download"]
+touches = ["crates/hap-proxy/src/h2/"]
 subsystems = []
 upstream = ["src/mux_h2.c: h2s_make_data(), h2_nego_ff()", "src/mux_h1.c: h1_fastfwd()", "src/stconn.c: sc_is_fastfwd_supported()"]
 vtc = []
