@@ -1,0 +1,17 @@
+title = "What a FastCGI request still costs more than in C"
+status = "ready"
+priority = 11
+depends_on = ["fcgi-cost", "h2-download", "request-lines"]
+touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/mux_fcgi.c: fcgi_strm_send_params(), fcgi_strm_parse_response(), fcgi_recv()"]
+vtc = []
+details = """
+From fcgi-cost, 31 December. Quick builds, instructions of a kept request of 1 kB, C and ours: 67.7k and 95.5k at 40 clients, 73.2k and 100.5k at 400; 1 MB 646k and 1067k. CPU 24.4 and 39.1 us, 39.7 and 62.3. The system calls are C's. More than twice C's L1 instruction misses, 3.6 times the data misses, 704 mispredicted indirect branches against 33.
+First what `request-lines` found for HTTP/1 applies here too; then, each with a figure of an optimised build:
+1. stream/transfer/response.rs calls `Handle::complete` 12 times a request and walks `Message::blocks()` some 200 times a MB.
+2. A body is copied about twice (into the stream's buffer, into the message), in C once; the rest of a read moves after every record header.
+3. About 46 allocations a request, most on the stream's side; in fcgi/: addresses, ports, CONTENT_LENGTH, URL decoding, the `Notify` of each request, the `Arc` of `Handle::glitches`.
+4. At 400 clients server/mux.rs searches `PARKED` from the front (`reclaim`, `unparked`) and `server::idle::Pool::pick` grows: about 600 instructions.
+5. Memory of an idle pair of connections: 17.7 kB, C 12.3.
+"""
