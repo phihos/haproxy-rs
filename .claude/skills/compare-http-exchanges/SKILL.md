@@ -1200,7 +1200,8 @@ between two runs of one binary: compare two runs of C first.
   but one look at the kept server connection (HTTP/2 client), and the gap was CPU.
   `--strace DIR`, then `scripts/burstorder.py DIR/LABEL.PROTO.strace` shows the reads and
   writes of one burst round by round. Read `cpu` first: a burst's `p50` follows it, and `user`/`sys` say whether it is
-  writes or our own work. What was tried against the order and did not pay is in the history of item burst-latency.
+  writes or our own work. The turns of `stream/turns.rs` are not what an HTTP/2 burst waits for (switched off, same p50,
+  `first` and `last`), and an HTTP/1 burst is worse without them (CPU a request 27 to 36 us, quick build).
   Temporary environment switches in one `--profile quick` build, each behind a wrapper script named `haproxy`
   (`exec env X=1 binary "$@"`), compare several ideas with one build.
 - What one client connection does not show: `H2CONNS=40 BATCH=100 MAXC=9000 icount.py BINARY h2 ir 40000 OUT`. With many
