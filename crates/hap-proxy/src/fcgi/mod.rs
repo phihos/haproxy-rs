@@ -32,8 +32,8 @@ use crate::session::MuxFacts;
 use crate::trace::fcgi::{self as ft, Tracing};
 
 pub(crate) use filter::attach as attach_filter;
-pub(crate) use handle::probe;
 pub use handle::{Client, Handle, Invalid, Refusal};
+pub(crate) use handle::{Seen, Ties, probe, seen};
 pub use task::{Parked, Pending, resume, start_check};
 
 /// An `fcgi-app` section as the connections of a backend use it.

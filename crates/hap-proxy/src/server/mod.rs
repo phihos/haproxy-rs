@@ -159,7 +159,7 @@ pub(crate) enum ServerMux {
     H2(crate::h2::Link, Rc<crate::h2::Ties>),
     Quic(crate::quic::backend::Link, u64, Rc<Cell<Option<u64>>>),
     /// The request's number is 0 until its head has gone out.
-    Fcgi(crate::fcgi::Link, Rc<Cell<u32>>),
+    Fcgi(crate::fcgi::Link, Rc<crate::fcgi::Ties>),
     /// `mode tcp`
     Raw,
     /// `connect()` itself has failed: C keeps the connection, with its error
@@ -174,7 +174,7 @@ impl ServerMux {
         match self {
             ServerMux::H2(link, ties) => Some((carrier(link), ties.sid.get().into())),
             ServerMux::Quic(link, id, _) => Some((carrier(link), *id)),
-            ServerMux::Fcgi(link, sid) => Some((carrier(link), sid.get().into())),
+            ServerMux::Fcgi(link, ties) => Some((carrier(link), ties.sid.get().into())),
             _ => None,
         }
     }
@@ -199,7 +199,7 @@ impl ServerMux {
             ServerMux::Quic(link, id, left) => {
                 crate::quic::backend::facts(link, *id).map(|facts| facts.or_abort(left))
             }
-            ServerMux::Fcgi(link, id) => Some(crate::fcgi::facts(link, id.get())),
+            ServerMux::Fcgi(link, ties) => Some(crate::fcgi::facts(link, ties.sid.get())),
             ServerMux::Raw => Some(MuxFacts::raw()),
             ServerMux::Unbegun => None,
         }

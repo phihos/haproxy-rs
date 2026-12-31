@@ -851,12 +851,21 @@ impl Pipe {
             let Some(io) = &mut end.io else {
                 return;
             };
-            match io.try_read(end.received.room(limit)) {
+            let space = end.received.room(limit);
+            let asked = space.len();
+            match io.try_read(space) {
                 Ok(0) => self.eos(side),
                 Ok(n) => {
+                    // A short read of a socket has taken all there was, and
+                    // what has come behind it is for the next look, a reset
+                    // included (`raw_sock_to_buf`).
+                    let drained = n < asked && !io.is_tls();
                     end.total += n as u64;
                     end.received.filled(n);
                     end.last_read = Some(Instant::now());
+                    if drained {
+                        return;
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(_) => self.error(side),

@@ -1019,6 +1019,7 @@ async fn hold_request<'a, C: Client>(
                     Err(RequestError::TimedOut) if no_fail => break,
                     Err(RequestError::TimedOut) => {
                         stream.entities.gave_up(true);
+                        stream.ends.wait_expired = true;
                         return Err(Intercept::Error(408, *b"cR"));
                     }
                     // The analysis goes on; what would be sent is lost
@@ -1030,6 +1031,7 @@ async fn hold_request<'a, C: Client>(
                     Err(RequestError::Invalid(status)) => {
                         stream.front(|c| c.failed_requests += 1);
                         stream.entities.gave_up(false);
+                        stream.ends.request_refused = true;
                         return Err(Intercept::Error(status, *b"PR"));
                     }
                 }

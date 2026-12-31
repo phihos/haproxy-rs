@@ -46,8 +46,7 @@ pub struct Handle {
     link: Link,
     /// That of the stream and of the connection.
     thread: ThreadInfo,
-    /// 0 until the request head has gone out.
-    sid: Rc<Cell<u32>>,
+    ties: Rc<Ties>,
     client: RefCell<Client>,
     /// Told when the head has gone, or will not.
     sent: Notify,
@@ -163,7 +162,7 @@ impl Handle {
             server,
             link,
             thread,
-            sid: Rc::default(),
+            ties: Rc::default(),
             client: RefCell::default(),
             sent: Notify::new(),
             refused: Cell::new(None),
@@ -191,7 +190,7 @@ impl Handle {
     }
 
     pub(crate) fn mux(&self) -> ServerMux {
-        ServerMux::Fcgi(self.link.clone(), self.sid.clone())
+        ServerMux::Fcgi(self.link.clone(), self.ties.clone())
     }
 
     pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
@@ -380,7 +379,7 @@ impl Handle {
         };
         conn.streams.insert(id, stream);
         conn.max_id = i32::from(id);
-        self.sid.set(u32::from(id));
+        self.ties.sid.set(u32::from(id));
         let at = Some(id);
         // The first request of a connection comes before it is ready.
         if first {
@@ -411,7 +410,7 @@ impl Handle {
     }
 
     fn id(&self) -> u16 {
-        u16::try_from(self.sid.get()).unwrap_or_default()
+        u16::try_from(self.ties.sid.get()).unwrap_or_default()
     }
 
     /// Whether the connection was made only once the application had said what it takes. C has
@@ -501,7 +500,7 @@ impl Handle {
     async fn head_sent(&self) {
         loop {
             let sent = self.sent.notified();
-            if self.sid.get() != 0 || self.refused.get().is_some() {
+            if self.ties.sid.get() != 0 || self.refused.get().is_some() {
                 return;
             }
             sent.await;
@@ -639,9 +638,9 @@ impl Handle {
 
     /// Waits until there is something to take.
     pub async fn readable(&self) {
-        if self.sid.get() == 0 {
+        if self.ties.sid.get() == 0 {
             self.head_sent().await;
-            if self.sid.get() == 0 {
+            if self.ties.sid.get() == 0 {
                 return;
             }
         }
@@ -779,6 +778,7 @@ impl Drop for Handle {
                 }
                 conn.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
             }
+            self.ties.left.set(conn.seen(id));
             if let Some(stream) = conn.streams.remove(&id) {
                 if stream.status == status::CANT_MPX_CONN {
                     conn.mpxs = false;
@@ -801,6 +801,47 @@ impl Drop for Handle {
             conn.wake.notify_one();
         }
         self.server.detached(self.thread);
+    }
+}
+
+/// What a stream and the handle of its request share.
+#[derive(Debug, Default)]
+pub(crate) struct Ties {
+    /// 0 until the request head has gone out.
+    pub(crate) sid: Cell<u32>,
+    /// [`Seen`] as the handle let go of the stream.
+    left: Cell<Option<Seen>>,
+}
+
+/// What the connection knows of the end of a stream's exchange, which C's mux
+/// tells the stream connector and `term_events`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen {
+    /// The application has ended the request with END_REQUEST; `true` if its
+    /// response was whole by then (`fcgi_strm_propagate_term_flags`).
+    pub(crate) ended: Option<bool>,
+    /// The application is told to give the request up as the stream lets go of
+    /// it (`fcgi_strm_send_abort`).
+    pub(crate) aborts: bool,
+}
+
+pub(crate) fn seen(link: &Link, ties: &Ties) -> Option<Seen> {
+    ties.left.get().or_else(|| {
+        let conn = link.try_borrow().ok()?;
+        conn.seen(u16::try_from(ties.sid.get()).ok()?)
+    })
+}
+
+impl Conn {
+    fn seen(&self, id: u16) -> Option<Seen> {
+        let stream = self.streams.get(&id)?;
+        let usable = self.phase != Phase::Closed && !self.failed_write && !self.ended;
+        Some(Seen {
+            ended: stream
+                .closed
+                .then(|| !stream.error && stream.parser.is_done()),
+            aborts: usable && !stream.closed && !stream.sent_end,
+        })
     }
 }
 

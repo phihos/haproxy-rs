@@ -37,6 +37,8 @@ pub(crate) struct Ends {
     pub(crate) server_dropped: bool,
     /// The request's body was refused by the parser.
     pub(crate) request_refused: bool,
+    /// A wait for the request's body ran out of time (`HTTP_RULE_RES_ABRT`).
+    pub(crate) wait_expired: bool,
     /// The two sides stood as a tunnel over HTTP.
     pub(crate) tunnelled: bool,
     /// The client's end closed the server's connection, of which nothing was
@@ -49,6 +51,8 @@ pub(crate) struct Ends {
     pub(crate) muted: bool,
     /// What happened to a tunnel over HTTP with an HTTP/1 client, in order.
     pub(crate) steps: Steps,
+    /// [`conclude`] has run: nothing more is asked of the server's mux.
+    concluded: bool,
 }
 
 /// What a side of a tunnel over HTTP did, or what ran out on it.
@@ -251,6 +255,11 @@ fn shared_server_end(ends: &mut Ends, server: &ServerStream, failed_elsewhere: b
     }
 }
 
+/// Whether the server's end cut its response short with an error.
+fn server_seen_cut(endpoint: TermLog) -> bool {
+    endpoint.has_of(true, &[event::TRUNCATED_RCV_ERR])
+}
+
 /// And of the shutdown of its side.
 fn shared_server_shut(
     ends: &mut Ends,
@@ -277,6 +286,25 @@ fn shared_server_shut(
     };
     if apart {
         ends.stream.report(Place::Stream, true, event::SHUTW);
+    }
+}
+
+/// What a FastCGI application has said the stream of by ending its request.
+fn application_end(ends: &mut Ends, whole: bool, reset: bool) {
+    let event = match (reset, whole) {
+        (false, true) => event::SHUTR,
+        (false, false) => event::TRUNCATED_SHUTR,
+        (true, true) => event::RCV_ERR,
+        (true, false) => event::TRUNCATED_RCV_ERR,
+    };
+    ends.stream.report(Place::Stream, true, event);
+    ends.server_endpoint.report(Place::Endpoint, true, event);
+}
+
+fn fcgi_seen(stream: &Stream<'_>) -> Option<crate::fcgi::Seen> {
+    match stream.server_conn.as_ref().map(|c| &c.mux) {
+        Some(ServerMux::Fcgi(link, ties)) => crate::fcgi::seen(link, ties),
+        _ => None,
     }
 }
 
@@ -341,6 +369,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         }
         _ => None,
     };
+    let fcgi = (connected && !outline.tcp)
+        .then(|| fcgi_seen(stream))
+        .flatten();
     let [cause, state] = outline.termination;
     let eos = client_socket.has(event::SHUTR);
     let reset = client_socket.has(event::RCV_ERR);
@@ -532,6 +563,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         if let Some(h2) = early {
             shared_server_end(&mut ends, h2, false);
         }
+        let ended = fcgi.and_then(|f| f.ended);
+        if let Some(whole) = ended {
+            application_end(&mut ends, whole, server_reset);
+        }
         // The server took none of the request for its time (`SH`): its side timed
         // out, and what it has not taken goes with no shutdown of its socket.
         server_stalled = cause == b'S'
@@ -541,14 +576,21 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             && !server_eos
             && !server_reset
             // Nor has its stream been told of anything.
-            && h2.as_ref().map_or(!shared, |h2| {
+            && h2.as_ref().map_or(!shared || fcgi.is_some(), |h2| {
                 !h2.failed && !h2.closed && h2.seen.events.is_empty()
             });
         if (timeout || server_stalled) && !unreached && state != b'Q' {
             let server = cause == b's' || server_stalled;
             ends.stream.report(Place::Stream, server, event::TIMEOUT);
         }
+        if ends.wait_expired {
+            client(Place::Stream, event::INTERCEPTED, &mut ends);
+        }
         match cause {
+            // A rule which waited for the response's body has given up.
+            b's' if outline.response_rule => {
+                ends.stream.report(Place::Stream, true, event::INTERCEPTED);
+            }
             b'P' | b'L' if outline.response_rule => {
                 ends.stream.report(Place::Stream, true, event::INTERCEPTED);
             }
@@ -605,9 +647,17 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ends.server_mux.report(Place::Mux, true, mux);
         }
         // A response which the parser refused.
+        // A FastCGI response which the mux refuses is an error to the stream,
+        // which shuts the server's side before its analyser says why.
+        let mut shut_already = false;
         if cause == b'P' && state != b'R' && connected && !outline.response_rule && !refused_request
         {
-            if h2.is_none() && !(server_eos || server_reset) {
+            if fcgi.is_some() && ended.is_none() && !(server_eos || server_reset) {
+                for event in [event::TRUNCATED_RCV_ERR, event::SHUTW] {
+                    ends.stream.report(Place::Stream, true, event);
+                }
+                shut_already = true;
+            } else if h2.is_none() && !(server_eos || server_reset) {
                 ends.stream.report(Place::Stream, true, event::SHUTR);
                 ends.server_endpoint
                     .report(Place::Endpoint, true, event::PROTO_ERR);
@@ -630,10 +680,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             // Behind a response which came apart from its head the end which
             // closed it does not shut the side.
             let delimited = apart && !server_cut_it && outline.close_delimited;
-            if !server_seen
-                || failed
-                || half_ended
-                || h2.is_none() && (!outline.request_complete || delimited)
+            if !shut_already
+                && (!server_seen
+                    || failed
+                    || half_ended
+                    || h2.is_none() && (!outline.request_complete || delimited))
             {
                 ends.stream.report(Place::Stream, true, event::SHUTW);
             }
@@ -655,14 +706,20 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
                 .report(Place::Endpoint, true, event::SHUTW);
         }
         // A request given up while it is being sent to a QUIC server has its
-        // stream cancelled.
-        if matches!(server.map(|c| &c.mux), Some(ServerMux::Quic(..)))
-            && connected
-            && cause == b'C'
-            && !outline.request_complete
+        // stream cancelled, and a FastCGI application is told to abort one.
+        if fcgi.is_some_and(|f| f.aborts)
+            || matches!(server.map(|c| &c.mux), Some(ServerMux::Quic(..)))
+                && connected
+                && cause == b'C'
+                && !outline.request_complete
         {
             ends.server_endpoint
                 .report(Place::Endpoint, true, event::CANCELLED);
+        }
+        // A FastCGI stream in error says so again as it is read once more.
+        if fcgi.is_some() && server_reset && server_seen_cut(ends.server_endpoint) {
+            ends.server_endpoint
+                .report(Place::Endpoint, true, event::TRUNCATED_RCV_ERR);
         }
         // A connection whose end has been read tells its stream once more,
         // but not behind a `GOAWAY`.
@@ -746,6 +803,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     {
         probe.report_close(false);
     }
+    ends.concluded = true;
     stream.ends = ends;
 }
 
@@ -908,7 +966,16 @@ fn conclude_tcp(
 
 /// The places as they are now.
 pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
-    let ends = stream.ends;
+    let mut ends = stream.ends;
+    // Before the end of the stream: the line of a log which does not wait for
+    // it, or a rule which asks.
+    if !ends.concluded
+        && let Some(whole) = fcgi_seen(stream).and_then(|f| f.ended)
+    {
+        application_end(&mut ends, whole, false);
+        ends.server_endpoint
+            .report(Place::Endpoint, true, event::SHUTW);
+    }
     // A connection of QUIC has no socket of its own to tell of.
     let client = stream.session.probe.as_ref().map(|p| p.events());
     let client =
