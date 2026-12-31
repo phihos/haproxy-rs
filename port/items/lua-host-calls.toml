@@ -1,0 +1,15 @@
+title = "What the fetches and converters of a Lua action cost"
+status = "ready"
+priority = 11
+depends_on = ["lua-calls"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_run_sample_fetch(), hlua_run_sample_conv(), hlua_smp2lua()"]
+vtc = []
+details = """
+Seen in the review of lua-calls: an action which calls `txn.sf:path()` 300 times, 4 clients on an idle proxy, one thread, optimised build: median 0.27 ms in C, 0.47 in ours (49,000 and 31,000 requests in 4 s). A call of such a method costs 0.8 us in C and 1.5 us in ours, far more than what `speed.py` shows for calls of Lua itself.
+1. A script in compare-with-liblua which measures the calls a haproxy script makes in the running proxy: `txn.sf:`, `txn.f:`, `txn.sc:`, `txn.c:`, `txn:get_var`, `set_var`, `http:req_get_headers`, `http:req_set_header`, `core.log`, `applet:get_header`, `applet:send`, `core.now`, maps (`Map:lookup`), with a base line without the call; us of CPU for each, C and ours, optimised builds, in turns under quiet.sh.
+2. Where the time goes for the worst ones (callgrind): finding the method, reading the arguments, building the sample, allocations, the string made of the result, crossing from the interpreter to the host and back (`Action::Host`, the continuation).
+3. Mend from the top. No row of speed.py more than 2% above what it was, instructions as the measure; no `unsafe`.
+The start of an action by itself too: one which returns at once, against no action.
+"""
