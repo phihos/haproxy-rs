@@ -48,6 +48,8 @@ struct Count {
     /// What it came to with this one (`next_conn`, `next_feconn`), which is
     /// what a high water mark is given: others may be looking at once.
     taken: u32,
+    /// It took the last room there was.
+    last: bool,
 }
 
 impl Count {
@@ -60,6 +62,7 @@ impl Count {
             .map(|before| Count {
                 count: count.clone(),
                 taken: before + 1,
+                last: limit != 0 && before + 1 >= limit,
             })
     }
 }
@@ -79,6 +82,13 @@ struct Counts {
 }
 
 impl Counts {
+    /// Whether another may have found a limit reached because of these.
+    fn filled(&self) -> bool {
+        self._listener.last
+            || self._frontend.last
+            || self._process.as_ref().is_some_and(|c| c.last)
+    }
+
     fn frontend_taken(&self) -> u32 {
         self._frontend.taken
     }
@@ -393,8 +403,11 @@ fn accept(
         Some(Err(error)) => Taken::Failed(error),
         None => {
             // A thread which found a limit reached by these waits to be told.
+            let filled = counts.filled();
             drop(counts);
-            shared.released.notify_waiters();
+            if filled {
+                shared.released.notify_waiters();
+            }
             Taken::Nothing
         }
     }
