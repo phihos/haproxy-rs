@@ -43,7 +43,12 @@ use crate::runtime::NO_CONNECTION;
 
 /// One connection in a count with a limit, 0 being none. It gives back what it
 /// took when it goes, and nothing else.
-struct Count(Arc<AtomicU32>);
+struct Count {
+    count: Arc<AtomicU32>,
+    /// What it came to with this one (`next_conn`, `next_feconn`), which is
+    /// what a high water mark is given: others may be looking at once.
+    taken: u32,
+}
 
 impl Count {
     fn take(count: &Arc<AtomicU32>, limit: u32) -> Option<Count> {
@@ -52,13 +57,16 @@ impl Count {
                 (limit != NO_CONNECTION && (limit == 0 || n < limit)).then(|| n + 1)
             })
             .ok()
-            .map(|_| Count(count.clone()))
+            .map(|before| Count {
+                count: count.clone(),
+                taken: before + 1,
+            })
     }
 }
 
 impl Drop for Count {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        self.count.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -71,6 +79,10 @@ struct Counts {
 }
 
 impl Counts {
+    fn frontend_taken(&self) -> u32 {
+        self._frontend.taken
+    }
+
     /// All of them, or none if one limit is reached.
     fn take(shared: &Shared, socket: &Socket) -> Option<Counts> {
         let listener = Count::take(&socket.connections, socket.max_connections)?;
@@ -234,7 +246,7 @@ pub(crate) fn admit(
         return Err((process, None));
     };
     shared.jobs.fetch_add(1, Ordering::AcqRel);
-    count(shared, socket);
+    count(shared, socket, listener.taken, frontend.taken);
     note_room(shared, socket);
     shared.states[proxy]
         .accepted
@@ -312,16 +324,24 @@ fn note_room(shared: &Shared, socket: &Socket) {
     }
 }
 
-/// Counts the pending connection and accepts it, if the limits allow. The lock
-/// keeps other threads from seeing counts taken for a connection that another
-/// one gets.
+/// Whether a limit on a rate holds connections of the `bind` line.
+fn rate_limited(shared: &Shared, proxy: usize, bind: usize) -> bool {
+    shared.conn_rate_limit.load(Ordering::Relaxed) != 0
+        || shared.session_rate_limit.load(Ordering::Relaxed) != 0
+        || shared.proxies[proxy].connections.session_rate_limit != 0
+        || shared.proxies[proxy].binds[bind].tls.enabled
+            && shared.ssl_rate_limit.load(Ordering::Relaxed) != 0
+}
+
+/// Counts the pending connection and accepts it, if the limits allow. As in C
+/// the counts are taken before it is known which of the threads woken gets the
+/// connection, without a lock: the others give them back.
 fn accept(
     shared: &Arc<Shared>,
     socket: &Socket,
     mut pending: Pending<'_>,
     options: &AcceptOptions,
 ) -> Taken {
-    let _one_at_a_time = shared.accepting.lock();
     // A stopping process takes no peer any more, though this thread may not
     // have heard yet: it would take its own connection to the new process.
     if matches!(socket.owner, Owner::Peers { .. })
@@ -334,6 +354,11 @@ fn accept(
         Owner::Frontend { proxy, bind } => Some((proxy, bind)),
         Owner::Cli { .. } | Owner::Forward { .. } | Owner::Peers { .. } => None,
     };
+    // A limit on a rate is looked at and counted against by one thread at a
+    // time, or two would each take what is left of it.
+    let _one_at_a_time = frontend
+        .filter(|&(proxy, bind)| rate_limited(shared, proxy, bind))
+        .map(|_| shared.accepting.lock());
     if let Some((proxy, bind)) = frontend
         && let Some(wait) = rate_wait(shared, proxy, bind)
     {
@@ -354,8 +379,7 @@ fn accept(
     match pending.accept_detached(options) {
         Some(Ok((connection, peer))) => {
             shared.jobs.fetch_add(1, Ordering::AcqRel);
-            // While no other thread holds counts it may give back.
-            count(shared, socket);
+            count(shared, socket, counts._listener.taken, counts.frontend_taken());
             note_room(shared, socket);
             let arriving = frontend.map(|(proxy, _)| Arriving::new(shared, proxy));
             let slot = Slot {
@@ -367,7 +391,12 @@ fn accept(
             Taken::Connection(connection, peer, slot, arriving)
         }
         Some(Err(error)) => Taken::Failed(error),
-        None => Taken::Nothing,
+        None => {
+            // A thread which found a limit reached by these waits to be told.
+            drop(counts);
+            shared.released.notify_waiters();
+            Taken::Nothing
+        }
     }
 }
 
@@ -413,7 +442,7 @@ impl Socket {
 }
 
 /// Counts an accepted connection (`listener_accept`).
-fn count(shared: &Shared, socket: &Socket) {
+fn count(shared: &Shared, socket: &Socket, own: u32, frontend: u32) {
     let now = shared.clock.now();
     // `maxconn` counts as reached by the connection which leaves no room.
     let limit = shared.max_connections.load(Ordering::Relaxed);
@@ -443,8 +472,7 @@ fn count(shared: &Shared, socket: &Socket) {
     };
     totals.conn_rate.count(now);
     drop(totals);
-    let frontend = u64::from(shared.states[proxy].connections.load(Ordering::Relaxed));
-    let own = u64::from(socket.connections.load(Ordering::Relaxed));
+    let (frontend, own) = (u64::from(frontend), u64::from(own));
     shared.states[proxy].front.lock().conn_rate.count(now);
     for (counters, held) in [
         (&shared.states[proxy].front, frontend),
@@ -678,6 +706,10 @@ pub async fn run(
                 tokio::select! {
                     () = released => {}
                     _ = state.changed() => {}
+                    // As C's second for a full process: the limit may have
+                    // been reached by counts another thread was about to give
+                    // back before any of its own.
+                    () = sleep(Duration::from_secs(1)) => {}
                 }
                 continue;
             }
