@@ -24,7 +24,8 @@ pub struct Demand<'a> {
     pub first: bool,
     /// It did not come straight out of a look at the sockets, so one which the
     /// server has closed meanwhile may not have been heard of: a stream of
-    /// HTTP/2 or HTTP/3, or a health check. C looks in each round of its loop.
+    /// HTTP/2 whose connection did not have to wait for it, one of HTTP/3, or a
+    /// health check. C looks in each round of its loop.
     pub unlooked: bool,
 }
 
