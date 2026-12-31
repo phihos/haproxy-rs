@@ -45,6 +45,10 @@ Sets beside `ends.py`, each run with both binaries (their first lines say how):
   attempt with a delay ahead, and a queue, end an end known before with `--`;
 - `TLS=1 ends.py` (with `s.pem`): the same ends with TLS on both sides.
 
+`tcp_connect_ends.py` varies in the reference too. Save two runs of it, and count only the rows where those agree and
+ours differs from both, the last column (milliseconds) left out. Do the same for a build of `main`, to see what the
+change fixed and what it broke.
+
 `ends.py` (copy to a scratch directory): run once with `../upstream/ref/haproxy`, once with `target/debug/haproxy`,
 `diff`. In `tcp` mode the `t:` cases print the line of the case before when the log is late: compare the set.
 The reference's answers shift with timing for a client which closes at once after its request.

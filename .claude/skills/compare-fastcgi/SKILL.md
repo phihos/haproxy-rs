@@ -90,7 +90,11 @@ The server's mux and endpoint slots come from two places of mux_fcgi.c: `fcgi_co
 read ends at the end of `fcgi_process_demux`, send errors in `fcgi_send`, the timeout task, `fcgi_release`, the aborts
 of a soft stop) and `se_report_term_evt` (the stream's endpoint: `fcgi_strm_propagate_term_flags`, which runs again
 with each `rcv_buf` which leaves nothing, hence `E6E1E6`; `fcgi_strm_send_abort`: `C`; `fcgi_snd_buf` of a stream in
-error). Ours tells both from `stream/ends.rs`.
+error). Ours tells both from `stream/ends.rs`, which asks `fcgi::Seen`: the handle leaves it behind when it is
+dropped, before the end of the stream, so a new event of the connection or stream goes there.
+
+A line which needs nothing later (no `%B`) is written when the response's head is there, and `conclude` runs at the end
+of the stream: what such a line shows is added in `ends::places`. Look at one request with and without `%B`.
 
 ## The random cases
 
