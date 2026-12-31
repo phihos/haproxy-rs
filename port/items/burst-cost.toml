@@ -1,0 +1,17 @@
+title = "What it costs to answer each request of a burst at once"
+status = "ready"
+priority = 11
+depends_on = ["burst-latency"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/connect.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_snd_buf(), h2_send()", "src/task.c: run_tasks_from_lists()"]
+vtc = []
+details = """
+Since burst-latency a finished HTTP/2 answer is written by its stream (`Conn::write_now`). On optimised builds (31 December, load 2 to 5, two runs each, us):
+- better: p50 at 40 connections 809 to 756 (C 705), TLS 1057 to 950 (C 964), answers of the proxy itself 484 to 396 (C 380), 100 of those 938 to 792 (C 789), 200 of those 1737 to 1517 (C 1508).
+- worse: 200 connections to a server p50 4190 and 4143 before, 4834 and 6111 after (C 3868), last answer 5.0 to 7.5 ms (C 6.1); CPU per request of a burst 5 to 8% more with a server, 14 to 20% more for 100 and 200 answers of the proxy itself (9.9 to 11.7 us, C 10.6), with the same number of instructions and system calls.
+1. Where the CPU goes with equal instructions: `perf stat` or cachegrind's figures for instruction and data cache misses per request, before and after, and the kernel's part (a write wakes the client: softirq and wake-ups charged to the proxy). C writes at the same points and pays less.
+2. Why the last answers of 200 through a server come later: likely the answers are written between the reads of requests, so that the requests to the server leave later. Strace the order at 200 beside C's; what C does first there (its tasklet classes put I/O before streams, or not) is the model.
+3. A connection with several streams still writes from its task; C writes from the stream there too. 4 connections with 10 streams: p50 742 to 666, C 625.
+A change is kept if p50 at 40 and 100 stays where it is now.
+"""
