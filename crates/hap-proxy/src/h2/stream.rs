@@ -443,6 +443,12 @@ impl Request for H2Request<'_> {
         self.reserve = bytes;
     }
 
+    fn all_arrived(&self) -> bool {
+        let conn = self.link.borrow();
+        let stream = conn.streams.get(&self.sid);
+        *self.complete || stream.is_some_and(|s| s.flags.end_received && s.rx.length <= self.room)
+    }
+
     fn complete(&self) -> bool {
         *self.complete
     }

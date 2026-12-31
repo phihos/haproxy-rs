@@ -100,6 +100,20 @@ impl Probe {
         self.report(Place::Fd, false, event::SHUTW);
     }
 
+    /// `TCP_QUICKACK` 1, for an Internet connection which is still open.
+    pub fn quickack(&self) {
+        // Held while the descriptor is used.
+        let ending = self
+            .ending
+            .info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if ending.is_none() && self.options.inet {
+            let fd = self.options.fd;
+            let _ = sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, 1);
+        }
+    }
+
     /// `TCP_SAVED_SYN`: the headers of the SYN, which the system gives once
     /// and only with `TCP_SAVE_SYN` on the listener. Nothing for a connection
     /// which is over or not of TCP.

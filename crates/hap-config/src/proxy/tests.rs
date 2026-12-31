@@ -349,3 +349,22 @@ fn key_on_a_curve_without_a_crate() {
     let what = "the elliptic curve of the JWT key of /etc/ha/p224.pem";
     assert_eq!(refused, [(what.to_owned(), 2)]);
 }
+
+#[test]
+fn smart_accept_delays_acknowledgements() {
+    // C: `check_config_validity`: always with the option, in HTTP mode unless refused.
+    for (mode, option, delayed) in [
+        ("http", "", true),
+        ("http", "no option tcp-smart-accept", false),
+        ("tcp", "", false),
+        ("tcp", "option tcp-smart-accept", true),
+    ] {
+        let proxies = accepted(&format!(
+            "frontend f\n mode {mode}\n {option}\n bind 127.0.0.1:1234\n timeout client 1s\n"
+        ));
+        assert_eq!(
+            proxies.list[0].binds[0].delayed_ack, delayed,
+            "{mode} {option}"
+        );
+    }
+}

@@ -178,7 +178,6 @@ const OPTIONS3: &[Entry] = &[
 const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::SPLICE_RESPONSE)
     .union(Flags::SPLICE_AUTO)
-    .union(Flags::TCP_SMART_ACCEPT)
     .union(Flags::TCP_SMART_CONNECT)
     .union(Flags::INDEPENDENT_STREAMS)
     // served by `show stat`
@@ -186,6 +185,7 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::CONTSTATS)
     .union(Flags::HTTP_NO_DELAY)
     // served by the streams and the listeners
+    .union(Flags::TCP_SMART_ACCEPT)
     .union(Flags::CHECKCACHE)
     .union(Flags::CLITCPKA)
     .union(Flags::SRVTCPKA)

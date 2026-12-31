@@ -147,6 +147,10 @@ pub struct BindLine {
     pub tcp_ss: u8,
     pub tls: BindTls,
     pub quic: BindQuic,
+    /// Acknowledgements of what comes wait to go with what is sent
+    /// (`BC_O_NOQUICKACK`). Of the lines of proxies, which `option
+    /// tcp-smart-accept` rules; a line of another section has it by `ssl`.
+    pub delayed_ack: bool,
     /// The addresses are QUIC ones.
     pub quic_transport: bool,
 }

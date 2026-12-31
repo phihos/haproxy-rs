@@ -1,6 +1,7 @@
 //! The checks that need all sections.
 //! C: cfgparse.c: check_config_validity(), proxy.c: proxy_finalize()
 
+use crate::proxy::options::Flags;
 use hap_core::msg;
 use hap_http::h1::parse_raw_response;
 use hap_http::status;
@@ -584,6 +585,16 @@ fn prepare_binds(
     status
 }
 
+/// `smart accept mode is automatic in HTTP mode` (`check_config_validity`).
+fn delay_acknowledgements(proxy: &mut Proxy) {
+    let asked = proxy.options.on.contains(Flags::TCP_SMART_ACCEPT);
+    let refused = proxy.options.off.contains(Flags::TCP_SMART_ACCEPT);
+    let http = proxy.mode == Mode::Http;
+    for line in &mut proxy.binds {
+        line.delayed_ack = asked || !refused && (http || line.tls.enabled);
+    }
+}
+
 fn write_target(
     list: &[Proxy],
     shared: &[StickTable],
@@ -784,6 +795,7 @@ impl Checks<'_> {
                 return errors;
             }
         }
+        delay_acknowledgements(&mut list[at]);
         persistence::ignored_without_http(self.diag, &list[at]);
         balance::ignored_without_http(self.diag, &mut list[at]);
         logging::fall_back_to_tcp(self.diag, &mut list[at]);

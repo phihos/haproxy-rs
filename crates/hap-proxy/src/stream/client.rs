@@ -102,6 +102,11 @@ pub trait Request {
         None
     }
 
+    /// Whether all that is left of the request has been read from the client.
+    fn all_arrived(&self) -> bool {
+        self.complete()
+    }
+
     /// The length of the body as announced so far: `content-length`, or the
     /// chunks begun (`sedesc->kip`).
     fn body_size(&self) -> u64;

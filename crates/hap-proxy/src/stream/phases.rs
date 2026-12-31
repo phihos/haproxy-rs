@@ -31,6 +31,7 @@ use super::monitor;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
+use crate::Owner;
 use crate::checks::Observed;
 use crate::filters::buffers_requests;
 use crate::filters::{self, analysers as ana};
@@ -228,6 +229,7 @@ fn analyse_request<'s, C: Client>(
         if !log::request_processed(stream) {
             return Err(Intercept::Error(500, *b"PR"));
         }
+        acknowledge_body(stream, client);
         // A form's parameters may choose the server, so its body is waited for
         // (`AN_REQ_HTTP_BODY`).
         if matches!(backend.balance, Balance::UrlParam(_))
@@ -292,6 +294,7 @@ fn service_ready<'a, C: Client>(
             stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
             return answer(stream, client, Intercept::Error(500, *b"PR")).await;
         }
+        acknowledge_body(stream, client);
         analyse::forwarding(stream);
         if let Err(intercept) = filtering::headers(stream, client).await {
             return answer(stream, client, intercept).await;
@@ -769,6 +772,25 @@ async fn http_process<'a, C: Client>(
         }
     }
     Ok(())
+}
+
+/// Has what the client sends acknowledged at once again, where its `bind` line holds that back and
+/// the request's body is still to come: the client may wait for it (`http_process_request`).
+fn acknowledge_body<C: Client>(stream: &Stream<'_>, client: &mut C) {
+    if stream.request.eom() || client.split().0.all_arrived() {
+        return;
+    }
+    let shared = &stream.shared;
+    let owner = shared
+        .listeners
+        .get(stream.session.socket)
+        .map(|l| &l.owner);
+    if let Some(&Owner::Frontend { proxy, bind }) = owner
+        && shared.proxies[proxy].binds[bind].delayed_ack
+        && let Some(probe) = &stream.session.probe
+    {
+        probe.quickack();
+    }
 }
 
 /// What ended the wait of a suspended function.

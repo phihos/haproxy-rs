@@ -510,6 +510,13 @@ fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> Bi
         tcp_user_timeout: line.tcp_user_timeout,
         max_fd,
         netns: line.namespace.clone(),
+        no_quickack: match listener.owner {
+            Owner::Frontend { .. } => line.delayed_ack,
+            // No `option tcp-smart-accept` there, and none is HTTP.
+            Owner::Cli { .. } | Owner::Forward { .. } => line.tls.enabled,
+            // C's frontends of `peers` sections are not among those it looks at.
+            Owner::Peers { .. } => false,
+        },
         ..BindOptions::default()
     }
 }

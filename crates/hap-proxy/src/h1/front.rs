@@ -340,6 +340,29 @@ pub(crate) fn streams_events(message: &Message) -> bool {
         })
 }
 
+/// Whether the chunks which `read` continues, `skip` bytes into it, reach the end of their message.
+fn holds_last_chunk(read: &[u8], skip: u64) -> bool {
+    let mut rest = usize::try_from(skip).ok().and_then(|n| read.get(n..));
+    loop {
+        let Some(at) = rest.and_then(|r| r.iter().position(|&c| c == b'\n')) else {
+            return false;
+        };
+        let (line, after) = rest.unwrap_or_default().split_at(at + 1);
+        let digits = line.iter().map_while(|&c| char::from(c).to_digit(16));
+        let size = digits.fold(0u64, |n, d| n.saturating_mul(16).saturating_add(d.into()));
+        if !line.first().is_some_and(u8::is_ascii_hexdigit) {
+            // The end of a chunk whose data has been taken.
+            rest = Some(after);
+        } else if size == 0 {
+            // Trailers, and the empty line which ends them.
+            return after.starts_with(b"\r\n") || after.windows(4).any(|w| w == b"\r\n\r\n");
+        } else {
+            let skip = usize::try_from(size.saturating_add(2)).ok();
+            rest = skip.and_then(|n| after.get(n..));
+        }
+    }
+}
+
 /// A body which the parser has refused, with what it was looking at.
 pub struct Refused {
     pub error: ParseError,
@@ -407,6 +430,19 @@ impl Request for H1Request<'_> {
 
     async fn all_taken(&mut self) -> bool {
         self.reader.body_awaited || self.reader.drained().await
+    }
+
+    fn all_arrived(&self) -> bool {
+        let read = &self.reader.buffer[..];
+        if self.parser.flags().has(MsgFlags::CHNK) {
+            let chunk = self.parser.body_left().map_or(0, |n| n.saturating_add(2));
+            return self.parser.is_done() || holds_last_chunk(read, chunk);
+        }
+        self.parser.is_done()
+            || self
+                .parser
+                .body_left()
+                .is_some_and(|left| left <= read.len() as u64)
     }
 
     fn filtered(&mut self, held: usize) {
@@ -921,6 +957,22 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     use super::*;
+
+    #[test]
+    fn finds_the_last_chunk() {
+        for (read, skip, whole) in [
+            (&b"4\r\nabcd\r\n0\r\n\r\n"[..], 0, true),
+            (b"4;a=b\r\nabcd\r\n0\r\nx: y\r\n\r\n", 0, true),
+            (b"4\r\nabcd\r\n", 0, false),
+            (b"4\r\nabcd\r\n0\r\n", 0, false),
+            (b"cd\r\n0\r\n\r\n", 4, true),
+            (b"\r\n0\r\n\r\n", 0, true),
+            (b"ffffffffffffffffff\r\nab", 0, false),
+            (b"", 9, false),
+        ] {
+            assert_eq!(holds_last_chunk(read, skip), whole, "{read:?} {skip}");
+        }
+    }
 
     #[tokio::test]
     async fn what_waits_to_be_written_keeps_no_more_than_it_needs() {

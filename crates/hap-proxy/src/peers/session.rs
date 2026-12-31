@@ -696,6 +696,9 @@ async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<
     let config = &section.peers[at];
     let options = ConnectOptions {
         max_fd: shared.max_fd,
+        // The hello goes with the acknowledgement of the peer's answer to the connection
+        // (`option tcp-smart-connect`, which `peers_setup_frontend` sets).
+        delay_ack: true,
         ..config.options.clone()
     };
     if config.no_address {
