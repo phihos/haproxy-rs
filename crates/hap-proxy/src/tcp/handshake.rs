@@ -184,15 +184,23 @@ pub(crate) fn admit(
     Ok(())
 }
 
-/// Takes a new connection of the frontend of `session` to the point where it
-/// is served. `None` if it was refused or gave up, and is gone. The last of
-/// the values tells whether there was a handshake to do.
-pub async fn accept(
+/// What a connection has to do before its `tcp-request session` rules.
+pub struct Handshakes {
+    permit: Option<tls::Permit>,
+    expect: Expect,
+    framed: bool,
+    deadline: Option<Instant>,
+}
+
+/// What C does of a new connection within the accept (`session_accept_fd`):
+/// its `tcp-request connection` rules, and the `session` rules of one which has
+/// no handshake to do. `None` if it was refused, and is gone.
+pub fn begin(
     shared: &Arc<Shared>,
     session: &mut Session,
     bind: usize,
     mut transport: Transport,
-) -> Option<(Transport, Option<qmux::Opened>, bool)> {
+) -> Option<(Transport, Option<Box<Handshakes>>)> {
     let frontend = &shared.proxies[session.frontend];
     let line = &frontend.binds[bind];
     // One limit for all that comes before the session.
@@ -239,7 +247,41 @@ pub async fn accept(
     // connection rules are passed, whatever becomes of it after them.
     if handshakes {
         count_accepted(shared, line.tls.enabled);
+        let next = Handshakes {
+            permit,
+            expect,
+            framed,
+            deadline,
+        };
+        return Some((transport, Some(Box::new(next))));
     }
+    if let Err(drop) = session_rules(shared, session, bind, expect, false) {
+        if let Some(ttl) = drop {
+            transport.silent_drop(ttl);
+        }
+        return None;
+    }
+    count_accepted(shared, false);
+    Some((transport, None))
+}
+
+/// The handshakes of a connection, and then its `tcp-request session` rules.
+/// `None` if it was refused or gave up, and is gone.
+pub async fn finish(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+    bind: usize,
+    mut transport: Transport,
+    handshakes: Handshakes,
+) -> Option<(Transport, Option<qmux::Opened>)> {
+    let Handshakes {
+        permit,
+        expect,
+        framed,
+        deadline,
+    } = handshakes;
+    let frontend = &shared.proxies[session.frontend];
+    let line = &frontend.binds[bind];
     if expect.proxy || expect.netscaler_cip {
         let magic = line.netscaler_cip.unwrap_or_default();
         let received = headers(shared, session, &mut transport, expect, magic);
@@ -304,27 +346,38 @@ pub async fn accept(
         };
         opened = Some(done);
     }
-    let handshakes = handshakes || framed;
-    if handshakes {
-        // By the clock of the turn, as `t_close` is: C reads one `now_ns` a
-        // turn of its loop, and `%Ta` is the one less the other.
-        session.handshake = crate::clock::since(session.accepted_at).as_millis() as i64;
-    }
-    let rules = lists(frontend, |p| &p.tcp.session);
-    if !apply(shared, session, rules, &mut expect, &mut drop, None) {
-        count_refusal(shared, session, Level::Session, drop.is_some());
-        // Only a connection which had a handshake to do is logged.
-        if handshakes {
-            let name = line.name.as_deref();
-            log::handshake_error(shared, session, ErrorCode::None, None, name);
-        }
+    // By the clock of the turn, as `t_close` is: C reads one `now_ns` a turn
+    // of its loop, and `%Ta` is the one less the other.
+    session.handshake = crate::clock::since(session.accepted_at).as_millis() as i64;
+    if let Err(drop) = session_rules(shared, session, bind, expect, true) {
         if let Some(ttl) = drop {
             transport.silent_drop(ttl);
         }
         return None;
     }
-    if !handshakes {
-        count_accepted(shared, false);
+    Some((transport, opened))
+}
+
+/// Runs the `tcp-request session` rules. `Err` if they refuse the connection,
+/// which is then to be dropped, as `silent-drop` wants with the value.
+fn session_rules(
+    shared: &Arc<Shared>,
+    session: &mut Session,
+    bind: usize,
+    mut expect: Expect,
+    handshakes: bool,
+) -> Result<(), Option<u8>> {
+    let frontend = &shared.proxies[session.frontend];
+    let mut drop = None;
+    let rules = lists(frontend, |p| &p.tcp.session);
+    if apply(shared, session, rules, &mut expect, &mut drop, None) {
+        return Ok(());
     }
-    Some((transport, opened, handshakes))
+    count_refusal(shared, session, Level::Session, drop.is_some());
+    // Only a connection which had a handshake to do is logged.
+    if handshakes {
+        let name = frontend.binds[bind].name.as_deref();
+        log::handshake_error(shared, session, ErrorCode::None, None, name);
+    }
+    Err(drop)
 }

@@ -760,6 +760,9 @@ fn serve(
             crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
             return;
         }
+        if closed {
+            crate::session::behind_what_is_ready().await;
+        }
         let mut transport = reader.unsplit(writer.into_half());
         if repaired {
             // In repair mode C closes it when its socket is looked at again.

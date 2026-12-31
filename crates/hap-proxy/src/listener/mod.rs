@@ -9,13 +9,11 @@ mod spread;
 use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
 use hap_core::addr::Address;
-use std::future::{Future, poll_fn};
 use std::os::fd::AsRawFd as _;
-use std::pin::{Pin, pin};
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::task::Poll;
 use std::time::Duration;
 
 use hap_net::{
@@ -790,6 +788,8 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
         mut slot,
         arriving,
     } = handed;
+    // Outside a task's poll each look at the clock would read it anew.
+    let _turn = crate::clock::turn();
     slot.arrive(&socket.balance, thread.index);
     // Without memory to watch it, it is closed.
     let Ok(mut transport) = connection.attach() else {
@@ -910,25 +910,20 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             // For the traces of the close: every connection holds what says it,
             // so less than the `Traced` of it.
             let (fd, proxy_number, at) = (transport.as_raw_fd(), proxy as u32, socket.at as u32);
-            spawn_local(watched_in_place(|| {
-                let mut run = session::run(shared, session, bind, transport);
-                async move {
-                    // As far as it goes without waiting, which is past the
-                    // rules and, without a handshake, past its counting.
-                    let first =
-                        poll_fn(|context| Poll::Ready(Pin::new(&mut run).poll(context))).await;
-                    drop(arriving);
-                    // Not `run.await`, which would hold it a second time.
-                    if first.is_pending() {
-                        poll_fn(|context| Pin::new(&mut run).poll(context)).await;
-                    }
-                    trace::closed(&slot.shared, || trace::Traced {
-                        session: fd as usize + 1,
-                        frontend: proxy_number as usize + 1,
-                        listener: at as usize + 1,
-                    });
-                    drop(slot);
-                }
+            // What C does of a session within the accept: nothing of it waits.
+            let Some(run) = session::run(shared.clone(), session, bind, transport) else {
+                trace::closed(&shared, || traced);
+                return;
+            };
+            drop(arriving);
+            spawn_local(watched_in_place(|| async move {
+                run.await;
+                trace::closed(&slot.shared, || trace::Traced {
+                    session: fd as usize + 1,
+                    frontend: proxy_number as usize + 1,
+                    listener: at as usize + 1,
+                });
+                drop(slot);
             }));
         }
     }

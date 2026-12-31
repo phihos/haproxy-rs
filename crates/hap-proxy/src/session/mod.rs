@@ -811,15 +811,35 @@ async fn refuse_unmade<W: tokio::io::AsyncWrite + Unpin>(
     log::session_error(shared, session, 500, *b"IR", true);
 }
 
-/// Serves a connection accepted on the `bind` line `bind` of the frontend of
-/// `session`.
-///
-/// Every task of a connection holds what this returns, so it is no `async fn`,
-/// which would keep its arguments beside what it makes of them.
-pub fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) -> Run {
-    Run(Stage::Accepting(Box::pin(accept(
-        shared, session, bind, transport,
-    ))))
+/// Starts the session of a connection accepted on the `bind` line `bind` of the
+/// frontend of `session`, as far as C does it within the accept
+/// (`session_accept_fd`): nothing here waits. The future serves what is left;
+/// `None` if nothing is, the connection being gone.
+pub fn run(
+    shared: Arc<Shared>,
+    mut session: Box<Session>,
+    bind: usize,
+    transport: Transport,
+) -> Option<Run> {
+    session.accepted = now();
+    session.accepted_at = crate::clock::now();
+    let line = &shared.proxies[session.frontend].binds[bind];
+    let (proxy, cip) = (line.accept_proxy, line.netscaler_cip.is_some());
+    if proxy || cip || line.tls.enabled {
+        session.note(Stands::Shaking { proxy, cip });
+    }
+    let (transport, handshakes) = handshake::begin(&shared, &mut session, bind, transport)?;
+    let Some(handshakes) = handshakes else {
+        return complete(shared, session, bind, transport, (None, false)).map(Run);
+    };
+    Some(Run(Stage::Accepting(Box::pin(async move {
+        let (transport, opened) =
+            handshake::finish(&shared, &mut session, bind, transport, *handshakes).await?;
+        match complete(shared, session, bind, transport, (opened, true))? {
+            Stage::Accepting(accepting) => accepting.await,
+            Stage::Serving(served) => Some(served),
+        }
+    }))))
 }
 
 /// What serves a connection once it is accepted.
@@ -875,23 +895,15 @@ type Upgrade = (
     Option<crate::stream::registry::Listing>,
 );
 
-/// Takes the handshakes of a connection, and returns what serves it from here
-/// on, if anything does.
-async fn accept(
+/// What `conn_complete_session` does once the handshakes and the rules are
+/// passed: the session is counted and its connection gets a mux.
+fn complete(
     shared: Arc<Shared>,
-    mut session: Box<Session>,
+    session: Box<Session>,
     bind: usize,
     transport: Transport,
-) -> Option<Served> {
-    session.accepted = now();
-    session.accepted_at = crate::clock::now();
-    let line = &shared.proxies[session.frontend].binds[bind];
-    let (proxy, cip) = (line.accept_proxy, line.netscaler_cip.is_some());
-    if proxy || cip || line.tls.enabled {
-        session.note(Stands::Shaking { proxy, cip });
-    }
-    let (mut transport, opened, handshaken) =
-        handshake::accept(&shared, &mut session, bind, transport).await?;
+    (opened, handshaken): (Option<crate::quic::qmux::Opened>, bool),
+) -> Option<Stage> {
     let negotiated = transport
         .tls()
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
@@ -906,92 +918,115 @@ async fn accept(
         // Only a connection of HTTP/2 can be turned around.
         if session.attach.is_none() {
             count_mux(&shared, &session, 3);
-            return Some(Box::pin(crate::quic::qmux::serve(
+            return Some(Stage::Serving(Box::pin(crate::quic::qmux::serve(
                 shared, *session, transport, opened,
-            )));
+            ))));
         }
         return None;
     }
-    let mut upgrade = None;
-    // The mux of a connection which was switched to HTTP.
-    let mut switched = None;
     // A frontend of `mode log` with a `bind` line passes bytes on as one of
     // `mode tcp` does.
     if matches!(shared.proxies[session.frontend].mode, Mode::Tcp | Mode::Log) {
-        let line = &shared.proxies[session.frontend].binds[bind];
-        let fixed = line.mux.is_some_and(|m| m.name == "none");
-        let next = Box::pin(tcp::stream::run(
-            shared.clone(),
-            &mut session,
+        return Some(Stage::Accepting(Box::pin(passed_on(
+            shared,
+            session,
+            bind,
             transport,
-            negotiated,
-            fixed,
-            handshaken,
-        ))
-        .await;
-        let next = next?;
-        transport = next.client;
-        // The connection gets a mux now.
-        if next.h2 || next.qmux {
-            count_mux(&shared, &session, if next.h2 { 2 } else { 3 });
-            // All the stream held is let go before the connection is served.
-            let received = next.received;
-            next.pending.replaced();
-            drop((next.counters, next.vars, next.message_vars));
-            drop((next.record, next.captured, next.listing));
-            return Some(if next.h2 {
-                session.note(Stands::H2);
-                Box::pin(h2::run(shared, session, transport, (received, handshaken)))
-            } else {
-                Box::pin(crate::quic::qmux::upgraded(
-                    shared, *session, transport, received,
-                ))
-            });
-        }
-        count_mux(&shared, &session, 1);
-        switched = Some(if next.http1_only {
-            Mux::Http1
-        } else {
-            Mux::Either
-        });
-        upgrade = Some(Box::new((
-            next.pending,
-            next.deadline,
-            next.received,
-            next.backend,
-            next.vars,
-            next.message_vars,
-            next.record,
-            next.captured,
-            next.counters,
-            next.listing,
-        )));
+            (negotiated, handshaken),
+        ))));
     }
-    let mux = match switched {
-        Some(mux) => mux,
-        None if shared.proxies[session.frontend].mode == Mode::Http => {
-            mux(&shared, &session, bind, negotiated)
-        }
-        None => Mux::Either,
+    let mux = if shared.proxies[session.frontend].mode == Mode::Http {
+        mux(&shared, &session, bind, negotiated)
+    } else {
+        Mux::Either
     };
-    if switched.is_none() {
-        // Only a connection of HTTP/2 can be turned around (`MX_FL_REVERSABLE`):
-        // any other is closed without a word.
-        if mux != Mux::Http2 && session.attach.is_some() {
-            return None;
-        }
-        if mux == Mux::Http2 {
-            count_mux(&shared, &session, 2);
-            session.note(Stands::H2);
-            return Some(Box::pin(h2::run(
-                shared,
-                session,
-                transport,
-                (Vec::new(), handshaken),
-            )));
-        }
-        count_mux(&shared, &session, 1);
+    // Only a connection of HTTP/2 can be turned around (`MX_FL_REVERSABLE`):
+    // any other is closed without a word.
+    if mux != Mux::Http2 && session.attach.is_some() {
+        return None;
     }
+    if mux == Mux::Http2 {
+        count_mux(&shared, &session, 2);
+        session.note(Stands::H2);
+        return Some(Stage::Serving(Box::pin(h2::run(
+            shared,
+            session,
+            transport,
+            (Vec::new(), handshaken),
+        ))));
+    }
+    count_mux(&shared, &session, 1);
+    Some(Stage::Serving(http1(shared, session, transport, None, mux)))
+}
+
+/// The stream of a frontend which passes bytes on, and the mux of its
+/// connection if the stream is switched to HTTP.
+async fn passed_on(
+    shared: Arc<Shared>,
+    mut session: Box<Session>,
+    bind: usize,
+    transport: Transport,
+    (negotiated, handshaken): (bool, bool),
+) -> Option<Served> {
+    let line = &shared.proxies[session.frontend].binds[bind];
+    let fixed = line.mux.is_some_and(|m| m.name == "none");
+    let next = Box::pin(tcp::stream::run(
+        shared.clone(),
+        &mut session,
+        transport,
+        negotiated,
+        fixed,
+        handshaken,
+    ))
+    .await;
+    let next = next?;
+    let transport = next.client;
+    // The connection gets a mux now.
+    if next.h2 || next.qmux {
+        count_mux(&shared, &session, if next.h2 { 2 } else { 3 });
+        // All the stream held is let go before the connection is served.
+        let received = next.received;
+        next.pending.replaced();
+        drop((next.counters, next.vars, next.message_vars));
+        drop((next.record, next.captured, next.listing));
+        return Some(if next.h2 {
+            session.note(Stands::H2);
+            Box::pin(h2::run(shared, session, transport, (received, handshaken)))
+        } else {
+            Box::pin(crate::quic::qmux::upgraded(
+                shared, *session, transport, received,
+            ))
+        });
+    }
+    count_mux(&shared, &session, 1);
+    let mux = if next.http1_only {
+        Mux::Http1
+    } else {
+        Mux::Either
+    };
+    let upgrade = Some(Box::new((
+        next.pending,
+        next.deadline,
+        next.received,
+        next.backend,
+        next.vars,
+        next.message_vars,
+        next.record,
+        next.captured,
+        next.counters,
+        next.listing,
+    )));
+    Some(http1(shared, session, transport, upgrade, mux))
+}
+
+/// What serves a connection of HTTP/1.
+fn http1(
+    shared: Arc<Shared>,
+    session: Box<Session>,
+    mut transport: Transport,
+    upgrade: Option<Box<Upgrade>>,
+    mux: Mux,
+) -> Served {
     let more = transport.more_flag();
     let splice = transport.splice_handle();
     let hang_up = transport.hang_up_handle();
@@ -1019,7 +1054,7 @@ async fn accept(
         front,
         upgrade,
     };
-    Some(Box::pin(requests(Box::new(connection), mux)))
+    Box::pin(requests(Box::new(connection), mux))
 }
 
 /// The requests of a connection of HTTP/1, one after the other.
@@ -1094,10 +1129,29 @@ async fn close(conn: &mut Connection) {
     let _ = conn.front.writer.shutdown().await;
 }
 
+/// Lets the tasks which are ready go first, without looking for new events:
+/// the one which accepts is among them if the same poll brought a connection.
+/// C accepts as it handles the events (`listener_accept`) and ends a session
+/// only in the run of its tasklets, so a client which closes and comes back at
+/// once is counted twice.
+pub(crate) fn behind_what_is_ready() -> impl Future<Output = ()> {
+    let mut waited = false;
+    poll_fn(move |context| {
+        if std::mem::replace(&mut waited, true) {
+            return Poll::Ready(());
+        }
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+}
+
 /// Ends a connection whose wait has brought no request: it closes, is refused,
 /// or speaks HTTP/2.
 async fn finish(mut conn: Box<Connection>, end: Request) {
     conn.front.reader.read_at_most(usize::MAX);
+    if matches!(end, Request::Gone) {
+        behind_what_is_ready().await;
+    }
     let Connection {
         shared,
         session,

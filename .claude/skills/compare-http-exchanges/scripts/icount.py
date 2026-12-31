@@ -14,7 +14,8 @@ instructions go.
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
 (default 100; VARIANT=tcplog|clf|https|fmt12|three|ring|stdout changes what the `log` mode logs or where to
 (one line a request; default `option httplog` to a unix socket); `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
-closed), SIM=yes adds cache and branch misses. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS over 1 20). H2CONNS: that many client connections at once. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS 20). CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
+closed), SIM=yes adds cache and branch misses. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS over 1 20). H2CONNS: that many client connections at once. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS 20). NBTHREAD=4: four threads. In the `close` modes CLIENT=tls makes the new connections over TLS.
+CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
 the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, threading, time, socket, signal, tempfile, glob, re, collections, shutil, random
 sys.dont_write_bytecode = True
@@ -47,7 +48,7 @@ def configure(d, mode, fe, be):
     h2 = mode in ("h2", "h2ret")
     ret = mode in ("ret", "retclose", "h2ret")
     log = mode in ("log", "closelog")
-    g = "global\n  nbthread 1\n  maxconn %s\n  chroot /\n" % os.environ.get("MAXC", "100")
+    g = "global\n  nbthread %s\n  maxconn %s\n  chroot /\n" % (os.environ.get("NBTHREAD", "1"), os.environ.get("MAXC", "100"))
     dfl = "defaults\n  mode http\n  timeout client 300s\n  timeout server 300s\n  timeout connect 50s\n"
     if log:
         g += "  log %s/log.sock local0\n" % d
@@ -117,8 +118,16 @@ def keep_client(fe, n, conns=1):
     assert '"bad": 0' in r.stdout, r.stdout + r.stderr
 def close_client(fe, n, conns=1):
     req = b"GET /100 HTTP/1.1\r\nhost: a.example\r\nconnection: close\r\n\r\n"
+    context = None
+    if os.environ.get("CLIENT") == "tls":
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     for _ in range(n):
-        s = socket.create_connection(("127.0.0.1", fe)); s.sendall(req)
+        s = socket.create_connection(("127.0.0.1", fe))
+        if context:
+            s = context.wrap_socket(s)
+        s.sendall(req)
         first = s.recv(65536); assert b" 200 " in first[:20], first
         while s.recv(65536): pass
         s.close()
