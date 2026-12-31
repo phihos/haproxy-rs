@@ -38,9 +38,33 @@
    "decision": "not-applicable",
    "reason": "Adds the functions that store and check a pointer signature in a cached pool object, not yet used; ours has no such objects."
   },
+  "8fb982b15cf1af93a90752c72a65cf6150475b23": {
+   "decision": "not-applicable",
+   "reason": "Limits an aarch64 assembly form of a pointer hash in C to Linux builds; ours has no such code."
+  },
+  "a70b65ade6dce414de684b04a53d1cff3920d320": {
+   "decision": "not-affected",
+   "evidence": ".claude/skills/compare-quic-interop/runtime/idle_threads.py: 24 idle connections with thread-groups 2, nbthread 4 and shards 1 are all answered again after 5 and 10 seconds (crates/hap-proxy/src/quic/mod.rs)",
+   "fix": true,
+   "reason": "In C a descriptor given to a thread of another thread group kept the poll masks of the old group and was not read again; ours never moves a QUIC connection to another thread and has no such masks, each thread's runtime registers its own descriptors.",
+   "subject": "BUG/MEDIUM: fd: reset the polled and update masks in fd_migrate_on()",
+   "subsystems": [
+    "event-loop"
+   ]
+  },
   "c76e1c4c0d058b8c21ca48802d7379ff94a21d61": {
    "decision": "not-applicable",
    "reason": "The aarch64 form of the pointer hash for the signatures in C's memory pools, which ours does not have."
+  },
+  "d7222dce29db38aeee7ad71f3c4780e0f0e8048f": {
+   "decision": "port",
+   "fix": true,
+   "item": "pattern-duplicates",
+   "reason": "Deleting a key of a map or ACL removes all its duplicates, and clearing a generation no longer stops at an older one which still has entries.",
+   "subject": "BUG/MEDIUM: pattern: fix deletion of duplicate keys and of a generation",
+   "subsystems": [
+    "acl-patterns"
+   ]
   },
   "e333405e5e1a0f13b27781b0b4b5ddff161a5432": {
    "decision": "not-applicable",

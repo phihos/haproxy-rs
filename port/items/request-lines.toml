@@ -1,0 +1,14 @@
+title = "Memory a small request touches"
+status = "ready"
+priority = 6
+depends_on = ["fcgi-cost", "accept-last"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/runtime/"]
+subsystems = []
+upstream = []
+vtc = []
+details = """
+The most common case, kept HTTP/1 requests of 100 bytes with one thread, costs 22.1 us of CPU against 18.0 in C at 40 connections and 28.1 against 25.1 at 400 (shipped build ae06bee, 31 December, load 11; 17.3 against 16.1 at rest in the morning). Not instructions: at 40 connections ours has 37.4k a request, C 39.0k (`CONNS=40 MAXC=2000 icount.py keep ir 2000`). What differs is data: 779 lines touched a request against 371, 509 written against 199 (request-state, request-misses), and an active request holds 8 kB against 5.
+1. Which lines: `footprint.py` by structure and by phase (accept of the request, server side, response, end), ours only and in order of size. Which are written each time with the same values, which are touched once and never needed again.
+2. Say for the three largest groups what they would save in misses (`SIM=yes` with a cache as in the note of the skill) before anything is built. Small steps have been tried by request-state and thin out: a change of the shape of the exchange (one future which holds both directions, state reused by the next request of the connection in place) is what is left; give its gain, risk and size, and build it in tested steps only if the gain is above 5% of the CPU.
+3. Proof with the shipped build: `saturate.py` at 1, 40, 400 connections with 1 and 4 threads. A quick build promised gains before which the shipped one did not have (burst-cost).
+"""
