@@ -1,6 +1,6 @@
 //! What is taken or written without waiting for it.
 //!
-//! A tokio timer of no length rings with the next millisecond, so
+//! A timer of no length still waits for the timer driver, so
 //! `timeout(Duration::ZERO, ..)` holds back what finds nothing to do.
 
 use std::future::{Future, poll_fn};

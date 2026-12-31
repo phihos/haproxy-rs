@@ -73,12 +73,24 @@ shows it, which tells whether our message has C's layout.
 - Allocate all ports of one configuration while holding the sockets: two equal ports make `SO_REUSEPORT` answer with
   the other frontend, which looks like a random difference.
 
+## Timers
+
+Every timer comes from `runtime::timer`, never from `tokio::time` (a unit test sees to it). C rings at the millisecond
+`now_ms` + length; `timer` arms tokio 999,999 ns early for that, and each thread's runtime and each clock of whole
+milliseconds start on one grid (`timer::on_the_grid`, `timer::on_grid`): a new ms clock does the same, or what it works
+out to wait ends a millisecond short by its own reckoning. A deadline which is compared with the time is asked with
+`timer::is_over`; `deadline <= Instant::now()` after a wait for it is not yet true and the loop spins.
+
+`scripts/timers.py NAME=BINARY...` gives how long each kind of timer takes (p10, median, p90, shortest), `--load=N`
+beside h2load, `--wakeups=5` the returns from `epoll_wait` a second. A TCP check which only connects is reset before a
+scripted server accepts it: give it `option tcp-check`, `tcp-check connect` and a `send`.
+
 ## A wait of a millisecond
 
 `scripts/close_slot.py BINARY [h2|qmux|log|fcgi]`: how long a connection which the proxy closes itself keeps its
 place (`maxconn 1`, a peer which does not close its side). The reference needs 0.05 to 0.1 ms; above 1 ms something
-waits for a timer. `tokio`'s `timeout(Duration::ZERO, ..)` rings with the next millisecond, not at once: use
-`runtime::at_once` for a write or another future, and `runtime::discard_arrived` for the drain before a close
+waits for a timer. A timer of no length from `runtime::timer` is over at once, but it still goes through the timer
+driver: use `runtime::at_once` for a write or another future, and `runtime::discard_arrived` for the drain before a close
 (it asks the system, as `sock_drain()` does, also where the runtime has not heard of the data yet).
 
 ## Instructions of one side of a proxy
