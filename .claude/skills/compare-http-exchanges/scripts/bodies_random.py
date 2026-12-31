@@ -6,7 +6,7 @@ Lengths around one and several buffers, `content-length`, chunked (random chunks
 both sides writing in random pieces with pauses, a server or a client which stops short or half-closes. Chunk framing
 on the wire follows the chunks which arrive and not the reads, so it is compared as it is; a case whose reference run
 differs from a second one is reported as unstable and not counted."""
-import argparse, os, random, socket, subprocess, sys, tempfile, threading, time, shutil, hashlib
+import argparse, atexit, os, random, socket, subprocess, sys, tempfile, threading, time, shutil, hashlib
 from concurrent.futures import ThreadPoolExecutor
 
 a = argparse.ArgumentParser()
@@ -102,6 +102,7 @@ class Run:
     def __init__(self, binary, work, cases):
         self.cases = cases
         self.seen = {}
+        self.raw = {}
         self.srv = socket.socket()
         self.srv.bind(("127.0.0.1", 0))
         self.srv.listen(256)
@@ -110,6 +111,7 @@ class Run:
         open(cfg, "w").write("global\n nbthread 2\ndefaults\n mode http\n option http-server-close\n timeout client 2s\n timeout server 2s\n"
                              f" timeout connect 2s\nlisten l\n bind 127.0.0.1:{self.port}\n server s 127.0.0.1:{self.srv.getsockname()[1]}\n")
         self.p = subprocess.Popen([binary, "-db", "-q", "-f", cfg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        atexit.register(self.p.kill)
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", self.port), 1).close()
@@ -164,6 +166,7 @@ class Run:
                     c.shutdown(socket.SHUT_WR)
                 stop = threading.Event()
                 end = read_all(c, got, stop)
+            self.raw.setdefault(seed, {})["server"] = b"".join(got)
             record["server"] = (hashlib.sha1(b"".join(got)).hexdigest()[:12], sum(map(len, got)), end)
         except (OSError, ValueError, KeyError) as e:
             self.seen.setdefault(int(b"".join(got).split()[1][1:]) if got else -1, {})["server"] = (type(e).__name__,)
@@ -215,6 +218,7 @@ class Run:
         t.join(5)
         s.close()
         whole = b"".join(got)
+        self.raw.setdefault(seed, {})["client"] = whole
         record["client"] = (whole[:15].decode("latin1"), hashlib.sha1(whole).hexdigest()[:12], len(whole), end)
 
     def finish(self):
@@ -224,25 +228,47 @@ class Run:
         self.srv.close()
 
 
+def chunks(message):
+    """The sizes of the chunks of a chunked body, for what `SHOW=1` prints."""
+    head, _, body = message.partition(b"\r\n\r\n")
+    if b"chunked" not in head.lower():
+        return len(body)
+    sizes, at = [], 0
+    while (end := body.find(b"\r\n", at)) > at:
+        size = int(body[at:end].split(b";")[0], 16)
+        sizes.append(size)
+        if size == 0:
+            break
+        at = end + 2 + size + 2
+    return sizes
+
+
 def run(binary, work, cases):
     r = Run(binary, work, cases)
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(r.client, list(cases)))
     r.finish()
-    return r.seen
+    return r.seen, r.raw
 
 
 work = tempfile.mkdtemp(prefix="bodies-random-")
 cases = {s: make(s) for s in range(args.seed, args.seed + args.cases)}
 with ThreadPoolExecutor(len(args.binaries) + 2) as pool:
     results = list(pool.map(lambda b: run(b, work, cases), [REF, REF] + args.binaries))
+raws = [raw for _, raw in results]
+results = [seen for seen, _ in results]
 first, second = results[0], results[1]
 unstable = [s for s in cases if first.get(s) != second.get(s)]
 print(f"{len(cases)} cases, {len(unstable)} unstable in the reference")
-for binary, seen in zip(args.binaries, results[2:]):
+for binary, seen, raw in zip(args.binaries, results[2:], raws[2:]):
     differ = [s for s in cases if s not in unstable and seen.get(s) != first.get(s)]
     print(f"{binary}: {len(differ)} differ")
     for s in differ[:12]:
         c = cases[s]
         print(f"  seed {s} up={c['up']} {c['framing']} size={c['size']} short={c['short']} half={c['half']}\n    ref  {first.get(s)}\n    ours {seen.get(s)}")
+        if os.environ.get("SHOW"):
+            for side in ("client", "server"):
+                ref, ours = raws[0].get(s, {}).get(side, b""), raw.get(s, {}).get(side, b"")
+                if ref != ours:
+                    print(f"    {side} gets: ref {chunks(ref)} ours {chunks(ours)}")
 shutil.rmtree(work)

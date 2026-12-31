@@ -634,13 +634,18 @@ pub(super) fn receive_response<'r>(
                 && !source.is_done()
                 && !lane.wants()
                 && shared.global.tune.fast_forward
-                && forwarding.is_some()
-                && client.lends();
+                && forwarding.is_some();
             // There the body is read into the client's buffer, as much as that takes in one piece.
             // Without a copy of its own, where both sides can.
             // A length which a rule has made up is found out on the way through the message.
-            let passed_h1 = passed_h1 && client.body_room() == source.body_left();
-            let lends = (forwarded || passed_h1) && source.lends() && client.lends();
+            let lends_h1 = passed_h1
+                && client.body_room() == source.body_left()
+                // Until a whole piece of the data is to come, C reads and parses what follows with it.
+                && (!matches!(piece, Piece::Message)
+                    || source
+                        .body_left()
+                        .is_some_and(|left| left >= piece.room(buffer_size(shared)) as u64));
+            let lends = (forwarded || lends_h1) && source.lends() && client.lends();
             if lends && source.owes_turn() {
                 parked!(yield_now().await);
                 source.turn_had();
@@ -657,7 +662,9 @@ pub(super) fn receive_response<'r>(
                 if !lends && !(came_short && asked >= room) && !source.top_up_for(room).await {
                     closed = true;
                 }
-            } else if forwarded && !source.top_up(stream.response.free_data()).await {
+            } else if (forwarded || passed_h1 && matches!(piece, Piece::Message))
+                && !source.top_up(stream.response.free_data()).await
+            {
                 closed = true;
             }
             // Between two connections of HTTP/1 nothing of the buffer is kept free
@@ -782,7 +789,7 @@ pub(super) fn receive_response<'r>(
             let mut parsed = if lends {
                 let room = reserved.unwrap_or_default();
                 // C reads behind a rest in its buffer whatever the read before brought.
-                let behind = passed_h1 || !(came_short && asked >= room);
+                let behind = lends_h1 || !(came_short && asked >= room);
                 let left = forwarding
                     .as_ref()
                     .and_then(|_| source.unbuffered_body_left());
@@ -824,7 +831,7 @@ pub(super) fn receive_response<'r>(
                     stream.response.set_eom();
                 }
                 if lent != 0 {
-                    if passed_h1 {
+                    if lends_h1 {
                         piece = piece.next(lent == room);
                     }
                     stream.record.bytes_out += lent as u64;
