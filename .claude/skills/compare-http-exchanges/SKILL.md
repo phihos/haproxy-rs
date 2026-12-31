@@ -1411,6 +1411,13 @@ backends without servers, one backend of many, with and without `check`. A vecto
 `typesize.py` gives a struct's size. A type which looks small can be large (`Slots` was 1300 bytes, in every name).
 Callgrind of a whole start is ended by the watchdog after the parse, which it shows all the same.
 
+## A large body: count a frame, not a request
+
+`SIZE=1m TLS=1 counts.py ...` counts for a download; C does one read and one write a frame of 16 kB in one wake-up of the
+server's connection, so a second task polled for each frame shows as polls a request of twice the frames. `scripts/h2mixed.py`
+times light requests beside heavy downloads: a change which spares turns of the queue must be measured by it, since each turn
+less is a light request which waits longer. What a stream writes itself (`Conn::write_now`) spares the connection's task.
+
 ## How often things run: `scripts/counts.py`
 
 `counts.py BINARY h1|h2|h3 CONNS [N]`: per request, system calls and those which failed (strace), C's tasks and tasklets
