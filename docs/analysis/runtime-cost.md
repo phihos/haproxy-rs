@@ -277,3 +277,5 @@ So the gap is in user space and in no single part. An own event loop can save at
 - Containers often forbid io_uring (seccomp, `kernel.io_uring_disabled`), so epoll must stay as well.
 
 31 December, `h1-bulk`: between two HTTP/1 connections without filters a body is read straight into the buffer it is sent from. Shipped builds, us of CPU for 1 MB, C, before, after (with `request-lines`): TLS upload 830, 903, 620; TLS download 1103, 1025, 952; clear-text download 517 to 553, 446 to 455, 462. 68 sends a MB for uploads, 128 before. p50 of small requests beside such transfers is still about twice C's (`h1-bulk-rest`).
+
+31 December, `h2-download-rest`: a stream alone on its HTTP/2 connection writes its frames itself. For 1 MB: polls of tasks 81 to 25, wake-ups 103 to 28, instructions 604k to 459k. Shipped builds, us of CPU over TLS, before, a copy of it, after, C: 1 MB at four threads 700, 700, 679, 651; 100 kB 102, 102, 97, 94; 16 kB 45, 44, 43, 42; at one thread 1 MB varied from 750 to 1067 in every build, which decides nothing.

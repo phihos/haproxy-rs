@@ -1,0 +1,16 @@
+title = "HTTP/2 bodies: servers over HTTP/2, frame sizes with settings, memory of stalled streams"
+status = "ready"
+priority = 11
+depends_on = ["h2-download-rest", "h1-bulk-rest"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/filters/cache.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2s_make_data(), h2_nego_ff(), h2_snd_buf()"]
+vtc = []
+details = """
+Left by h2-download-rest, 31 December; `h2windows.py`, `hitsizes.py`, `h2download_load.py` of compare-http-exchanges.
+1. Cache hits (`hitsizes.py h2 100000`): C sends frames of 16375 and an empty one with END_STREAM, ours 16328. `H2Response` has no `body_room` and `send_body`; `pass_body` in stream/service.rs keeps the end for the stream.
+2. Frame sizes with `tune.disable-fast-forward`, `tune.disable-zero-copy-forwarding`, `tune.h2.zero-copy-fwd-send off`, `tune.h1.zero-copy-fwd-recv off`: C cuts 15222, 1154, 0, ours 15222, 85, 1040, 29, 0. `forwarding.is_some()` in `forwarded` alone made more cases differ (161 to 221).
+3. A stalled connection with four streams holds about 1.25 times C's memory (300 clients: 61.0 and 48.7 MB).
+4. A server over HTTP/2: one copy more than in C, an estimated 1.5 to 2% of such a download; measure the bound first.
+5. The proxy's own code takes about twice C's CPU for a MB (quick builds 187 and 88 us of 1100), spread over `receive_response`, the connection's loop and tokio.
+"""
