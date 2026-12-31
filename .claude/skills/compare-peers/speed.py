@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """How long a newcomer takes to learn a table from a peer, for every pairing.
 
-  speed.py <reference haproxy> <our haproxy> [--entries N] [--runs N] [--only CC,RR] [--nbthread N]
+  speed.py <reference haproxy> <our haproxy> [--entries N] [--runs N] [--only CC,RR] [--nbthread N] [--shuffle]
 
 The teacher (first letter) is filled once; the learner (second letter) is
 started again for each run. The time runs from the learner's first entry to
 its last. Use release builds, and say what else ran.
 """
-import argparse, os, re, shutil, socket, subprocess, sys, tempfile, time
+import argparse, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +22,7 @@ def main():
     a.add_argument("--runs", type=int, default=5)
     a.add_argument("--only", default="CC,RR,CR,RC")
     a.add_argument("--nbthread", type=int, default=2)
+    a.add_argument("--shuffle", action="store_true", help="keys reach the teacher in no order")
     args = a.parse_args()
     programs = {"C": os.path.abspath(args.reference), "R": os.path.abspath(args.ours)}
     for pair in args.only.split(","):
@@ -58,9 +59,12 @@ def main():
 
         try:
             start("A", pair[0])
+            order = list(range(args.entries))
+            if args.shuffle:
+                random.Random(1).shuffle(order)
             for first in range(0, args.entries, 200):
                 cli(f"{d}/A.s", ";".join(f"set table t key key-{i:08d} data.gpc0 {i % 1000} data.conn_cnt 3"
-                                         for i in range(first, min(first + 200, args.entries))))
+                                         for i in order[first:first + 200]))
             assert used("A") == args.entries, used("A")
             # It teaches in full only once its own resync is over.
             time.sleep(11)

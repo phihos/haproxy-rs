@@ -20,7 +20,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `lesson.py` | How many of the entries of one burst a lesson asked in its middle holds (one program; run both). |
 | `load.py` | Many connections counting requests in a shared table: both nodes must hold the exact number of every key. |
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
-| `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load and how many runs took over a second, which is a lesson sent twice). |
+| `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load and how many runs took over a second: at sizes which are learnt well below that, a lesson sent twice; `--shuffle`: keys in no order). |
 | `entry_mem.py` | Resident bytes an entry takes, by shape of key and data, before and after a walk of the table. |
 | `lesson_waits.py` | Where the time of a lesson goes: CPU, wait for a core, sleeps and the teacher's `TCP_INFO` (segments, stopped by the window), pairings in turns (release builds, root). |
 | `resync.py` | What a teacher sends a newcomer while entries expire, and what each holds over time (release builds). |
@@ -39,7 +39,9 @@ single file with the old and the new one, `rustc -O`, 100,000 entries.
 Keys are found by hash and put in order only when something walks the table (`show table`, dumps, `clear table`), so
 time a walk of a table which has just been filled as well as the next one. To time the structures without the program,
 write one file with the old and the new one behind a trait and run each with 100k, 1M and 3M keys in order and shuffled:
-in order hides most misses, and hides what a structure which puts keys at random places costs.
+in order hides most misses, and hides what a structure which puts keys at random places costs. The same holds for a
+lesson: `speed.py`, `cost.py` and `instr.py` send keys in ascending order, which a tree takes far faster than the
+shuffled keys of real tables; give both (`speed.py --shuffle`).
 
 To time the table without the program, depend on `hap-stick` by path from a crate of your own in the scratchpad
 (copy `Cargo.lock`, build `--release --offline` with a `CARGO_TARGET_DIR` there) and call what `learn.rs` calls
