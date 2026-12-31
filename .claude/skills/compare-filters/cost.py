@@ -4,7 +4,7 @@
   python3 -B cost.py ir NAME=BINARY... [-- CASE...]                      instructions a request (callgrind)
   python3 -B cost.py strace NAME=BINARY... [-- CASE...]                  system calls a request
   python3 -B cost.py dump BINARY CASE OUT [N]                            keeps the dump for `icount.py sum OUT N`
-Cases are `<filter>-<get|post>`; post is 60 kB of request body. Default: all of CASES."""
+Cases are `<filter>-<get|post>`; post is 60 kB of request body. Default: all of CASES. SIZE=1048576: the response's body."""
 import glob, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, time, statistics, resource
 from concurrent.futures import ThreadPoolExecutor
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
@@ -83,7 +83,7 @@ def run(tools, binary, case, mode, out=None, n=None):
     fe, be, agent = free_port(), free_port(), free_port()
     procs = []
     try:
-        procs.append(subprocess.Popen([tools + "/cost", "serve", str(be), "20000" if kind == "comp" else "100"]))
+        procs.append(subprocess.Popen([tools + "/cost", "serve", str(be), os.environ.get("SIZE", "20000" if kind == "comp" else "100")]))
         if kind == "spoe":
             procs.append(subprocess.Popen([tools + "/fastagent", str(agent)]))
         cmd = [binary, "-db", "-f", config(d, kind, fe, be, agent)]

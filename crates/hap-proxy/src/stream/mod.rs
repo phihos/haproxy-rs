@@ -838,8 +838,10 @@ impl<'a> Stream<'a> {
                 }
             };
             client.served_by(me.backend);
-            if me.filters.is_some() {
-                rarely::rarely(filtering::end(&mut me)).await;
+            if me.filters.is_some()
+                && let Some(from) = filtering::end_at_once(&mut me)
+            {
+                rarely::rarely(filtering::end_waiting(&mut me, from)).await;
             }
             // What came for a tunnel which did not stand was still received.
             let early = client.split().0.early().min(me.request.free_data());

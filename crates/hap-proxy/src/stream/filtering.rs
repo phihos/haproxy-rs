@@ -366,18 +366,48 @@ fn body_failure<'a>(stream: &mut Stream<'_>, failed: Failed, state: u8) -> Inter
 }
 
 /// Both directions are through, or the stream ends (`AN_REQ_FLT_END`, `AN_RES_FLT_END`): every filter is
-/// told, and what waits is asked again only at the time it has named.
+/// told. None waits, but one which asks for it: then the direction which is left to [`end`] is given.
+pub(crate) fn end_at_once(stream: &mut Stream<'_>) -> Option<Direction> {
+    let filters = stream.filters.clone()?;
+    filters.last_look(stream);
+    for direction in [Direction::Request, Direction::Response] {
+        if let Ok(Step::Wait) = filters.end_analyze(direction, stream) {
+            return Some(direction);
+        }
+    }
+    filters.release();
+    None
+}
+
+/// [`end_at_once`] with the waiting.
 pub(crate) async fn end(stream: &mut Stream<'_>) {
+    if let Some(from) = end_at_once(stream) {
+        end_waiting(stream, from).await;
+    }
+}
+
+/// The rest of [`end_at_once`], from the filter which waits, which is asked again only at the time it has
+/// named.
+pub(super) async fn end_waiting(stream: &mut Stream<'_>, from: Direction) {
     let Some(filters) = stream.filters.clone() else {
         return;
     };
-    filters.last_look(stream);
+    let mut waits = true;
     for direction in [Direction::Request, Direction::Response] {
-        while let Ok(Step::Wait) = filters.end_analyze(direction, stream) {
+        if direction != from && waits {
+            continue;
+        }
+        // The one which `from` names has been asked already.
+        let mut step = match std::mem::take(&mut waits) {
+            true => Ok(Step::Wait),
+            false => filters.end_analyze(direction, stream),
+        };
+        while let Ok(Step::Wait) = step {
             let Some(at) = filters.wake(direction) else {
                 break;
             };
             sleep_until(at).await;
+            step = filters.end_analyze(direction, stream);
         }
     }
     filters.release();

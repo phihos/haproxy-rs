@@ -9,7 +9,7 @@
 //! A chain is never borrowed as a whole while a filter runs, so that what a script asks of its stream can look
 //! at the other filters.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -134,10 +134,14 @@ impl Framing {
     }
 }
 
+/// Which filters, by their places in the chain.
+type Order = SmallVec<[usize; 4]>;
+
 #[derive(Default)]
 struct State {
-    /// The order requests pass them in, and the one of responses. Each look at it shares the list.
-    order: [Rc<[usize]>; 2],
+    /// The order requests pass them in, and the one of responses. Each look at it copies the list, which
+    /// a few filters leave in place.
+    order: [Order; 2],
     /// How many of the filters are the frontend's; they come first.
     frontend: usize,
     /// The exchange is over, and the backend's filters have left.
@@ -165,8 +169,8 @@ pub(crate) struct Chain {
     response_analysers: std::cell::Cell<u32>,
     /// A filter has analysers of its own.
     hooked: Cell<bool>,
-    /// Told when what a filter waits for has come by itself.
-    poke: Rc<Notify>,
+    /// Told when what a filter waits for has come by itself. Made for the first who asks.
+    poke: OnceCell<Rc<Notify>>,
 }
 
 fn side(direction: Direction) -> usize {
@@ -197,7 +201,7 @@ pub(crate) fn attach(
     let count = chain.filters.borrow().len();
     chain.state.borrow_mut().frontend = count;
     chain.tell_all(Event::StreamStart);
-    Ok((count > 0).then(|| Rc::new(chain)))
+    Ok((count > 0).then_some(chain))
 }
 
 /// Adds the filters of `backend`, which the stream of `frontend` has been given, to what it has
@@ -215,7 +219,7 @@ pub(crate) fn attach_backend(
     }
     let chain = match filters {
         Some(chain) => chain.clone(),
-        None => Rc::new(Chain::new(shared, frontend, target)),
+        None => Chain::new(shared, frontend, target),
     };
     // The switching rules are through before the backend is set.
     chain.info.analysers.remove(ana::REQ_SWITCHING_RULES);
@@ -241,13 +245,13 @@ fn entity(filter: &Slot) -> Entity {
 }
 
 impl Chain {
-    fn new(shared: &Shared, frontend: usize, target: &mut dyn Target) -> Chain {
+    fn new(shared: &Shared, frontend: usize, target: &mut dyn Target) -> Rc<Chain> {
         let info = StreamInfo {
             number: target.stream_number(),
             frontend_http: shared.proxies[frontend].mode == Mode::Http,
             ..StreamInfo::default()
         };
-        Chain {
+        Rc::new(Chain {
             entities: target.entities().clone(),
             filters: RefCell::default(),
             state: RefCell::default(),
@@ -259,8 +263,8 @@ impl Chain {
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
             hooked: Cell::new(false),
-            poke: Rc::default(),
-        }
+            poke: OnceCell::new(),
+        })
     }
 
     /// What the choice of the backend adds to the analysers (`stream_set_backend`, `flt_set_stream_backend`).
@@ -309,7 +313,7 @@ impl Chain {
         self.tell(&all, event);
     }
 
-    fn analyser_order(&self, bit: u32) -> Rc<[usize]> {
+    fn analyser_order(&self, bit: u32) -> Order {
         self.order(match ana::side_of(bit) {
             0 => Direction::Request,
             _ => Direction::Response,
@@ -445,7 +449,7 @@ impl Chain {
                         decompression::attach(shared, Direction::Response, &d.response)
                     }),
                     FilterConfig::Spoe(config) => {
-                        spoe::attach(shared, config, &proxy.name, &self.poke)
+                        spoe::attach(shared, config, &proxy.name, &self.poke())
                     }
                     _ if !http => None,
                     FilterConfig::Fcgi(config) => Some(crate::fcgi::attach_filter(config)),
@@ -474,18 +478,17 @@ impl Chain {
             order
                 .iter()
                 .filter_map(|&i| attached.get(i).copied().flatten())
-                .collect::<SmallVec<[usize; 4]>>()
+                .collect::<Order>()
         };
         let mut state = self.state.borrow_mut();
         // The backend's come after for the request and before for the response.
         let request = of(&proxy.filters.request);
         if !request.is_empty() {
-            state.order[0] = state.order[0].iter().copied().chain(request).collect();
+            state.order[0].extend(request);
         }
         let response = of(&proxy.filters.response);
         if !response.is_empty() {
-            let after = state.order[1].iter().copied();
-            state.order[1] = response.into_iter().chain(after).collect();
+            state.order[1].insert_many(0, response);
         }
         Ok(())
     }
@@ -505,7 +508,7 @@ impl Chain {
         self.filters.borrow().get(at).cloned()
     }
 
-    fn order(&self, direction: Direction) -> Rc<[usize]> {
+    fn order(&self, direction: Direction) -> Order {
         self.state.borrow().order[side(direction)].clone()
     }
 
@@ -547,7 +550,7 @@ impl Chain {
         };
         let order = self.order(direction);
         let frontend = self.state.borrow().frontend;
-        let (list, first, ends): (Rc<[usize]>, usize, u32) = match which {
+        let (list, first, ends): (Order, usize, u32) = match which {
             Which::Frontend if order.iter().all(|&at| at < frontend) => {
                 (order, 0, ana::REQ_FLT_END)
             }
@@ -636,7 +639,7 @@ impl Chain {
 
     /// Told when what a filter waits for has come.
     pub fn poke(&self) -> Rc<Notify> {
-        self.poke.clone()
+        self.poke.get_or_init(Rc::default).clone()
     }
 
     /// The SPOE filter which `send-spoe-group` rules of `proxy` mean.
