@@ -344,3 +344,4 @@
 {"item": "table-insert", "refusals": {}, "lesson": "Ask what waits meanwhile, not how long the work takes: the same clear went from 632 ms of stalled requests to 9 at the same duration. A stall which no timing of the running code shows can be the allocator's: sample all threads."}
 {"item": "lua-args-last", "refusals": {}, "lesson": "Look at what a fault leaves behind, not only at the fault: one panic in one request had made every later call into the shared state fail."}
 {"item": "tls-names-last", "refusals": {}, "lesson": "The order and the duplicates of a library's containers show in what a CLI prints: compare files with repeated and mixed objects, not only tidy ones."}
+{"item": "smart-accept", "refusals": {}, "lesson": "A setting which nothing reads can cost 44 ms a request: count readers and writers of every option. Latency has to be measured with clients which write in parts, not only with whole requests."}
