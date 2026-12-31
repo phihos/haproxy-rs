@@ -826,6 +826,21 @@ says which functions and which callers the instructions are (`sum`). What it has
   connection which then waits, it costs its whole size (11 kB per idle connection once). Read the `idle connection`
   line of `performance.py` after any change to who allocates a buffer, not only the instructions.
 
+Where the user time goes (item request-lines, December 2026):
+
+- `perf record -e cpu-clock` works although the machine has no counters. `scripts/bysource.py` splits the user time of
+  such a profile by source file, also of a build with a profile, whose stream code is a few functions of many kilobytes;
+  its head says how to build one with line tables. Compare `sys` of C and ours first: on a kept request ours is not
+  above C's, so system calls are not what to look for.
+- `scripts/locked.py` counts the locked instructions a request executes, exactly and under any load. A kept request: 361
+  before request-lines, about 285 after, C 210. Each costs some 5 ns more than a plain one, and more behind stores which
+  miss. Where they came from, and may again: `tokio::io::split` (a mutex around every read and write; use
+  `h1/split.rs` on the thread), `watch::Sender::borrow` (a read lock), a count of an `Arc` taken to end a borrow, a
+  mutex taken in each poll only to see that nothing changed. Tokio's own (readiness, wakers, task state) are some 100.
+- What an extra N lines or locked instructions cost in the running proxy, both of them: preload a throwaway shim
+  (scratchpad) which does so behind each read of a socket, and time with `saturate.py`. C reads with `recvmsg`, ours
+  with `recv`: wrap all of `recv`, `recvfrom`, `recvmsg`, or one side is not touched and seems to cost nothing.
+
 ## The proxy's own HTTP client
 
 Drive it through `expert-mode on; httpclient GET URL` on an admin stats socket, or through a Lua task, action and
