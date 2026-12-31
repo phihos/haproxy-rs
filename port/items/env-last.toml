@@ -1,0 +1,14 @@
+title = "Environment: what the master and hap-proxy still read from the process"
+status = "ready"
+priority = 14
+depends_on = ["keylog-env"]
+touches = ["crates/haproxy/src/", "crates/hap-proxy/src/lua/httpclient.rs", "crates/hap-proxy/src/cli/ssl/state.rs"]
+subsystems = []
+upstream = ["src/cli.c:3330", "src/mworker.c:1215", "src/haproxy.c:2673", "src/haproxy.c:2803", "src/haproxy.c:2823", "src/haproxy.c:3672"]
+vtc = []
+details = """
+Left by keylog-env (compare-master-worker's `environment.py`; its 64 cases differ in 6, all for point 1).
+1. C asks its environment for `HAPROXY_MWORKER_REEXEC` again and again; ours looks once, as the master starts (master/mod.rs `Start::new`). With `resetenv` or `unsetenv HAPROXY_MWORKER_REEXEC` in the global section and -W or -Ws, a reload gets another answer on the master's socket than ours gives. Read what else follows in C at the places above (the process list, -D) and do the same; show it with `show proc`, `reload`, a second reload and the end of the master.
+2. `$VAR` in the `dst` of Lua's httpclient (lua/httpclient.rs:34) and `SSL_CERT_DIR` (cli/ssl/state.rs:469) are read from the process instead of the configuration's environment: `setenv`, `unsetenv` and `resetenv` do not reach them.
+3. The master-worker scenarios `max-reloads`, `bad-global-section` and `mcli-debug-mode` differed in one of two runs beside other work and not alone: repeat them a hundred times on both programs and say which race it is.
+"""
