@@ -223,6 +223,20 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   One which makes a string of at most `SHORT_RESULT` bytes may have a `MakeLeaf` (`set_make_leaves`): it interns
   without collecting, and leaves to the full function whatever does not fit under `tune.lua.maxmem`.
 
+## Memory
+
+`scripts/memory.py kinds|rest|dump` sets the reference beside a build: bytes per object, states at rest with `nbthread 8`,
+and `stktable:dump()` of a large table. C's heap holds every state of every thread from the start, so its cost of Lua
+does not show as a difference between "with" and "without" a script; ours does. What our own heap holds, by place:
+`valgrind --tool=dhat --num-callers=40` on the debug binary (stop it with `timeout -s INT`), then add up `gb` of the
+program points by their first `hap_` frames. What counts towards `tune.lua.maxmem` is C's sizes, not ours: a
+change of layout does not move it. A library function which makes many objects must collect as it goes
+(`Lua::collect_if_due`) and drop its pins: C's collector steps at each allocation of the API, and ours only between
+instructions. A new field or a key kind of a table costs millions of times: `table.rs` asserts the sizes.
+
+`table.get_int` and `set` are inlined into their callers as long as they stay short: what was added to the hash
+part's side cost `table.sort` 2% until it was moved out of line.
+
 ## Speed
 
 - Instructions are steadier than time: scripts of about 20 M instructions under `valgrind --tool=callgrind`,
@@ -280,6 +294,10 @@ odd arguments and compares each result and error. A batch which ours answers wit
 its config (`FC_DIR=` keeps them) with `log stderr`. A batch which the reference does not finish restarts every
 process, so that what they keep (proc variables, converted dates, `txn_id32`) stays comparable; what is left is a
 handful of calls which depend on the process (`dst_conn`, the order of `dump_all_vars`).
+
+`dst_conn` 2 against 1 and `txn_id32` one behind in the batch after one which the reference did not answer are the
+probe connection of the restarted process: ours accepts the next connection before it has seen the end of the one
+the client closed, C counts that one out first (with `nbthread 1`; with more, C shows it too).
 
 To ask about single calls, write an action which appends `name .. ' ' .. tostring(value)` to a header for each of
 a list of them, and `diff` the answers of both binaries: faster than reading a batch. Lua can give what a

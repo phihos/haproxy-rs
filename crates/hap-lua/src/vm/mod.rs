@@ -474,8 +474,16 @@ impl Lua {
 
     /// What C does at every allocation of its API: for a library function which makes many objects and runs
     /// no instructions. All that the caller still needs must be on the stack, pinned or in a table.
+    ///
+    /// Not from half of a memory limit on: every step there is a whole collection, and [`Lua::make_room`] does
+    /// the one which is needed.
     pub(crate) fn collect_if_due(&mut self) {
-        if self.heap.total > self.heap.threshold && !self.gc_stopped && !self.in_finalizer() {
+        let near = self.heap.limit != 0 && self.heap.total >= self.heap.limit / 2;
+        if self.heap.total > self.heap.threshold
+            && !near
+            && !self.gc_stopped
+            && !self.in_finalizer()
+        {
             self.collect_some();
         }
     }
