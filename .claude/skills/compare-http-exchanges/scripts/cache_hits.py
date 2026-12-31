@@ -133,6 +133,20 @@ listen g
             p.wait()
 
 
+def whole_chunks(data):
+    """A miss is relayed as its pieces come, which is a matter of time: its chunks are joined. A hit has an `age`."""
+    head, found, rest = data.partition(b"\r\n\r\n")
+    if not found or b"\r\nage:" in head.lower() or b"transfer-encoding: chunked" not in head.lower():
+        return data
+    body = b""
+    while True:
+        line, found, after = rest.partition(b"\r\n")
+        n = int(line or b"0", 16)
+        if not found or not n:
+            return head + b"\r\n\r\n" + body + b"|" + rest
+        body, rest = body + after[:n], after[n + 2:]
+
+
 def blank(data):
     return re.sub(rb"(?i)\r\n(age|date): [^\r]*", rb"\r\n\1: -", data)
 
@@ -202,7 +216,7 @@ def h1(side, requests):
         for method, path, fields, version in requests:
             s.sendall(b"%s %s HTTP/%s\r\nhost: a\r\n%s\r\n" % (method, path, version, fields))
             got, data = read_response(s, data, method == b"HEAD")
-            out.append(blank(got))
+            out.append(blank(whole_chunks(got)))
             if not got or version == b"1.0" or b"close" in got.split(b"\r\n\r\n")[0]:
                 s.close()
                 s = socket.create_connection(("127.0.0.1", side.h1), 10)

@@ -173,7 +173,9 @@ impl Outgoing<'_> {
         // Once something has been sent, C's channel forwards and keeps nothing free for rules,
         // unless a filter looks at the data (the cache's does not look at what it delivers).
         let looked_at = |f: &Filters| f.filters_data(Direction::Response);
-        let forwards = self.sent && !self.filters.as_ref().is_some_and(looked_at);
+        let forwards = self.sent
+            && shared.global.tune.fast_forward
+            && !self.filters.as_ref().is_some_and(looked_at);
         let took = take_response(stream, io, if forwards { 0 } else { io.reserve });
         self.took = took != 0;
         stream.record.bytes_out += took;
@@ -416,7 +418,6 @@ pub(super) async fn run<C: Client>(
     // once the first buffer has gone (`sc_is_fastfwd_supported`).
     let global = &shared.global;
     let fast_forwards = service.forwards()
-        && global.tune.fast_forward
         && global.tune.zero_copy_forwarding
         && global.no_effect.applet_zero_copy
         && global.no_effect.h1_zero_copy_send;

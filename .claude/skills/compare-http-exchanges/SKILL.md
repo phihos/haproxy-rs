@@ -812,6 +812,13 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain ch
 python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/debug/haproxy 20 1 [hints|vary]   # once per proxy
 ```
 
+`cache_hits.py SEED [ROUNDS]` compares hits of every size byte for byte, chunk borders included, over HTTP/1, 2 and 3,
+with slow readers whose entry is replaced or expires (`GLOBAL="tune.…"` for the settings which change the chunks); 60
+rounds take half a minute and the reference agrees with itself on all of them. `bodycost.py ir|cpu
+hit,file,errorfile,stats,comp SIZES <binary>...` gives instructions or CPU a request by size. What C does with a hit:
+the first buffer goes through the stream, then what it had kept free for rules (`tune.maxrewrite`) as a chunk of its
+own, then the applet fast-forwards and the H1 mux opens one chunk for all the rest.
+
 `cachecost.py hits|misses|many|full|store|vary|footprint <binary>...` measures the cache at size (release builds);
 `NOCACHE=1` tells what the proxying under it costs, `THREADS=1` steadies the figures. `CALLGRIND=PREFIX` counts each
 load's instructions, ours and C's (`icount.py sum`; callgrind writes nothing and `callgrind_control` hangs without
