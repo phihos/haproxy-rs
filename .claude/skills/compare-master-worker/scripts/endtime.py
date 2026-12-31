@@ -135,7 +135,8 @@ def one(run, mode, n, strace=None):
         tracer.wait(10)
     # What the master's `Loading success` leaves the old worker, and whether the answer to `reload` holds the line.
     after = (gone - ready) * 1000 if ready is not None else 0
-    return gone * 1000, said * 1000, after, (answered or 0) * 1000, word in reply
+    left = (answered - ready) * 1000 if answered is not None and ready is not None else 0
+    return gone * 1000, said * 1000, after, (answered or 0) * 1000, word in reply, left
 
 
 def main():
@@ -176,8 +177,8 @@ def main():
                         q = lambda i, p: sorted(t[i] for t in times)[int(p * (len(times) - 1))]
                         held = sum(t[4] for t in times)
                         more = {'reload': '  after ready %6.2f/%6.2f' % (q(2, .5), q(2, .9)),
-                                'cli': '  after ready %6.2f/%6.2f  answer %6.2f/%6.2f  holds the line %d/%d' % (
-                                    q(2, .5), q(2, .9), q(3, .5), q(3, .9), held, len(times))}.get(mode, '')
+                                'cli': '  after ready %6.2f/%6.2f  answer %6.2f/%6.2f, after ready p10 %.2f p50 %.2f  holds the line %d/%d' % (
+                                    q(2, .5), q(2, .9), q(3, .5), q(3, .9), q(5, .1), q(5, .5), held, len(times))}.get(mode, '')
                         print('%-6s %-6s t=%d conns=%-3d %-9s exit %6.2f/%6.2f  line %6.2f/%6.2f%s' % (
                             o.label or '', mode, threads, n, extra, q(0, .5), q(0, .9), q(1, .5), q(1, .9), more),
                             flush=True)
