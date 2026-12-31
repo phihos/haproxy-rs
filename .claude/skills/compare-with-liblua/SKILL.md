@@ -245,6 +245,16 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   gc.rs, give `lua-run` `set_hook(1, ..)` returning `Hook::Yield` and resume until it is done, then `LUA_RUN=it`.
 - The order of the headers a Lua service sends is table iteration in C and differs from process to process.
 
+## Calls into the running proxy
+
+`scripts/host_calls.py C=.. ours=..` gives the cost of one `txn.sf:path()`, `t:set_var()`, `core.log()`, map lookup and
+so on, and of the start of an action: CPU time, or with `--instructions` callgrind's count (`--keep DIR` leaves a
+file a case; take the self costs of a case less those of `base`, which is the empty loop). It needs no load tool and
+says which cases fail: a call which raises measures nothing. First figures, instructions a call, release builds,
+31 December, C and ours: `sf:path` 1744 and 2811, `f:src_port` 1193 and 2297, `c:add` 213 and 3991, `get_var` 1589 and
+2964, `set_var` 1797 and 3362, `req_set_header` 4658 and 5301, `core.log` 2143 and 4024, `map:lookup` 1581 and 2957,
+`core.now` 3057 and 2818; an action which returns at once 27300 and 22800.
+
 ## Events and CertCache
 
 - A script which subscribes with a named function per list (server, `PROXY`, `get_patref("virt@map")`) and logs name,
