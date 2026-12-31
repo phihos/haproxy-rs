@@ -60,6 +60,29 @@ Python's `ssl` is the system's OpenSSL, so `hscost.py` cannot speak the new grou
 - Two listeners of a comparison on one port share its connections and it looks like a random difference: keep the
   ports a script has given out.
 
+## Is a slow start the signature?
+
+A full RSA-2048 handshake costs 2.3 times as much signing here (no AVX-512 IFMA in graviola). Before looking for anything
+else behind a slow storm of handshakes, give the reference the same signing speed: `OPENSSL_ia32cap=:~0x200000` in its
+environment hides IFMA from its OpenSSL (about 300 us more per handshake, as `hscost.py` shows).
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+q=.claude/skills/catch-up/quiet.sh
+$q python3 -I $s/firstsecond.py C=REF new=BINARY --control --bins   # h2load's first second; --cert with an ECDSA key
+$q python3 -I $s/together.py C=REF new=BINARY [--resumed] [--cert FILE]   # 400 at once, requests beside
+python3 -I $s/hsmem.py C=REF new=BINARY                              # memory of a connection stopped in its handshake
+```
+
+- Seen with item tls-first-second: with RSA the requests of the first 50 ms wait for the handshakes of the other
+  connections (their client's Finished stands behind every ClientHello in the line, in both programs), and the slowed
+  reference is slower there than ours; with ECDSA or resumed sessions there is no gap. A handshake takes three turns in
+  both: C's first finds nothing at accept, ours one behind the flight.
+- Under other people's builds the p999 of one run of the first second goes from 8 to 90 ms for either program: take six
+  runs or more and read all of them.
+- Clients which resume must give the server name the session was made with, or ours makes a full handshake
+  (docs/DEVIATIONS.md): a `resumed` count of 0 is that.
+
 ## Handshakes beside requests
 
 ```sh
