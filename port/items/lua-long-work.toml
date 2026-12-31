@@ -1,0 +1,15 @@
+title = "Long work in one Lua call or collection ends the process"
+status = "ready"
+priority = 11
+depends_on = ["lua-args-last", "table-insert"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/watchdog"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_timer_check(), hlua_hook()", "src/wdt.c", "src/debug.c"]
+vtc = []
+details = """
+Found by table-insert: with `nbthread 1`, a Lua action which calls `stktable:dump()` on a table of 1M entries works twice (2.2 s, 1.6 s in a release build); the third call in the same process ends it: Lua's "burst timeout", then the watchdog. Only ours is meant here.
+1. Find out which part takes too long: the walk, the building of the tables, or the collection of the garbage of the calls before (gc.rs: is a cycle done in one piece, or its sweep, when the heap is some hundred MB?).
+2. A script may be ended by its limits as in C; the process has to go on. The collector works in steps bounded by what has been allocated, so that no step takes longer than about a millisecond with a large heap: measure the longest pause of light requests beside a script which keeps 1M small tables and makes garbage, with `yield_latency.py`'s method.
+3. The same for the end of a stream whose state holds that much, and for `gsub`, `sort` and `table.concat` of 10 MB (lua-calls: the debug build was ended by the watchdog, C only warned).
+Limits as in lua-calls: no row of speed.py more than 2% above what it was in instructions, no `unsafe`.
+"""
