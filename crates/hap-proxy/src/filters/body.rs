@@ -59,6 +59,20 @@ impl Body {
         self.data.len()
     }
 
+    /// Replaces the data between `from` and `to`, which lie in one block, by `with`. The block stays one of its
+    /// own, and goes if nothing is left of it. C: htx_replace_blk_value, htx_remove_blk
+    pub fn replace(&mut self, from: usize, to: usize, with: &[u8]) {
+        for cut in &mut self.cuts {
+            if *cut >= to {
+                *cut = *cut + with.len() - (to - from);
+            }
+        }
+        self.data.splice(from..to, with.iter().copied());
+        let len = self.data.len();
+        self.cuts.retain(|&cut| cut > 0 && cut < len);
+        self.cuts.dedup();
+    }
+
     /// Replaces the data between `from` and `to`, or puts `insert` behind it if `from` is not inside it.
     pub fn splice(&mut self, from: usize, to: usize, insert: &[u8]) {
         let len = self.data.len();
@@ -257,6 +271,25 @@ mod tests {
         body.splice(5, 5, b"!!");
         let blocks: Vec<&[u8]> = body.blocks(1, 100).collect();
         assert_eq!(blocks, [&b"ello"[..], b"!!"]);
+    }
+
+    #[test]
+    fn a_replaced_block_stays_one() {
+        let mut body = Body::default();
+        body.push_data(b"abc".to_vec());
+        body.push_data(b"de".to_vec());
+        body.push_data(b"f".to_vec());
+        let blocks =
+            |body: &Body| -> Vec<Vec<u8>> { body.blocks(0, 100).map(<[u8]>::to_vec).collect() };
+        body.replace(0, 3, b"ABCD");
+        assert_eq!(blocks(&body), [&b"ABCD"[..], b"de", b"f"]);
+        body.replace(4, 6, b"");
+        assert_eq!(blocks(&body), [&b"ABCD"[..], b"f"]);
+        body.replace(1, 4, b"x");
+        assert_eq!(blocks(&body), [&b"Ax"[..], b"f"]);
+        body.replace(2, 3, b"");
+        body.replace(0, 2, b"");
+        assert!(blocks(&body).is_empty());
     }
 
     #[test]

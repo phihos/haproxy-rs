@@ -7,12 +7,14 @@ use hap_config::filters::compression::{Algorithm, Compression};
 use hap_core::slz::{ContentType, Format, Stream};
 use hap_http::chars::{is_lws, is_token};
 use hap_http::header::parse_qvalue;
-use hap_http::message::{Block, HeaderPos, LineFlags, Message};
+use hap_http::message::{BLOCK_OVERHEAD, HeaderPos, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use parking_lot::Mutex;
+use smallvec::SmallVec;
 
-use super::{Facts, Failed, Filter, Step, load};
+use super::body::Body;
+use super::{Cx, Facts, Failed, Filter, Step, Window, load};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 use crate::runtime::counters::FreqCounter;
@@ -597,56 +599,70 @@ impl Filter for CompressionFilter {
         true
     }
 
-    fn data(
+    /// Block by block, each of which stays a block: a chunked message shows
+    /// them. The encoder is flushed with the last data block of the window,
+    /// and a message which ends behind its data gets the end of the stream as
+    /// a block of its own.
+    // C: comp_http_payload
+    fn payload(
         &mut self,
         _direction: Direction,
-        data: Vec<u8>,
-        flush: bool,
-        last: bool,
-    ) -> Result<Vec<u8>, Failed> {
-        self.taken = data.len() as u64;
-        let out = match &mut self.encoder {
-            Some(Encoder {
-                stream: Some(stream),
-                ..
-            }) if self.processing => {
-                let mut out = Vec::new();
-                if !data.is_empty() {
-                    stream.encode(&data, &mut out, true);
-                }
-                if last {
-                    out.extend(self.end_stream());
-                } else if flush {
-                    stream.flush(&mut out);
-                    self.adapt();
-                }
-                out
+        body: &mut Body,
+        window: Window,
+        _cx: Cx<'_>,
+    ) -> Result<usize, Failed> {
+        let data_end = body.data_len();
+        let (from, to) = (window.offset.min(data_end), window.end().min(data_end));
+        let fields: SmallVec<[u64; 8]> = body
+            .trailers(window.offset, window.end())
+            .map(|block| (block.size() - BLOCK_OVERHEAD) as u64)
+            .collect();
+        // The end of the message is marked on the last data block only if no
+        // trailer block follows it.
+        let ends_with_data = body.ended && body.trailers(0, usize::MAX).next().is_none();
+        let lengths: SmallVec<[usize; 4]> = body.blocks(from, to).map(<[u8]>::len).collect();
+        let (mut at, mut end) = (from, window.end());
+        for (number, &length) in lengths.iter().enumerate() {
+            self.taken += length as u64;
+            let Some(stream) = self
+                .encoder
+                .as_mut()
+                .and_then(|e| e.stream.as_mut())
+                .filter(|_| self.processing)
+            else {
+                self.given += length as u64;
+                at += length;
+                continue;
+            };
+            let last = ends_with_data && at + length == body.data_len();
+            let mut out = Vec::new();
+            stream.encode(body.data(at, at + length), &mut out, true);
+            if last {
+                out.extend(self.end_stream());
+                self.processing = false;
+            } else if number + 1 == lengths.len() {
+                stream.flush(&mut out);
+                self.adapt();
             }
-            _ => data,
-        };
-        self.processing &= !last;
-        self.given = out.len() as u64;
-        self.count();
-        Ok(out)
-    }
-
-    fn finish(&mut self, _direction: Direction) -> Result<Vec<u8>, Failed> {
-        if !std::mem::replace(&mut self.processing, false) {
-            return Ok(Vec::new());
+            self.given += out.len() as u64;
+            body.replace(at, at + length, &out);
+            at += out.len();
+            end = end + out.len() - length;
         }
-        let out = self.end_stream();
-        self.given = out.len() as u64;
+        // `identity` copies.
+        if self.processing && !fields.is_empty() {
+            let added = self.end_stream();
+            self.processing = false;
+            let data_end = body.data_len();
+            body.splice(data_end, data_end, &added);
+            self.given += added.len() as u64;
+            end += added.len();
+        }
+        let size: u64 = fields.iter().sum();
+        self.taken += size;
+        self.given += size;
         self.count();
-        Ok(out)
-    }
-
-    fn passed(&mut self, _direction: Direction, block: &Block) {
-        let size = match block {
-            Block::Trailer(field) => (field.name.len() + field.value.len()) as u64,
-            _ => 1,
-        };
-        (self.taken, self.given) = (size, size);
-        self.count();
+        Ok(end)
     }
 
     fn completed(&mut self, direction: Direction, assigned: bool) {
