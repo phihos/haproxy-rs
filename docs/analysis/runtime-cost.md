@@ -256,3 +256,22 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 | clock reads | 0.3 / 0.0 | 0.2 / 0.0 |
 
 So the gap is in user space and in no single part. An own event loop can save at most the whole of tokio's row; if it costs what C's does, 0.3 to 0.5 us. 150 more lines of memory touched a request cost 0.3 us in C and 0.7 in ours when the misses overlap, 3.6 and 5.1 when each depends on the last. The code depends on tokio in 149 files: 156 task starts, 149 `select!` (78 with a fixed order), 114 `yield_now` whose order in the queue is behaviour, `Instant` in 109 files, `AsyncFd` in 6 files of hap-net.
+
+31 December, prototypes of the event loop (small keep-alive HTTP/1 proxies with rules, about 20 counters, three timeouts and a UDP log line; one core; machine load 4 to 13, a copy differs by up to 1 us). They do much less than a product, so compare them with each other. us of CPU a request at 40 connections, at a fixed 10,000 requests a second, and at 400:
+
+| | 40 | fixed rate | 400 | system calls |
+|---|---|---|---|---|
+| C | 21.0 | 23.9 | 22.1 | 4.3 |
+| ours | 20.6 | 23.9 | 22.5 | 4.1 |
+| tokio | 17.3 | 18.8 | 12.0 | 4.1 |
+| own loop, epoll | 16.4 | 16.8 | 11.7 | 4.1 |
+| tokio, sends after all reads | 14.3 | 15.6 | 12.3 | 4.1 |
+| own loop, epoll, sends after all reads | 14.5 | 15.2 | 11.0 | 4.1 |
+| io_uring, single shot | 12.1 | 14.1 | 10.8 | 0.2 |
+| io_uring, multishot and provided buffers | 12.5 | 14.0 | 10.2 | 0.1 |
+| io_uring receives, sends by system calls | 13.8 | 14.7 | 12.5 | 2.1 |
+
+- An own loop with epoll is worth about 5% of a prototype, an estimated 0.5 to 1 us of ours at most: not worth it for its own sake.
+- Sending after all reads is worth more than that, because origin and client sleep less; ours does this already (`stream/turns.rs`).
+- io_uring gives 1.5 to 2.7 us beyond that. Four system calls saved explain only 0.3 of it; the rest is unexplained, and waking another core is dear in this virtual machine. Receiving through the ring alone gives little.
+- Containers often forbid io_uring (seccomp, `kernel.io_uring_disabled`), so epoll must stay as well.

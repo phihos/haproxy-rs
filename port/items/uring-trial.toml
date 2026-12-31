@@ -1,0 +1,12 @@
+title = "Trial: sends of the proxy through io_uring with tokio beneath"
+status = "ready"
+priority = 5
+depends_on = ["request-thin", "h1-bulk"]
+touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/"]
+subsystems = []
+upstream = ["src/raw_sock.c: raw_sock_from_buf()"]
+vtc = []
+details = """
+A throwaway trial of 31 December runs outside the tree. This item is what follows from it: sends queued by a connection and submitted together when the thread is about to sleep, by the ring or by ordinary system calls, whichever the trial shows to pay in the product at 1, 40 and 400 connections and at a moderate fixed rate, p50 and p99 included. If neither pays, it is superseded together with `loop-seam`, `loop-own` and `loop-uring`, and runtime-cost.md says why.
+What can be seen from outside stays C's: when a write error is noticed, the order of data and FIN, bytes logged at an abort, corked last writes.
+"""

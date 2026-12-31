@@ -1,6 +1,6 @@
 title = "An event loop of our own beneath the async code"
 status = "ready"
-priority = 5
+priority = 8
 depends_on = ["loop-seam"]
 touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/", "crates/haproxy/"]
 subsystems = []
@@ -12,4 +12,5 @@ One loop a thread: epoll with a registration kept for the life of a descriptor, 
 Fairness is what can be seen from outside: light requests beside bulk transfers, thousands of tasks ready at once, accepting beside serving (`tune.runqueue-depth`, `tune.maxpollevents`, `busy-polling` and `show activity` have a meaning in C). p50, p99 and p99.9 beside C.
 To be compared again: all areas of sample_runtime.py, timeouts and termination codes, log order, reload and soft stop, QUIC with loss, Lua sleeps and yields, the watchdog and `show threads`, memory an idle connection.
 Begin only if the prototypes of 31 December (docs/analysis/runtime-cost.md) show that it pays.
+The prototypes (docs/analysis/runtime-cost.md): 0.5 to 1 us at most, which is not worth it for its own sake.
 """

@@ -85,8 +85,8 @@ Protocol crates are sans-I/O: bytes in, events and bytes out. That makes them te
 - One OS thread per HAProxy thread, each with a tokio `LocalRuntime`. Threads and
   thread groups are numbered as in C, because `thread`, `shards`, `process`, the CLI and logs expose them.
   Never use the multi-threaded tokio runtime.
-  Decided on 31 December 2026: an event loop of our own takes the place of tokio's beneath the same async code, in steps
-  (`loop-seam`, `loop-own`, then io_uring in `loop-uring`), each only if measurements show the gain. State machines by hand are not planned.
+  tokio may be replaced beneath the same async code where measurements show a gain (owner, 31 December 2026). They did not for an
+  epoll loop of our own (3 to 5%); io_uring is being tried (`uring-trial`). State machines by hand are not planned.
 - A connection is a `spawn_local` task and stays on its thread. Its futures need not be `Send`. State shared by
   threads (servers, tables, counters) uses atomics or short `parking_lot` locks, never held across `.await`.
 - Mostly-static state (proxies, rules) is immutable after startup behind `Arc`. What the CLI can change is in
