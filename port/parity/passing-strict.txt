@@ -4372,6 +4372,7 @@ kw:global.log.zero:c24207d9
 kw:global.lua-load-per-thread.elsewhere:b2f5eaff
 kw:global.lua-load-per-thread.none:ca85c6cb
 kw:global.lua-load.elsewhere:137fa792
+kw:global.lua-load.minus:cb8f8928
 kw:global.lua-load.none:6c8346ba
 kw:global.lua-prepend-path.elsewhere:ee66b0dd
 kw:global.lua-prepend-path.many:6326b642
@@ -4816,7 +4817,6 @@ kw:global.ssl-workaround-bogus-keylogfile.none:abc11c8d
 kw:global.ssl-workaround-bogus-keylogfile.word:ee1e9662
 kw:global.ssl-workaround-bogus-keylogfile.zero:12c3d352
 kw:global.stats-file.elsewhere:d1505cde
-kw:global.stats-file.many:7f196dc9
 kw:global.stats-file.minus:b0fe20db
 kw:global.stats-file.none:46473075
 kw:global.stats-file.word:9e1158f5
