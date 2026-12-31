@@ -173,6 +173,16 @@ async fn close(transport: &mut Transport, room: usize) {
     .await;
 }
 
+/// As [`close`], but what the peer sends is read and dropped until it closes.
+async fn drain(transport: &mut Transport) {
+    let _ = timeout(IDLE_TIMEOUT, async {
+        let _ = transport.shutdown().await;
+        let mut unread = [0; 4096];
+        while matches!(transport.read(&mut unread).await, Ok(1..)) {}
+    })
+    .await;
+}
+
 /// Waits for the peer to send or close, and takes what it has sent, up to
 /// `room` bytes. True if it has sent something.
 async fn hear(transport: &mut Transport, room: usize) -> bool {
@@ -339,7 +349,9 @@ async fn serve(
             );
             terminated(gone);
             gone.run_ends();
-            close(&mut transport, input.room).await;
+            // The line was not taken, and the stream of C then takes all that
+            // comes until the peer closes.
+            drain(&mut transport).await;
             return;
         }
     };
