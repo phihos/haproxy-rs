@@ -237,12 +237,19 @@ impl Table {
         }
     }
 
+    #[inline]
     pub fn get_int(&self, key: i64) -> Value {
         let index = (key as u64).wrapping_sub(1);
-        let limit = self.limit.get();
-        if index < u64::from(limit) {
+        if index < u64::from(self.limit.get()) {
             self.array[index as usize]
-        } else if index < self.array.len() as u64 {
+        } else {
+            self.get_past_limit(key)
+        }
+    }
+
+    fn get_past_limit(&self, key: i64) -> Value {
+        let index = (key as u64).wrapping_sub(1);
+        if index < self.array.len() as u64 {
             self.limit.set(key as u32);
             self.array[index as usize]
         } else {
@@ -322,6 +329,13 @@ impl Table {
                 return true;
             }
         }
+        self.set_node(key, value)
+    }
+
+    /// The hash part's half of [`Table::set_existing`], apart so that a store into the array part does not pay
+    /// for it.
+    #[inline(never)]
+    fn set_node(&mut self, key: Value, value: Value) -> bool {
         match self.find_node(key, false) {
             Some(n) => {
                 self.nodes[n].value = value;

@@ -10,11 +10,11 @@ pub(crate) mod thread;
 
 use std::sync::Arc;
 
-use crate::stdlib::base::GcParams;
 use crate::api::{Host, NoHost};
 use crate::compiler;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
+use crate::stdlib::base::GcParams;
 use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, Type, Value};
