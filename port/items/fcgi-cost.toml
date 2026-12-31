@@ -1,5 +1,5 @@
 title = "CPU of a FastCGI request"
-status = "active"
+status = "done"
 priority = 10
 depends_on = []
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-http/src/fcgi/"]
