@@ -1,0 +1,14 @@
+title = "One place in hap-net through which all code reaches the event loop"
+status = "ready"
+priority = 5
+depends_on = ["request-lines", "h1-bulk", "h2-download-rest"]
+touches = ["crates/"]
+subsystems = []
+upstream = ["src/ev_epoll.c: _do_poll()", "src/task.c: process_runnable_tasks()"]
+vtc = []
+details = """
+First step to an event loop of our own (docs/ARCHITECTURE.md, Runtime). No change of behaviour or speed.
+A module of hap-net offers what depends on tokio's runtime: starting tasks on a thread, `yield_now` and unconstrained polls, `Instant` and sleeps, readiness of descriptors, sockets of the CLI, the start of a thread's runtime, wakes from other threads, the paused clock of tests. All of crates/ uses it in place of `tokio::task`, `tokio::time`, `tokio::runtime`, `tokio::net` and `tokio::io::unix`. What needs no runtime stays tokio's: `select!`, `pin!`, `join!`, `Notify`, channels, the I/O traits.
+Mechanical, by script, in one go while no other item with files in crates/ runs. A unit test or clippy.toml (`disallowed-types`, `disallowed-methods`) keeps direct uses out. Note in the report where code relies on tokio's budget, its order of polls or its timer's rounding.
+Done when all gates pass, and instructions and CPU a request are the same as before.
+"""

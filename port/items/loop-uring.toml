@@ -1,0 +1,13 @@
+title = "io_uring beneath the event loop where the kernel permits it"
+status = "ready"
+priority = 7
+depends_on = ["loop-own"]
+touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/"]
+subsystems = []
+upstream = ["src/ev_epoll.c: _do_poll()", "src/raw_sock.c: raw_sock_to_buf()"]
+vtc = []
+details = """
+About half of the CPU of a small request is the kernel's, the same in C. Begin only if the prototypes of 31 December (docs/analysis/runtime-cost.md) show a gain at 1, 40 and 400 connections beyond the noise.
+Asked for at start; where the kernel or a container's seccomp profile refuses, epoll goes on in silence, with the same messages and behaviour. Pure Rust crate, `unsafe` in hap-net only, each block with its reason: buffers belong to the ring until their completion, also when a task ends first.
+What clients, servers, logs and the CLI see has to be the same with both, and `-vv`, `noepoll` and the polling keywords mean what they mean in C. Every comparison runs with both.
+"""

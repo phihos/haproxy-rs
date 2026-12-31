@@ -3,6 +3,8 @@
 Measured on 28 December 2026 at 57d44a9, release build, one thread, against the reference, by the item `runtime-cost`. Tools:
 `attribute.py`, `cpusplit.py` and `performance.py` of the skill compare-http-exchanges.
 
+Overtaken on 31 December 2026: ours is now 1 to 2 us from C, and an own event loop is planned (`loop-own`).
+
 **Result: tokio stays, used more sparingly.** An executor and reactor of our own would be worth an estimated 3 to 8 % of the gap in CPU
 to C, and nothing that matters in memory.
 

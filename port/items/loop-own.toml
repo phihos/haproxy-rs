@@ -1,0 +1,15 @@
+title = "An event loop of our own beneath the async code"
+status = "ready"
+priority = 5
+depends_on = ["loop-seam"]
+touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/", "crates/haproxy/"]
+subsystems = []
+upstream = ["src/ev_epoll.c: _do_poll()", "src/task.c: process_runnable_tasks()", "src/fd.c: fd_update_events()", "src/wdt.c: wdt_handler()"]
+vtc = []
+details = """
+Behind the module of `loop-seam`, chosen when building at first, so that both can be measured from the same source; the default changes only when every gate and the comparisons pass and optimised builds show the gain at 1, 40 and 400 connections and 1 and 4 threads. Then tokio's runtime features go.
+One loop a thread: epoll with a registration kept for the life of a descriptor, tasks in reused slots, a timer wheel with millisecond ticks as C's timers have, wakes from other threads by one eventfd which is written only when the thread sleeps.
+Fairness is what can be seen from outside: light requests beside bulk transfers, thousands of tasks ready at once, accepting beside serving (`tune.runqueue-depth`, `tune.maxpollevents`, `busy-polling` and `show activity` have a meaning in C). p50, p99 and p99.9 beside C.
+To be compared again: all areas of sample_runtime.py, timeouts and termination codes, log order, reload and soft stop, QUIC with loss, Lua sleeps and yields, the watchdog and `show threads`, memory an idle connection.
+Begin only if the prototypes of 31 December (docs/analysis/runtime-cost.md) show that it pays.
+"""
