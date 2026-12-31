@@ -513,6 +513,12 @@ pub trait Context {
         None
     }
 
+    /// Whether the logs of the frontend may ask the client's transport for
+    /// something (`CO_FL_XPRT_TRACKED`).
+    fn transport_tracked(&self) -> bool {
+        false
+    }
+
     /// The error of the client's connection (`conn->err_code`).
     fn connection_error(&self) -> Option<ConnectionError> {
         None

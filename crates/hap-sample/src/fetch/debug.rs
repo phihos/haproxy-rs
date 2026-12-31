@@ -17,9 +17,12 @@ const CONNECTION: u32 = 2;
 const TRANSPORT: u32 = 4;
 const SOCKET: u32 = 8;
 
-/// The flags of a connection which can carry a stream: it has its descriptor
-/// and its transport (`CO_FL_CTRL_READY`, `CO_FL_XPRT_READY`).
-const CONNECTION_READY: &str = "0x000300";
+/// The flags of a connection which can carry a stream, as C's `%#08x` writes them: it has its descriptor and
+/// its transport (`CO_FL_CTRL_READY`, `CO_FL_XPRT_READY`), and that one may be marked for the logs
+/// (`CO_FL_XPRT_TRACKED`).
+fn connection_flags(tracked: bool) -> &'static str {
+    if tracked { "0x80000300" } else { "0x000300" }
+}
 
 /// `smp_fetch_debug_str`
 pub(super) fn debug_str(
@@ -53,9 +56,10 @@ pub(super) fn debug_str(
         side.connection(kind, &mut out);
     }
     if layers & SOCKET != 0 {
+        let flags = connection_flags(!server && ctx.transport_tracked());
         let _ = write!(
             out,
-            " conn.flg={CONNECTION_READY} conn.err_code={} conn.evts={}",
+            " conn.flg={flags} conn.err_code={} conn.evts={}",
             side.error, side.events[0]
         );
     }

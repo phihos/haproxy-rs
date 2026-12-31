@@ -542,6 +542,11 @@ impl hap_sample::Context for Stream<'_> {
         self.session.probe.as_ref()?.saved_syn()
     }
 
+    fn transport_tracked(&self) -> bool {
+        let needs = self.shared.logs.proxies[self.session.frontend].needs;
+        needs.contains(crate::log::Needs::XPRT)
+    }
+
     fn mux(&self, server: bool) -> Option<Option<Mux>> {
         if server {
             self.server_conn.as_ref()?;

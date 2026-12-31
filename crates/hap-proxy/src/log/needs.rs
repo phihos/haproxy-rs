@@ -22,6 +22,9 @@ bitflags::bitflags! {
         const RSPHDR = 1 << 5;
         /// Addresses, the transport and the server, which nothing clears.
         const OTHER = 1 << 6;
+        /// The transport (`LW_XPRT`): the frontend's connections are marked
+        /// for it (`CO_FL_XPRT_TRACKED`).
+        const XPRT = 1 << 7;
     }
 }
 
@@ -36,8 +39,10 @@ fn field(field: Field) -> Needs {
         ClientCookie | RequestCaptures | RequestCaptureList => Needs::REQHDR,
         ServerCookie | ResponseCaptures | ResponseCaptureList => Needs::RSPHDR,
         Method | Path | PathOnly | Query | Uri | Version | Request | RequestCount => Needs::REQ,
-        BackendIp | BackendPort | ClientIp | ClientPort | FrontendIp | FrontendPort | SslCipher
-        | SslVersion | Server | ServerIp | ServerPort => Needs::OTHER,
+        ClientIp | ClientPort | FrontendIp | FrontendPort | SslCipher | SslVersion => {
+            Needs::OTHER | Needs::XPRT
+        }
+        BackendIp | BackendPort | Server | ServerIp | ServerPort => Needs::OTHER,
         Options | Origin | Hostname | DateUtc | DateLocal | Timestamp | Backend | Frontend
         | FrontendTransport | LogCount | Milliseconds | Pid | Date | RequestDate
         | RequestDateUtc | RequestDateLocal | TermStateCookie => Needs::INIT,
@@ -52,7 +57,7 @@ fn format(format: &LogFormat) -> Needs {
             Node::Alias(alias, _) => needs |= field(alias.field),
             Node::Expr(expr, _) => {
                 let used = expr.fetch.use_bits;
-                needs |= Needs::OTHER;
+                needs |= Needs::OTHER | Needs::XPRT;
                 if used & use_::HTTP_ANY != 0 {
                     needs |= Needs::REQ;
                 }
@@ -258,7 +263,7 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> (Needs, Option<
         .log_steps()
         .or_else(|| logging.steps.filter(|_| restored).map(|s| s.named));
     if logging.steps.is_some() {
-        needs |= Needs::REQ | Needs::RESP | Needs::BYTES | Needs::OTHER;
+        needs |= Needs::REQ | Needs::RESP | Needs::BYTES | Needs::OTHER | Needs::XPRT;
     }
     if steps.is_some() {
         needs |= Needs::REQHDR | Needs::RSPHDR;
