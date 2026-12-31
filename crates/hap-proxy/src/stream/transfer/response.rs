@@ -30,6 +30,8 @@ use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::future::poll_fn;
 use std::hint::cold_path;
 use std::rc::Rc;
@@ -169,13 +171,16 @@ impl<'a> Content<'a> {
 }
 
 /// What records, for `show errors`, what is wrong with the server's response.
-fn errors_of_response(
+/// It borrows what it can of the stream: it is made before every parse, and a
+/// count taken or given back is a locked instruction.
+fn errors_of_response<'a>(
+    shared: &'a Arc<Shared>,
+    counter: Option<&'a Arc<AtomicU32>>,
     stream: &Stream<'_>,
     progress: &Progress,
     back: &Exchange,
-) -> impl FnOnce(&Captured<'_>) -> Glitched + use<> {
+) -> impl FnOnce(&Captured<'_>) -> Glitched + use<'a> {
     use show_errors::stream_flags as flag;
-    let shared = stream.shared.clone();
     let (backend, frontend) = (stream.backend, stream.session.frontend);
     let server = stream.server;
     let source = stream.session.connection().source;
@@ -191,14 +196,13 @@ fn errors_of_response(
     if progress.request_sent.get() {
         flags |= flag::EOM_SENT;
     }
-    let counter = stream.server_conn.as_ref().and_then(|c| c.glitches.clone());
     let limit = GlitchLimit {
         threshold: shared.global.h1.be_glitches_threshold,
         max_idle: shared.global.tune.glitch_kill_max_idle,
     };
     move |captured: &Captured<'_>| {
         let mut verdict = Glitched::Tolerated;
-        if let Some(counter) = &counter
+        if let Some(counter) = counter
             && captured.glitches != 0
         {
             let total = counter.fetch_add(captured.glitches, Ordering::Relaxed) + captured.glitches;
@@ -214,7 +218,7 @@ fn errors_of_response(
             .filter(|error| !error.unmarked)
             .map_or(0, |_| flag::PARSING_ERROR);
         show_errors::capture(
-            &shared,
+            shared,
             &show_errors::Report {
                 response: true,
                 proxy: backend,
@@ -695,7 +699,6 @@ pub(super) fn receive_response<'r>(
             } else {
                 (shared.payload_limit() + stream.response.grown()).saturating_sub(used)
             };
-            let record = errors_of_response(stream, progress, back);
             let (before, was_done) = (stream.response.used(), source.is_done());
             // The filters are asked again for the room they have made before any more is taken in.
             let asks_again = std::mem::take(&mut made_room) && !closed && !source.is_done();
@@ -780,13 +783,26 @@ pub(super) fn receive_response<'r>(
                 }
                 Ok(crate::stream::upstream::Parsed { consumed: lent })
             } else {
+                let record = errors_of_response(
+                    &stream.shared,
+                    stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
+                    stream,
+                    progress,
+                    back,
+                );
                 source.parse(&mut stream.response, room, record)
             };
             // C's multiplexer reads again before the stream sends what it was given, and that goes with it.
             if parsed.is_ok() && source.refills() {
                 parked!(yield_now().await);
                 let left = room.saturating_sub(stream.response.used().saturating_sub(used_before));
-                let record = errors_of_response(stream, progress, back);
+                let record = errors_of_response(
+                &stream.shared,
+                stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
+                stream,
+                progress,
+                back,
+            );
                 parsed = source.parse(&mut stream.response, left, record);
             }
             if stream.response.used() > before || source.is_done() && !was_done {
@@ -834,7 +850,13 @@ pub(super) fn receive_response<'r>(
                 let held = log::payload(&stream.response);
                 let room = (shared.payload_limit() + stream.response.grown())
                     .saturating_sub(stream.response.used());
-                let record = errors_of_response(stream, progress, back);
+                let record = errors_of_response(
+                &stream.shared,
+                stream.server_conn.as_ref().and_then(|c| c.glitches.as_ref()),
+                stream,
+                progress,
+                back,
+            );
                 source
                     .parse(&mut stream.response, room, record)
                     .map_err(|()| ResponseError::Invalid)?;
