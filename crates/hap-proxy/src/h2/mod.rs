@@ -831,24 +831,6 @@ impl ReadTurn {
     }
 }
 
-#[cfg(test)]
-mod read_tests {
-    use super::ReadTurn;
-
-    #[test]
-    fn a_full_read_within_a_frame_is_followed_by_another() {
-        let mut reads = ReadTurn::default();
-        reads.read(100, 100, 200);
-        assert!(!reads.reads_on(false));
-        assert!(reads.reads_on(true));
-        reads.looked_at(true);
-        assert!(reads.reads_on(true));
-        // A short one leaves nothing to read.
-        reads.read(10, 100, 200);
-        assert!(!reads.reads_on(true));
-    }
-}
-
 /// `idle-ping` of the `bind` line the session came in by.
 fn bind_ping(shared: &Shared, session: &Session) -> Ping {
     let owner = shared.listeners.get(session.socket).map(|l| l.owner);

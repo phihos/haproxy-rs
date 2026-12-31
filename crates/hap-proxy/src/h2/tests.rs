@@ -503,3 +503,16 @@ fn the_kept_timer_ends_at_the_deadline_it_is_asked_for() {
         assert!(timeout(Duration::from_millis(5), never).await.is_err());
     });
 }
+
+#[test]
+fn a_full_read_within_a_frame_is_followed_by_another() {
+    let mut reads = super::ReadTurn::default();
+    reads.read(100, 100, 200);
+    assert!(!reads.reads_on(false));
+    assert!(reads.reads_on(true));
+    reads.looked_at(true);
+    assert!(reads.reads_on(true));
+    // A short one leaves nothing to read.
+    reads.read(10, 100, 200);
+    assert!(!reads.reads_on(true));
+}
