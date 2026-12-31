@@ -25,6 +25,20 @@ Traps:
 - Rust's stack-overflow handler swallows the first `SIGSEGV` or `SIGBUS` which is sent; `main` sets both back to the
   default. A new binary of the workspace which is signalled in a comparison needs the same.
 
+## What scenarios differ in by themselves
+
+C differs from itself in these too, so repeat before reading a difference as ours: an old worker ends before or after
+the reply to a reload and the next `show proc` (`max-reloads`, `bad-global-section`); master and worker write their
+startup lines in either order, which renumbers `P0`/`P1`; `user; mcli-debug-mode on` is left unanswered in about 7 of
+100 runs. Running scenarios beside each other needs a network namespace each: they share ports 18441 and 18442, and one
+run's connections then reach the other (`cumulated conns` differs). There is no `ip` here: bring `lo` up with the
+`SIOCSIFFLAGS` ioctl before `exec` under `unshare -n`.
+
+## `HAPROXY_MWORKER_REEXEC`
+
+C asks its environment for it again and again, so `unsetenv`/`resetenv` of a global section change the process list,
+`-D` on reload, `quiet` and whether a failed reload ends the master. `python3 -B scripts/reexec.py <reference> <ours>`.
+
 ## The environment children and scripts see
 
     python3 -B scripts/environment.py <reference haproxy> <ours> ['plain W ok' ...]
