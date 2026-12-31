@@ -1,5 +1,5 @@
 title = "Lua: tasks which yield take turns as in C, and calls cost less"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["lua-sort"]
 touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
