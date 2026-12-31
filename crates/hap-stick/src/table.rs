@@ -585,8 +585,11 @@ impl Table {
             return true;
         }
         let held = |entry: &Entry| entry.refs.load(Ordering::Acquire) != 0;
-        // Those of this run and the one behind them.
-        let mut some: Vec<Arc<Entry>> = Vec::with_capacity(HOLD + 1);
+        // Those of this run and the one behind them, with room for many more:
+        // a request of this size has glibc merge what the run before has
+        // freed.  It would else do that for millions of them at once, in the
+        // middle of some later request, which takes a tenth of a second.
+        let mut some: Vec<Arc<Entry>> = Vec::with_capacity(4 * HOLD);
         drop(self.ordered(at.bucket));
         let mut bucket = self.buckets[at.bucket].write();
         // What came in between, which is little.
