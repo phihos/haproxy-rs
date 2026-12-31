@@ -15,6 +15,7 @@ use hap_config::proxy::connections::RetryOn;
 use hap_core::term_events::event;
 use hap_http::h1::Parser;
 use hap_stick::Event;
+use tokio::io::AsyncWriteExt;
 
 /// Whether `retry-on` has the request sent again for this.
 pub(super) fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
@@ -370,6 +371,11 @@ pub(super) fn request_stopped<'a, C: Client>(
     rarely(async move {
         match upload {
             Some(Err(UploadError::Unwritable { short })) => {
+                let mut server = server;
+                // C shuts its side before the reset: what the last write left to wait for more goes out.
+                if let Server::H1 { writer, .. } = &mut server {
+                    let _ = writer.shutdown().await;
+                }
                 server.close(stream, true).await;
                 // The side which was written to is blamed (`SH`), or else the
                 // proxy itself (`IH`).

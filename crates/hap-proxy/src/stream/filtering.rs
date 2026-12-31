@@ -349,8 +349,9 @@ async fn look_again<C: Client>(
             }
         }
     }
-    // What this gave is written once the server is there, after which they are asked once more.
-    if !filters.moved(Direction::Request) {
+    // What this gave is written once the server is there, after which they are asked once more. With no
+    // round made they are still to see the request once its head is written.
+    if rounds > 0 && !filters.moved(Direction::Request) {
         filters.looked_again();
     }
     true
