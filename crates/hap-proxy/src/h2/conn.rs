@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Waker};
 
 use hap_config::global::H2LogErrors;
@@ -20,8 +20,7 @@ use hap_http::hpack::Decoder;
 use hap_http::message::Message;
 use hap_net::Transport;
 use hap_quic::streams::Elasticity;
-use parking_lot::Mutex;
-use tokio::io::{AsyncWrite, WriteHalf};
+use tokio::io::AsyncWrite;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -29,6 +28,7 @@ pub use hap_http::h2::ErrorCode;
 
 use crate::filters::load;
 use crate::h1::spare;
+use crate::h1::split::WriteHalf;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::trace::h2 as h2t;
@@ -184,23 +184,27 @@ pub enum Phase {
 }
 
 /// The connection's side of its output, which the streams reach too through
-/// [`Conn::writer`]. It is locked for one poll at a time. A lock, not a
-/// `RefCell`: a [`Conn`] goes to another thread when it turns around.
-pub struct Writer(Arc<Mutex<WriteHalf<Transport>>>);
+/// [`Direct`]. It is borrowed for one poll at a time.
+pub struct Writer(Rc<RefCell<WriteHalf<Transport>>>);
+
+/// What a stream writes through while the connection's task has nothing on its way
+/// ([`Conn::write_now`]). Not part of [`Conn`], which goes to another thread when the
+/// connection turns around, while the socket's halves stay on theirs.
+pub type Direct = Rc<RefCell<Weak<RefCell<WriteHalf<Transport>>>>>;
 
 impl Writer {
     pub fn new(half: WriteHalf<Transport>) -> Writer {
-        Writer(Arc::new(Mutex::new(half)))
+        Writer(Rc::new(RefCell::new(half)))
     }
 
-    pub fn shared(&self) -> Weak<Mutex<WriteHalf<Transport>>> {
-        Arc::downgrade(&self.0)
+    pub fn shared(&self) -> Weak<RefCell<WriteHalf<Transport>>> {
+        Rc::downgrade(&self.0)
     }
 
     /// The half itself. Nothing holds it beside this: the others look and let go
     /// within one call.
     pub fn into_half(self) -> WriteHalf<Transport> {
-        Arc::into_inner(self.0)
+        Rc::into_inner(self.0)
             .expect("no stream holds the output")
             .into_inner()
     }
@@ -212,15 +216,15 @@ impl AsyncWrite for Writer {
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut *self.0.lock()).poll_write(cx, data)
+        Pin::new(&mut *self.0.borrow_mut()).poll_write(cx, data)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut *self.0.lock()).poll_flush(cx)
+        Pin::new(&mut *self.0.borrow_mut()).poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut *self.0.lock()).poll_shutdown(cx)
+        Pin::new(&mut *self.0.borrow_mut()).poll_shutdown(cx)
     }
 }
 
@@ -474,9 +478,6 @@ pub struct Conn {
     /// Whether the peer's SETTINGS turn the connection around
     /// ([`crate::rhttp`]).
     pub turn: Turn,
-    /// The connection's output, for a stream which writes what it has made itself
-    /// ([`Conn::write_now`]).
-    pub writer: Weak<Mutex<WriteHalf<Transport>>>,
     /// The last bytes read of the peer had to be waited for: the runtime has
     /// looked at the sockets since, as C does in each round of its loop, and has
     /// heard what else had happened by then.
@@ -552,7 +553,6 @@ impl Conn {
             stream_output: false,
             counts: [0; H2_COUNTERS],
             server: None,
-            writer: Weak::new(),
             read_waited: false,
             turn: Turn::No,
             committed: None,
@@ -630,7 +630,7 @@ impl Conn {
     /// write, by the connection's own task, which also finishes what is left
     /// here.
     /// C: h2_snd_buf, h2_send
-    pub fn write_now(&mut self) {
+    pub fn write_now(&mut self, direct: &Direct) {
         if self.attached != 1
             || self.writing != 0
             || self.out.is_empty()
@@ -644,10 +644,10 @@ impl Conn {
         {
             return;
         }
-        let Some(writer) = self.writer.upgrade() else {
+        let Some(writer) = direct.borrow().upgrade() else {
             return;
         };
-        let Some(mut writer) = writer.try_lock() else {
+        let Ok(mut writer) = writer.try_borrow_mut() else {
             return;
         };
         // Where the socket takes nothing the connection's task waits for it.

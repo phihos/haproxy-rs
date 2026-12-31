@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::Instant;
 
-use super::conn::{ErrorCode, Link, Phase, State};
+use super::conn::{Direct, ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};
 use crate::h1::back_of_queue;
 use crate::runtime::Shared;
@@ -39,6 +39,7 @@ pub struct Sending {
 /// One stream of a connection.
 pub struct H2Client {
     link: Link,
+    direct: Direct,
     sid: u32,
     sending: Sending,
     /// The whole request has been given out.
@@ -126,7 +127,7 @@ struct Sent {
 const FRAMES_A_TURN: u8 = 2;
 
 impl H2Client {
-    fn new(link: Link, head: &Head, sending: Sending) -> H2Client {
+    fn new(link: Link, direct: Direct, head: &Head, sending: Sending) -> H2Client {
         let conn = link.borrow();
         let length = conn.streams.get(&head.sid).and_then(|s| {
             // What is still to come and what waits to be taken.
@@ -136,6 +137,7 @@ impl H2Client {
         drop(conn);
         H2Client {
             link,
+            direct,
             sid: head.sid,
             sending,
             complete: head.message.eom(),
@@ -177,6 +179,7 @@ impl Client for H2Client {
         };
         let response = H2Response {
             link: self.link.clone(),
+            direct: &self.direct,
             sid: self.sid,
             sending: self.sending,
             sent: &mut self.response,
@@ -866,6 +869,7 @@ pub(super) async fn turn(
 
 pub struct H2Response<'a> {
     link: Link,
+    direct: &'a Direct,
     sid: u32,
     sending: Sending,
     sent: &'a mut Sent,
@@ -999,7 +1003,7 @@ impl H2Response<'_> {
             }
         }
         if self.sent.done {
-            self.link.borrow_mut().write_now();
+            self.link.borrow_mut().write_now(self.direct);
         }
         Ok(())
     }
@@ -1203,7 +1207,7 @@ impl Response for H2Response<'_> {
         // Alone on its connection the stream writes the frame itself: that task is only woken
         // for what is left, so that a frame costs no turn of it.
         // C: h2_done_ff, whose wake-up of the tasklet is all the frame's way out
-        conn.write_now();
+        conn.write_now(self.direct);
         if !conn.out.is_empty() {
             conn.wake.notify_one();
         } else {
@@ -1238,6 +1242,7 @@ impl Response for H2Response<'_> {
 )]
 pub fn serve(
     link: Link,
+    direct: Direct,
     head: Head,
     shared: Arc<Shared>,
     mut session: Session,
@@ -1256,7 +1261,7 @@ pub fn serve(
                 (conn.gone_seen(stream, room), stream.malformed)
             })
         };
-        let mut client = H2Client::new(link.clone(), &head, sending);
+        let mut client = H2Client::new(link.clone(), direct, &head, sending);
         client.room = room;
         let sid = head.sid;
         let mut head = head;

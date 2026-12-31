@@ -13,7 +13,7 @@ use crate::runtime::timer::{sleep_until, timeout};
 use hap_core::term_events::event;
 use hap_http::h2::PREFACE;
 use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
@@ -23,6 +23,7 @@ use super::super::ping::{Expiry, Ping};
 use super::super::{ReadTurn, read_room};
 use super::State;
 use crate::h1::back_of_queue;
+use crate::h1::split::{WriteHalf, split};
 use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
@@ -647,7 +648,7 @@ async fn run(
     let wake = link.borrow().wake.clone();
     let plain = !transport.is_tls();
     let descriptor = transport.as_raw_fd();
-    let (mut reader, writer) = tokio::io::split(transport);
+    let (mut reader, writer) = split(transport);
     let mut writer = Writer(Rc::new(RefCell::new(writer)));
     // What TLS has of its own to wait for is the task's.
     if plain {

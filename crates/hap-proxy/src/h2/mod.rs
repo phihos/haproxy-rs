@@ -35,6 +35,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
 use crate::Owner;
+use crate::h1::split::split;
 use crate::h1::{back_of_queue, read_lent};
 use crate::log;
 use crate::runtime::counters::{H2_COUNTERS, h2};
@@ -46,8 +47,8 @@ use crate::watchdog::watched_in_place;
 
 pub(crate) use backend::Ties;
 pub(crate) use conn::State as StreamState;
-use conn::Writer;
 pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Turn};
+use conn::{Direct, Writer};
 use conn::{ErrorCode, OUTPUT_KEPT, retire};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
@@ -407,9 +408,9 @@ fn serve(
             }
         }
         let wake = link.borrow().wake.clone();
-        let (mut reader, writer) = tokio::io::split(transport);
+        let (mut reader, writer) = split(transport);
         let mut writer = Writer::new(writer);
-        link.borrow_mut().writer = writer.shared();
+        let direct: Direct = Rc::new(RefCell::new(writer.shared()));
         let state = shared.state.subscribe();
         let mut watching = true;
         // The client has closed its side, or the connection broke.
@@ -499,10 +500,10 @@ fn serve(
                 if let Some(ttl) = dropped {
                     let mut transport = reader.unsplit(writer.into_half());
                     repaired = transport.mute(ttl);
-                    let halves = tokio::io::split(transport);
+                    let halves = split(transport);
                     reader = halves.0;
                     writer = Writer::new(halves.1);
-                    link.borrow_mut().writer = writer.shared();
+                    *direct.borrow_mut() = writer.shared();
                 }
                 let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
                 let mut lines = 0;
@@ -550,8 +551,9 @@ fn serve(
                     let mut stream_session = session.for_stream();
                     stream_session.mux = ClientMux::H2(link.clone(), head.sid);
                     let (link, shared) = (link.clone(), shared.clone());
+                    let direct = direct.clone();
                     spawn_local(watched_in_place(|| {
-                        stream::serve(link, head, shared, stream_session, sending)
+                        stream::serve(link, direct, head, shared, stream_session, sending)
                     }));
                 }
                 {
@@ -706,7 +708,7 @@ fn serve(
                         // What is said below goes out over several waits: no
                         // stream may write into it.
                         if !matches!(expiry, Expiry::Ping) {
-                            link.borrow_mut().writer = std::sync::Weak::new();
+                            *direct.borrow_mut() = std::rc::Weak::new();
                         }
                         match expiry {
                             Expiry::Ping => {
