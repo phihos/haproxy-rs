@@ -85,8 +85,8 @@ impl Sends {
             return (passed, again);
         }
         if self.count == 2 && std::mem::take(&mut self.spare) {
-            // It ends the wake.
-            self.count = 0;
+            // It ends the wake. The one which follows is the stream's own too.
+            (self.count, self.asked) = (0, true);
             return (passed, true);
         }
         if self.count == 2 && !last {
