@@ -693,10 +693,13 @@ async fn forward_body(
                 && !writer.cut
                 && writer.trace.is_none() =>
             {
+                // Only where the writer has as much to take as the client has to give: a
+                // length which a rule has made up is found out on the way through the message.
                 writer
                     .body_room(exchange)
                     .zip(client.lendable())
-                    .map(|(room, left)| room.min(left).min(size as u64) as usize)
+                    .filter(|(room, left)| room == left)
+                    .map(|(room, _)| room.min(size as u64) as usize)
             }
             _ => None,
         };

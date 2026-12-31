@@ -638,6 +638,8 @@ pub(super) fn receive_response<'r>(
                 && client.lends();
             // There the body is read into the client's buffer, as much as that takes in one piece.
             // Without a copy of its own, where both sides can.
+            // A length which a rule has made up is found out on the way through the message.
+            let passed_h1 = passed_h1 && client.body_room() == source.body_left();
             let lends = (forwarded || passed_h1) && source.lends() && client.lends();
             if lends && source.owes_turn() {
                 parked!(yield_now().await);
@@ -646,9 +648,9 @@ pub(super) fn receive_response<'r>(
             let mut reserved = None;
             if forwarded && let Some(left) = source.body_left() {
                 reserved = parked!(client.reserve(left, client_timeout).await)?;
-            } else if lends && let Some((left, room)) = source.body_left().zip(client.body_room()) {
+            } else if lends && let Some(left) = source.body_left() {
                 let size = piece.room(buffer_size(shared)) as u64;
-                reserved = Some(size.min(left).min(room) as usize);
+                reserved = Some(size.min(left) as usize);
             }
             let lends = lends && reserved.is_some_and(|room| room != 0);
             if let Some(room) = reserved {
