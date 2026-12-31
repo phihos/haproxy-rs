@@ -349,6 +349,14 @@ of many HTTP/1 and HTTP/2 clients over few server connections while the server r
   where it matters, and read the others as noise. DATA cuts differ likewise.
 - `overlap-then-new-never` (one RST_STREAM more of ours) and, now and then, which of two connections a session takes next.
 
+`h2windows.py BIN` and its `--compare` say in which DATA frames a download from an HTTP/1 server reaches an HTTP/2 client,
+over windows from 1 byte to 16 MB and the settings which size them: run it for anything which changes how much of a body is
+read or framed at once.
+
+A build from before, of your own, when the tree has changed already: `git archive main` into your directory and build it with
+a `CARGO_TARGET_DIR` of its own (`cp -a target/quick` there first, and `touch` the sources). In the worktree's own `target`
+its crates have the same hashes as yours: cargo calls them fresh and hands you the other build's binary.
+
 `h2download_load.py BIN SECONDS` and `h2upload_load.py BIN SECONDS` check every body in each direction under odd
 windows, splits, resets and closes. Run one of them after any change to who reads how much of a body: the scripted
 cases passed with a download which lost its end and spun, and with one which stalled behind a window.
