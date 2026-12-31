@@ -119,6 +119,8 @@ pub struct Transport {
     meter: Option<Box<dyn Meter>>,
     /// Nothing has been read yet.
     fresh: bool,
+    /// A read which does not wait has found nothing.
+    missed: bool,
     /// `option nolinger`.
     nolinger: bool,
     /// The end of the peer's data has been read.
@@ -175,6 +177,7 @@ impl Transport {
             alive: None,
             meter: None,
             fresh: true,
+            missed: false,
             nolinger: false,
             read_all: false,
         })
@@ -266,6 +269,16 @@ impl Transport {
             alive,
             meter,
             polled,
+        }
+    }
+
+    /// What a read which does not wait came to says whether input has had to
+    /// be waited for.
+    fn note_missed(&mut self, result: &io::Result<usize>) {
+        match result {
+            Ok(_) if self.missed || !self.fresh => self.note_polled(),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.missed = true,
+            _ => {}
         }
     }
 
@@ -726,9 +739,7 @@ impl Transport {
             Some(tls) => tls.try_read(self.io.get_ref(), buf),
             None => self.socket().read(buf),
         };
-        if result.is_ok() && !self.fresh {
-            self.note_polled();
-        }
+        self.note_missed(&result);
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
         let read = result?;
         if read == 0 {
@@ -760,9 +771,7 @@ impl Transport {
     /// written before.
     fn try_receive(&mut self, room: &mut [std::mem::MaybeUninit<u8>]) -> io::Result<usize> {
         let result = self.socket().recv(room);
-        if result.is_ok() && !self.fresh {
-            self.note_polled();
-        }
+        self.note_missed(&result);
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
         let read = result?;
         if read == 0 {
