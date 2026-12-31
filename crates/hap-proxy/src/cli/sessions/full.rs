@@ -323,8 +323,14 @@ impl Described<'_> {
             Stage::Internal(Role::Sink) => 0x1000_0300,
             _ => 0x300,
         };
+        // A TLS client has had to wait for its handshake, so the poller has
+        // told of its socket (`FD_POLL_IN`).
         let mut state = (
-            if back { "10421" } else { "21" },
+            match back {
+                true => "10421",
+                false if secure => "121",
+                false => "21",
+            },
             u8::from(view.stage == Stage::Cli),
             1u64 << (thread % 64),
         );
