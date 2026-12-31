@@ -33,6 +33,7 @@ mod world;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hap_sample::pattern::{Map, Match};
@@ -200,19 +201,19 @@ pub enum Part {
 
 /// A change `txn.http` makes to a message.
 #[derive(Debug)]
-pub enum Edit {
-    DelHeaders(Vec<u8>),
-    AddHeader(Vec<u8>, Vec<u8>),
+pub enum Edit<'a> {
+    DelHeaders(Cow<'a, [u8]>),
+    AddHeader(Cow<'a, [u8]>, Cow<'a, [u8]>),
     /// `whole` rewrites header lines, otherwise each value of the list.
     ReplaceHeader {
-        name: Vec<u8>,
+        name: Cow<'a, [u8]>,
         regex: Box<Regex>,
-        value: Vec<u8>,
+        value: Cow<'a, [u8]>,
         whole: bool,
     },
-    Line(Part, Vec<u8>),
+    Line(Part, Cow<'a, [u8]>),
     /// The status, and the reason if not the usual one.
-    Status(u32, Option<Vec<u8>>),
+    Status(u32, Option<Cow<'a, [u8]>>),
 }
 
 /// What a script can see of one direction of a stream.

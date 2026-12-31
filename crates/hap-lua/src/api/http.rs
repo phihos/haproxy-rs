@@ -33,7 +33,7 @@ fn string(lua: &mut Lua, index: usize) -> Result<Vec<u8>, LuaError> {
 }
 
 /// Gives the stream the edit; `answer` says whether the method tells if it was done.
-fn edit(response: bool, edit: Edit, answer: bool) -> Outcome {
+fn edit(response: bool, edit: Edit<'static>, answer: bool) -> Outcome {
     on_txn(move |lua, txn| {
         let done = txn.edit(response, edit);
         if !answer {
@@ -81,26 +81,60 @@ pub(super) fn header_table(
 
 fn del_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {
     check(lua, data, Some((2, name)), response)?;
-    let header = string(lua, 2)?;
-    edit(response, Edit::DelHeaders(header), false)
+    lua.check_text(2)?;
+    Ok(Action::Hosted(if response {
+        remove_header::<true>
+    } else {
+        remove_header::<false>
+    }))
+}
+
+fn remove_header<const RESPONSE: bool>(lua: &mut Lua, host: &mut dyn Host) -> Outcome {
+    let Some(txn) = host.txn() else {
+        return Err(lua.error_from_host(NO_STREAM));
+    };
+    txn.edit(RESPONSE, Edit::DelHeaders(lua.text(2).into()));
+    Ok(Action::Return(0))
 }
 
 /// `hlua_http_add_hdr`: values which would end a line are refused, with whatever is on top of the stack.
-pub(super) fn header_to_add(lua: &mut Lua) -> Result<(Vec<u8>, Vec<u8>), LuaError> {
-    let name = string(lua, 2)?;
-    let value = string(lua, 3)?;
+/// [`Lua::text`] then has the name in argument 2 and the value in argument 3.
+fn check_header(lua: &mut Lua) -> Result<(), LuaError> {
+    lua.check_text(2)?;
+    lua.check_text(3)?;
     let breaks = |text: &[u8]| text.iter().any(|c| matches!(c, 0 | b'\r' | b'\n'));
-    if breaks(&name) || breaks(&value) {
+    if breaks(lua.text(2)) || breaks(lua.text(3)) {
         let top = lua.arg(lua.top());
         return Err(lua.raise(top));
     }
-    Ok((name, value))
+    Ok(())
+}
+
+/// [`check_header`] with a copy, for who may wait before the header is added.
+pub(super) fn header_to_add(lua: &mut Lua) -> Result<(Vec<u8>, Vec<u8>), LuaError> {
+    check_header(lua)?;
+    Ok((lua.text(2).to_vec(), lua.text(3).to_vec()))
 }
 
 fn add_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {
     check(lua, data, Some((3, name)), response)?;
-    let (header, value) = header_to_add(lua)?;
-    edit(response, Edit::AddHeader(header, value), false)
+    check_header(lua)?;
+    Ok(Action::Hosted(if response {
+        append_header::<true>
+    } else {
+        append_header::<false>
+    }))
+}
+
+fn append_header<const RESPONSE: bool>(lua: &mut Lua, host: &mut dyn Host) -> Outcome {
+    let Some(txn) = host.txn() else {
+        return Err(lua.error_from_host(NO_STREAM));
+    };
+    txn.edit(
+        RESPONSE,
+        Edit::AddHeader(lua.text(2).into(), lua.text(3).into()),
+    );
+    Ok(Action::Return(0))
 }
 
 fn set_header(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outcome {
@@ -119,8 +153,11 @@ fn replace_header<const RESPONSE: bool>(lua: &mut Lua, host: &mut dyn Host) -> O
         return Err(lua.error_from_host(NO_STREAM));
     };
     txn.edit(RESPONSE, Edit::DelHeaders(lua.text(2).into()));
-    let (header, value) = header_to_add(lua)?;
-    txn.edit(RESPONSE, Edit::AddHeader(header, value));
+    check_header(lua)?;
+    txn.edit(
+        RESPONSE,
+        Edit::AddHeader(lua.text(2).into(), lua.text(3).into()),
+    );
     Ok(Action::Return(0))
 }
 
@@ -136,9 +173,9 @@ fn replace(lua: &mut Lua, data: &Shared, response: bool, name: &str, whole: bool
     edit(
         response,
         Edit::ReplaceHeader {
-            name: header,
+            name: header.into(),
             regex: Box::new(regex),
-            value,
+            value: value.into(),
             whole,
         },
         false,
@@ -154,7 +191,7 @@ fn set_part(lua: &mut Lua, data: &Shared, part: Part) -> Outcome {
         let top = lua.arg(lua.top());
         return Err(lua.raise(top));
     }
-    edit(false, Edit::Line(part, value), true)
+    edit(false, Edit::Line(part, value.into()), true)
 }
 
 fn set_status(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -165,7 +202,7 @@ fn set_status(lua: &mut Lua, data: &Shared) -> Outcome {
         Some(_) => Some(c_string(lua, 3)?),
     };
     check(lua, data, None, true)?;
-    edit(true, Edit::Status(status, reason), false)
+    edit(true, Edit::Status(status, reason.map(Into::into)), false)
 }
 
 macro_rules! sided {

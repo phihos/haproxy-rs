@@ -267,10 +267,10 @@ pub fn args_from_values(
     own: Proxy<'_>,
     objects: &dyn Objects,
 ) -> Result<Vec<Arg>, ArgFault> {
-    let mut given = given.into_iter();
-    let mut out: Vec<Arg> = Vec::new();
+    // Each value is made what the keyword takes in its place.
+    let mut args = given;
+    let mut at = 0;
     loop {
-        let at = out.len();
         let fault = |message: &[u8]| {
             Err(ArgFault {
                 at,
@@ -278,37 +278,40 @@ pub fn args_from_values(
             })
         };
         let kind = spec.types.get(at).copied();
-        let Some(value) = given.next() else {
+        if at == args.len() {
             if at >= spec.min {
-                return Ok(out);
+                return Ok(args);
             }
             // Only the first may be left out: it then means the proxy of the rules.
             let own_name = || Arg::Str(own.name.to_vec());
             match (at, kind) {
-                (0, Some(ArgType::Fe)) if own.frontend => out.push(own_name()),
-                (0, Some(ArgType::Be)) if own.backend => out.push(own_name()),
+                (0, Some(ArgType::Fe)) if own.frontend => args.push(own_name()),
+                (0, Some(ArgType::Be)) if own.backend => args.push(own_name()),
                 (0, Some(ArgType::Tab)) if objects.has_table(own.name) => {
-                    out.push(own_name());
+                    args.push(own_name());
                 }
                 _ => return fault(b"Mandatory argument expected"),
             }
-            return Ok(out);
-        };
+            return Ok(args);
+        }
         let Some(kind) = kind else {
             return fault(b"Last argument expected");
         };
+        let value = std::mem::take(&mut args[at]);
         let room = match &value {
             Arg::Str(text) => text.len() as u64 + 1,
             _ => 0,
         };
+        let given = given_name(&value);
         // A string argument keeps what is after a NUL, as C's buffer does; a name is read up to it.
-        let text = match &value {
-            Arg::Str(text) if kind == ArgType::Str => Some(text.clone()),
-            Arg::Str(text) => {
-                let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-                Some(text[..end].to_vec())
+        let (value, text) = match value {
+            Arg::Str(mut text) => {
+                if kind != ArgType::Str {
+                    text.truncate(text.iter().position(|&c| c == 0).unwrap_or(text.len()));
+                }
+                (Arg::Empty, Some(text))
             }
-            _ => None,
+            other => (other, None),
         };
         let value = match (kind, text) {
             (ArgType::Sint | ArgType::Time | ArgType::Size, None) => value,
@@ -392,11 +395,11 @@ pub fn args_from_values(
                 } else {
                     "Protocol buffers field number"
                 };
-                let got = given_name(&value);
-                return fault(&msg!("'{}' expected, got '{}'", wanted, got));
+                return fault(&msg!("'{}' expected, got '{}'", wanted, given));
             }
         };
-        out.push(value);
+        args[at] = value;
+        at += 1;
     }
 }
 

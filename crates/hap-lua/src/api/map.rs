@@ -96,7 +96,7 @@ fn lookup(lua: &mut Lua, class: TableRef, or_empty: bool) -> Outcome {
         .convert(map.index.method().expects())
         .then(|| map.index.find(&wanted))
         .flatten()
-        .and_then(|entry| entry.data.clone());
+        .and_then(|entry| entry.data);
     let value = match found {
         Some(data) => lua.new_string(data.bytes())?,
         None if or_empty => lua.new_string("")?,

@@ -10,8 +10,8 @@ use crate::registry::{Conv, Fetch, Keywords, LUA_PREFIX};
 use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::{VarLimits, Vars};
 use hap_core::msg;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 
 pub use crate::late::BadRegex;
 
@@ -194,6 +194,8 @@ pub struct ParseEnv<'a> {
     keywords: (&'static str, &'static str),
 }
 
+static NO_KEYWORDS: LazyLock<Arc<Keywords>> = LazyLock::new(Arc::default);
+
 impl<'a> ParseEnv<'a> {
     /// An empty environment. All that touches the system is the caller's.
     /// How long a decoded argument or binary pattern may get (`make_arg_list`,
@@ -228,7 +230,8 @@ impl<'a> ParseEnv<'a> {
             acls: AclSet::default(),
             unanswered: Vec::new(),
             connection_secrets: Vec::new(),
-            keywords_of_scripts: Arc::default(),
+            // One for all of them: an environment is made for each call of a script.
+            keywords_of_scripts: NO_KEYWORDS.clone(),
             sinks: Vec::new(),
             no_late_arguments: false,
             no_proxy: false,

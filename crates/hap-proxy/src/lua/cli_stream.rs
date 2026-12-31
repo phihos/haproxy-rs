@@ -361,7 +361,7 @@ impl Txn for CliStream<'_> {
     }
 
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {
-        let desc = VarDesc::parse(name).ok()?;
+        let desc = VarDesc::lookup(name)?;
         let bool_as_integer = self.shared.global.lua.settings().bool_as_integer;
         let mut found = None;
         self.with_vars(&mut |scopes, _| found = scopes.get(&desc));
@@ -378,10 +378,13 @@ impl Txn for CliStream<'_> {
         } else {
             0
         };
-        let data = host::data(value);
+        let mut data = host::data(value);
         let mut set = false;
         self.with_vars(&mut |scopes, limits| {
-            set = scopes.set(&desc, data.as_ref(), flags, limits);
+            set = match data.take() {
+                Some(data) => scopes.set_owned(&desc, data, flags, limits),
+                None => scopes.set(&desc, None, flags, limits),
+            };
         });
         set
     }
@@ -393,7 +396,7 @@ impl Txn for CliStream<'_> {
     }
 
     fn unset_var(&mut self, name: &[u8]) -> bool {
-        let Ok(desc) = VarDesc::parse(name) else {
+        let Some(desc) = VarDesc::lookup(name) else {
             return false;
         };
         let mut unset = false;

@@ -605,7 +605,7 @@ fn get_headers(lua: &mut Lua, data: &Shared) -> Step {
 }
 
 /// Gives the message the edit; `answer` says whether the method tells if it was done.
-fn change(lua: &mut Lua, msg: Msg, edit: Edit, answer: bool) -> Step {
+fn change(lua: &mut Lua, msg: Msg, edit: Edit<'static>, answer: bool) -> Step {
     before_body(lua, msg, move |lua, txn| {
         let done = txn.edit(msg.response, edit);
         if !answer {
@@ -619,14 +619,14 @@ fn del_header(lua: &mut Lua, data: &Shared) -> Step {
     check_args(lua, 2, "del_header")?;
     let msg = check(lua, data)?;
     let name = lua.check_string(2)?;
-    change(lua, msg, Edit::DelHeaders(name), false)
+    change(lua, msg, Edit::DelHeaders(name.into()), false)
 }
 
 fn add_header(lua: &mut Lua, data: &Shared) -> Step {
     check_args(lua, 3, "add_header")?;
     let msg = check(lua, data)?;
     let (name, value) = http::header_to_add(lua)?;
-    change(lua, msg, Edit::AddHeader(name, value), false)
+    change(lua, msg, Edit::AddHeader(name.into(), value.into()), false)
 }
 
 fn set_header(lua: &mut Lua, data: &Shared) -> Step {
@@ -635,9 +635,9 @@ fn set_header(lua: &mut Lua, data: &Shared) -> Step {
     let name = lua.check_string(2)?;
     let added = http::header_to_add(lua);
     before_body(lua, msg, move |_, txn| {
-        txn.edit(msg.response, Edit::DelHeaders(name));
+        txn.edit(msg.response, Edit::DelHeaders(name.into()));
         let (name, value) = added?;
-        txn.edit(msg.response, Edit::AddHeader(name, value));
+        txn.edit(msg.response, Edit::AddHeader(name.into(), value.into()));
         nothing()
     })
 }
@@ -652,9 +652,9 @@ fn replace(lua: &mut Lua, data: &Shared, name: &str, whole: bool) -> Step {
         return Err(lua.arg_error(3, "invalid regex"));
     };
     let edit = Edit::ReplaceHeader {
-        name: header,
+        name: header.into(),
         regex: Box::new(regex),
-        value,
+        value: value.into(),
         whole,
     };
     change(lua, msg, edit, false)
@@ -675,7 +675,7 @@ fn set_part(lua: &mut Lua, data: &Shared, name: &str, part: Part) -> Step {
     if msg.response {
         return Err(refused(lua));
     }
-    change(lua, msg, Edit::Line(part, value), true)
+    change(lua, msg, Edit::Line(part, value.into()), true)
 }
 
 fn set_method(lua: &mut Lua, data: &Shared) -> Step {
@@ -704,7 +704,7 @@ fn set_status(lua: &mut Lua, data: &Shared) -> Step {
     if !msg.response {
         return Err(refused(lua));
     }
-    change(lua, msg, Edit::Status(status, reason), true)
+    change(lua, msg, Edit::Status(status, reason.map(Into::into)), true)
 }
 
 fn set_body_len(lua: &mut Lua, data: &Shared) -> Step {

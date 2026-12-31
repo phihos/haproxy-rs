@@ -124,7 +124,7 @@ pub(super) fn warning(message: &[u8]) {
 
 /// `core.get_var`
 pub(super) fn proc_var(shared: &Shared, name: &[u8]) -> Option<Scalar> {
-    let desc = VarDesc::parse(name).ok()?;
+    let desc = VarDesc::lookup(name)?;
     let value = shared.proc_vars.lock().get(desc.hash).cloned()?;
     Some(scalar(value, shared.global.lua.settings().bool_as_integer))
 }
@@ -613,7 +613,7 @@ impl Txn for StreamHost<'_> {
             Edit::Line(part, value) => {
                 let (part, value) = match part {
                     Part::Query if value.len() + 1 > size => return false,
-                    Part::Query => (LinePart::Query, [b"?", &value[..]].concat()),
+                    Part::Query => (LinePart::Query, [b"?", &value[..]].concat().into()),
                     Part::Path => (LinePart::Path, value),
                     _ => (LinePart::Uri, value),
                 };
@@ -622,7 +622,7 @@ impl Txn for StreamHost<'_> {
             Edit::Status(status, reason) => {
                 let reason = reason.unwrap_or_else(|| {
                     let status = u16::try_from(status).unwrap_or(0);
-                    hap_http::status::reason(status).into()
+                    hap_http::status::reason(status).as_bytes().into()
                 });
                 let code = status.to_string();
                 message
@@ -633,7 +633,7 @@ impl Txn for StreamHost<'_> {
     }
 
     fn get_var(&mut self, name: &[u8]) -> Option<Scalar> {
-        let desc = VarDesc::parse(name).ok()?;
+        let desc = VarDesc::lookup(name)?;
         let bool_as_integer = self.target.shared().global.lua.settings().bool_as_integer;
         let mut found = None;
         self.target
@@ -651,16 +651,19 @@ impl Txn for StreamHost<'_> {
         } else {
             0
         };
-        let data = data(value);
+        let mut data = data(value);
         let mut set = false;
         self.target.with_vars(&mut |scopes, limits| {
-            set = scopes.set(&desc, data.as_ref(), flags, limits);
+            set = match data.take() {
+                Some(data) => scopes.set_owned(&desc, data, flags, limits),
+                None => scopes.set(&desc, None, flags, limits),
+            };
         });
         set
     }
 
     fn unset_var(&mut self, name: &[u8]) -> bool {
-        let Ok(desc) = VarDesc::parse(name) else {
+        let Some(desc) = VarDesc::lookup(name) else {
             return false;
         };
         let mut unset = false;

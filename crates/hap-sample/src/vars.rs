@@ -30,8 +30,11 @@ use hap_core::msg;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::sync::{
+    LazyLock,
+    atomic::{AtomicU64, Ordering},
+};
 use xxhash_rust::xxh3::xxh3_64;
 
 /// `sizeof(struct var)` of the C build, which the size limits count.
@@ -62,6 +65,9 @@ impl Scope {
     }
 }
 
+/// The scope of a variable name, whether it is the parent stream's, and the rest.
+type Split<'a> = (Scope, bool, &'a [u8]);
+
 /// A variable name, resolved.
 #[derive(Debug, Clone, Default)]
 pub struct VarDesc {
@@ -90,6 +96,24 @@ impl VarDesc {
     /// Resolves `name` (`vars_fill_desc`). The error message is missing in the
     /// cases where C leaves it unset.
     pub fn parse(full: &[u8]) -> Result<VarDesc, Option<Vec<u8>>> {
+        let (scope, parent, name) = VarDesc::split(full)?;
+        Ok(VarDesc::new(scope, parent, name))
+    }
+
+    /// [`VarDesc::parse`] for who only reads or unsets the variable, which its
+    /// hash finds: the name is left out, so that nothing is allocated.
+    pub fn lookup(full: &[u8]) -> Option<VarDesc> {
+        static UNNAMED: LazyLock<Arc<[u8]>> = LazyLock::new(|| Arc::from(&b""[..]));
+        let (scope, parent, name) = VarDesc::split(full).ok()?;
+        Some(VarDesc {
+            scope,
+            parent,
+            name: UNNAMED.clone(),
+            hash: xxh3_64(name),
+        })
+    }
+
+    fn split(full: &[u8]) -> Result<Split<'_>, Option<Vec<u8>>> {
         if full.is_empty() {
             return Err(Some("Empty variable name cannot be accepted".into()));
         }
@@ -131,7 +155,7 @@ impl VarDesc {
                 name
             )));
         }
-        Ok(VarDesc::new(scope, parent, name))
+        Ok((scope, parent, name))
     }
 
     pub fn new(scope: Scope, parent: bool, name: &[u8]) -> VarDesc {
