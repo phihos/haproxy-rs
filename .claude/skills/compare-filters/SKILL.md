@@ -206,6 +206,9 @@ and the reference against itself first. Two parts of a body which leave in one w
 came from one HTX block (`Body::resumes`). A filter which replaces all a buffer holds, head forwarded, leaves the
 end of the message on a block of its own (`Body::emptied`).
 
+Some of the counts race in C itself (whether the head is written before a body frame arrives, over HTTP/2 and HTTP/3):
+for a difference of one byte, run the filter and size three times with each binary, one after the other.
+
 `checked_load.py BINARY h2 2000 64` puts many requests at once through each filter and checks every body at both ends.
 
 ## Byte counts

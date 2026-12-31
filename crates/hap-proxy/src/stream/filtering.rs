@@ -361,8 +361,12 @@ async fn look_again<C: Client>(
         filters.looked_again();
     }
     // The head is in front of all this until the server is there, so a body which was taken out leaves
-    // C's buffer no block of its own to carry the end.
-    let _ = filters.take_bare(Direction::Request);
+    // C's buffer no block of its own to carry the end. The body of an HTTP/2 client comes in frames
+    // behind the head, which C has mostly written by then.
+    let (_, response) = client.split();
+    if !response.multiplexed() || response.over_quic() {
+        let _ = filters.take_bare(Direction::Request);
+    }
     true
 }
 
