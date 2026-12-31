@@ -22,6 +22,7 @@ mod compiler;
 mod error;
 mod gc;
 mod heap;
+mod intern;
 mod host;
 mod number;
 mod stdlib;

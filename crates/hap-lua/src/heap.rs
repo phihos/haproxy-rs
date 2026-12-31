@@ -8,12 +8,12 @@
 
 use std::any::Any;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::hash::{BuildHasher, Hasher, RandomState};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::bytecode::Proto;
 use crate::gc::Cycle;
+use crate::intern::Interned;
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, UpvalRef, UserDataRef, Value};
 use crate::vm::{HostFn, Thread};
@@ -157,118 +157,6 @@ pub struct OutOfMemory;
 /// The longest string which is hashed (`LUAI_MAXSHORTLEN`).
 pub(crate) const MAX_HASHED: usize = 40;
 
-/// The keys of one heap's hash, drawn once from the system's randomness.
-#[derive(Clone, Copy)]
-struct Keys(u64, u64);
-
-impl Default for Keys {
-    fn default() -> Keys {
-        let random = RandomState::new();
-        // The multiplier is odd, so that no byte of a string is lost.
-        Keys(random.hash_one(0_u8), random.hash_one(1_u8) | 1)
-    }
-}
-
-impl BuildHasher for Keys {
-    type Hasher = Folded;
-
-    fn build_hasher(&self) -> Folded {
-        Folded {
-            hash: self.0,
-            key: self.1,
-        }
-    }
-}
-
-/// A keyed multiply-and-fold hash, for keys of at most [`MAX_HASHED`] bytes: SipHash costs
-/// several times as much, and every field a script names is looked up through it.
-struct Folded {
-    hash: u64,
-    key: u64,
-}
-
-impl Folded {
-    fn fold(&mut self, value: u64) {
-        let product = u128::from(self.hash ^ value) * u128::from(self.key);
-        self.hash = product as u64 ^ (product >> 64) as u64;
-    }
-}
-
-impl Hasher for Folded {
-    fn write(&mut self, bytes: &[u8]) {
-        let (words, rest) = bytes.as_chunks::<8>();
-        for &word in words {
-            self.fold(u64::from_le_bytes(word));
-        }
-        let mut last = [0; 8];
-        last[..rest.len()].copy_from_slice(rest);
-        self.fold(u64::from_le_bytes(last));
-    }
-
-    fn write_usize(&mut self, value: usize) {
-        self.fold(value as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        let mut last = Folded { ..*self };
-        last.fold(0x2d35_8dcc_aa6c_78a5);
-        last.hash
-    }
-}
-
-/// Where a string is found by its bytes.
-///
-/// As in C, only short strings are interned: equal ones share a handle, found by a keyed hash. A longer one is an object
-/// of its own each time it is made, so that making it costs no more than copying it, and equality is of bytes
-/// ([`Heap::same_string`]). Tables look keys up by handle, so among equal long strings one is chosen to be the key,
-/// the first that was stored in a table ([`Heap::stored_key`]). Those are ordered by length, then by bytes: they are
-/// never hashed, and whoever chooses the text cannot make lookups degenerate.
-#[derive(Default)]
-pub(crate) struct Interned {
-    short: HashMap<Arc<[u8]>, u32, Keys>,
-    long: BTreeMap<usize, BTreeMap<Arc<[u8]>, StrRef>>,
-    /// By index: the long string is the one chosen as key.
-    chosen: Vec<bool>,
-}
-
-impl Interned {
-    fn get(&self, bytes: &[u8]) -> Option<StrRef> {
-        if bytes.len() <= MAX_HASHED {
-            self.short.get(bytes).map(|&i| StrRef(i))
-        } else {
-            self.long.get(&bytes.len())?.get(bytes).copied()
-        }
-    }
-
-    fn is_chosen(&self, index: usize) -> bool {
-        self.chosen.get(index) == Some(&true)
-    }
-
-    fn choose(&mut self, data: Arc<[u8]>, key: StrRef) {
-        let at = key.index();
-        if at >= self.chosen.len() {
-            self.chosen.resize(at + 1, false);
-        }
-        self.chosen[at] = true;
-        self.long.entry(data.len()).or_default().insert(data, key);
-    }
-
-    /// Forgets the string at `index`, which is being freed.
-    pub fn remove(&mut self, bytes: &[u8], index: usize) {
-        if bytes.len() <= MAX_HASHED {
-            self.short.remove(bytes);
-        } else if self.is_chosen(index) {
-            self.chosen[index] = false;
-            if let Some(same) = self.long.get_mut(&bytes.len()) {
-                same.remove(bytes);
-                if same.is_empty() {
-                    self.long.remove(&bytes.len());
-                }
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Heap {
     pub strings: Arena<Arc<[u8]>>,
@@ -340,7 +228,7 @@ impl Heap {
         self.userdata.trim();
         self.threads.trim();
         self.upvalues.trim();
-        self.interned.short.shrink_to_fit();
+        self.interned.trim();
     }
 
     /// Bytes that can still be allocated.
@@ -374,23 +262,36 @@ impl Heap {
     }
 
     pub fn intern(&mut self, bytes: &[u8]) -> Result<StrRef, OutOfMemory> {
-        let short = bytes.len() <= MAX_HASHED;
-        if short && let Some(&i) = self.interned.short.get(bytes) {
+        if bytes.len() > MAX_HASHED {
+            self.charge(25 + bytes.len())?;
+            return Ok(StrRef::long(self.strings.insert(Arc::from(bytes))));
+        }
+        let hash = self.interned.short.hash(bytes);
+        if let Some(i) = self.short(hash, bytes) {
             return Ok(self.found(StrRef(i)));
         }
         self.charge(25 + bytes.len())?;
-        let data: Arc<[u8]> = Arc::from(bytes);
-        if !short {
-            return Ok(StrRef::long(self.strings.insert(data)));
-        }
-        let i = self.strings.insert(data.clone());
-        self.interned.short.insert(data, i);
+        let i = self.strings.insert(Arc::from(bytes));
+        self.interned.short.insert(hash, i);
         Ok(StrRef(i))
+    }
+
+    /// The short string of `bytes`, whose hash is `hash`.
+    #[inline]
+    fn short(&self, hash: u32, bytes: &[u8]) -> Option<u32> {
+        let same = |at: u32| self.strings.get(at as usize).is_some_and(|s| **s == *bytes);
+        self.interned.short.find(hash, same)
     }
 
     /// The short string of `bytes`, or the long one which is a key, if there is one.
     pub fn existing(&self, bytes: &[u8]) -> Option<StrRef> {
-        self.interned.get(bytes).map(|s| self.found(s))
+        let found = if bytes.len() <= MAX_HASHED {
+            self.short(self.interned.short.hash(bytes), bytes)
+                .map(StrRef)
+        } else {
+            self.interned.long(bytes)
+        };
+        found.map(|s| self.found(s))
     }
 
     /// Whether two strings have the same bytes.
@@ -559,8 +460,8 @@ mod tests {
         heap.interned.remove(&text, second.index());
         assert_eq!(heap.key(Value::Str(second)), Value::Str(first));
         heap.interned.remove(&text, first.index());
-        assert!(heap.interned.long.is_empty() && !heap.interned.is_chosen(first.index()));
+        assert!(heap.interned.long(&text).is_none() && !heap.interned.is_chosen(first.index()));
         heap.interned.remove(&[b'a'; MAX_HASHED], short.index());
-        assert!(heap.interned.short.is_empty());
+        assert_eq!(heap.interned.short.len(), 0);
     }
 }
