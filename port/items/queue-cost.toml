@@ -11,4 +11,5 @@ From thread-load, 31 December, optimised build, a server with `maxconn 8` under 
 1. At one thread about 1.8 of the 4.3 us of user time are what any request costs more; ours enters `epoll_wait` 0.318 times a request, C 0.231.
 2. `show activity` prints `fd_takeover` as 0 always: there is no counter behind it.
 3. `track-sc` with a rate: 17.1 and 18.5 to 19.1 at one thread, 18.8 and 20.3 to 21.0 at four; not looked into.
+4. Requests in the queue which end together with 503: C logs the later one first (4/4/3 for `/3`, 3/3/2 for `/4`), ours the earlier one. `queues.py 1 66121014`, step 17, every run. With `show stat` equal it is the order in which the waiting ones are woken.
 """
