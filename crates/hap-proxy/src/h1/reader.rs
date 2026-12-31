@@ -443,9 +443,11 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(100);
         let mut reader = Reader::new(near, 1000);
         let mut context = Context::from_waker(Waker::noop());
-        reader.await_only();
-        assert!(pin!(reader.fill()).poll(&mut context).is_pending());
         assert!(pin!(far.write_all(b"abcd")).poll(&mut context).is_ready());
+        // A wait which is only for that takes nothing.
+        reader.await_only();
+        assert_eq!(pin!(reader.fill()).poll(&mut context), Poll::Ready(Ok(0)));
+        assert_eq!(reader.buffer.capacity(), 0);
         let mut out = b"> ".to_vec();
         out.reserve(10);
         let read = reader.poll_read_into(&mut context, &mut out, 3);
