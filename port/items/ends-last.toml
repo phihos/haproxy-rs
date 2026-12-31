@@ -1,0 +1,18 @@
+title = "The last of how ends are told, and the order of shutdown, answer and log line"
+status = "ready"
+priority = 12
+depends_on = ["ends-told", "timer-rounding"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h2/stream.rs", "crates/hap-net/src/stack/"]
+subsystems = []
+vtc = []
+details = """
+Left by ends-told (scripts of the skills term-events and compare-http-exchanges).
+1. The order: C shuts the client's connection before it writes the log line, ours behind it (stream/mod.rs, before `log::stream_ended`; nearly every closing case of `close_order.py`). An HTTP/2 client gets its response before the line is written in C. A client sees the end earlier by the time the line takes: measure that too.
+2. `ends.py` http, `get-shutw /g`: C `{f2f1,m2m1,e2e1,s2s1S1,,,}`, ours adds `E1,M1,F1`: C sends the request and closes the server with no shutdown once it reads the client's end, before the stream has seen the connect complete.
+3. The server's FIN behind the last data: C hears of it with the same event (EPOLLRDHUP). Ours could ask tokio's readiness (read closed) in hap-net without a system call.
+4. `tcp_connect_ends.py`, 9 rows each of ok/hang/refuse, queue, hang-retry: `F1` of the server's socket is missing after an early reset; rows at 0.00 end `CC`, `CD` or `CR` in C and `sC`, `sD` or `CR` in ours; the slot holder of `waitend` in the queue is `s7S1S7s1` in C, `s7S7S1s1` in ours (conclude_tcp in stream/ends.rs, tcp/pipe.rs).
+5. `cli_ends.py` `/part` with an HTTP/2 server: C `{f2f1,m2m1,e2e1,S2S1s2s1,E2E1,,}`, ours `{,,e1,S2S1s1,E2E1,,}`.
+6. `close_order.py` tcpcli: one `shutdown` of the server too many in mode tcp.
+7. `server_ends.py`: 31 to 40 of 558 differ, mostly `S2s1` against `S2S1s1` or `s1S1` with HTTP/2 and FastCGI servers: which of them differ in every run?
+Read the limit of a change from `icount.py`: 0.1% of the instructions of a request.
+"""

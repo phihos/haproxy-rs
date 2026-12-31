@@ -1,0 +1,16 @@
+title = "Every timer fires a millisecond later than C's"
+status = "ready"
+priority = 7
+depends_on = ["ends-told"]
+touches = ["crates/hap-proxy/src/runtime", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/listener/", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/cli/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/haterm/", "crates/hap-net/src/stack/", "crates/hap-net/src/lib.rs"]
+subsystems = []
+upstream = ["include/haproxy/ticks.h", "src/ev_epoll.c: _do_poll()", "include/haproxy/fd.h: compute_poll_timeout()", "src/clock.c"]
+vtc = []
+details = """
+Found with reg-tests/checks/tcp-check_min-recv.vtc, whose checks have `timeout check 1ms`. On an idle proxy (`http-request pause`, keep-alive, 400 requests at uneven moments, median in ms, C and ours): pause 1ms 1.17 and 2.15, 5ms 5.17 and 6.15, no pause 0.05 and 0.04; `timeout check` 1ms 1.07 and 2.10, 5ms 5.10 and 6.11. The difference is one millisecond whatever the length.
+C adds the time to `now_ms`, which is the clock cut to a millisecond, and polls for the rest. tokio rounds a deadline up to its next millisecond and epoll's timeout up once more. A deadline cut to the wheel's millisecond (less 999,999 ns, or a clock of our own in whole milliseconds since the runtime's start) should give C's.
+1. One place which makes deadlines (runtime, or hap-net if both need it) with `sleep`, `sleep_until`, `timeout`, `timeout_at` and `reset` of its own, used by everything in `touches`; a test which fails when a file calls tokio's directly (peers, lua and the TLS files are other items' now: list them there as still to do). Mind deadlines which are passed on, compared or subtracted (`left` of a time, values in logs and `show sess`), `Instant::now()` where C has `now_ms`, 0 as a time, a deadline which is already over, and that a timer never fires before C's could: C itself may be up to 1 ms short of the time asked, ours must not be more.
+2. Where does C not take `now_ms` + time? `tick_add_ifset`, `MS_TO_TICKS`, wake-ups each second, slowstart, spread of checks (`inter` over all servers), bandwidth limits (`bwlim`: its waits decide the rate), `tune.idle-timer`, QUIC (pacing in ns, PTO, idle), `tarpit`, `retry-after` of a second, soft-stop windows. Compare each kind at 1, 5, 20 and 1000 ms with C: median, p10 and p90, at rest and with the proxy at half load.
+3. The proxy must not wake more often for it: `epoll_wait` calls a second at rest and with 1000 idle connections, instructions per request, before, after and C.
+A measuring script goes into compare-http-exchanges (`timers.py`), one row per kind of timer.
+"""
