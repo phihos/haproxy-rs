@@ -434,7 +434,7 @@ pub(super) async fn run<C: Client>(
         stream.back(|c| c.client_aborts += 1);
         return Outcome::Close;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let timeout = stream.timeouts.client();
     let capacity = shared.message_capacity();
     let bufsize = shared.global.tune.bufsize as usize;

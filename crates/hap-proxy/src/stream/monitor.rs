@@ -17,7 +17,7 @@ pub(super) fn check<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
     if stream.shared.proxies[at].monitor.uri.is_none() {
         return Ok(());
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let frontend: &Proxy = &shared.proxies[at];
     let Some(wanted) = frontend.monitor.uri.as_deref() else {
         return Ok(());

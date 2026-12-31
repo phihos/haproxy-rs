@@ -1307,8 +1307,9 @@ pub fn serve(
         // the response is complete.
         let haterm = shared.proxies[session.frontend].haterm;
         let session = &mut session;
+        let lent = &shared;
         let make = move || {
-            let mut stream = Stream::new(shared, session, message, false);
+            let mut stream = Stream::new(lent, session, message, false);
             if malformed {
                 stream.refuse_head();
                 // What was read of it counts all the same.

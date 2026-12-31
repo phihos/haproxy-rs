@@ -127,7 +127,7 @@ fn abandon<'a, C: Client>(stream: &'a mut Stream<'_>, client: &'a mut C) -> Rare
 /// What of the body has come by the time the stream gives up counts as
 /// received.
 pub(in crate::stream) async fn count_arrived<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let (mut request, _) = client.split();
     // Attempts which fail come by here with all of a request most have none
     // of left: only the others pay for reading it, on the heap.
@@ -178,7 +178,7 @@ pub(super) async fn connected<C: Client>(
     client: &mut C,
     server: usize,
 ) -> Connected {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     let thread = stream.session.thread;
@@ -343,7 +343,7 @@ fn new_connection<'a, C: Client>(
     source: Option<server::connect::TakenOver>,
 ) -> impl Future<Output = Connected> {
     async move {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let backend = &shared.proxies[stream.backend];
         let state = &shared.states[stream.backend];
         let thread = stream.session.thread;

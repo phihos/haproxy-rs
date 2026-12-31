@@ -33,7 +33,7 @@ pub(crate) enum Spoiled {
 /// The `force-persist` and `ignore-persist` rules of the backend: the first
 /// which holds decides.
 pub(crate) fn rules(stream: &mut Stream<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     for rule in &shared.proxies[stream.backend].persistence.rules {
         let action = rule.action;
         if action == PersistAction::BackendSwitch {
@@ -90,7 +90,7 @@ pub(crate) fn use_server(stream: &mut Stream<'_>) {
     if stream.persist.assigned {
         return;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     for rule in &backend.server_rules {
         if rule
@@ -140,7 +140,7 @@ fn rdp_destination(value: &[u8]) -> Option<(IpAddr, u16)> {
 
 /// `persist rdp-cookie`: the server whose address the client's cookie gives.
 pub(crate) fn rdp_cookie(stream: &mut Stream<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     if !backend.persistence.rdp || stream.persist.assigned {
         return;
@@ -182,7 +182,7 @@ fn trimmed(value: &[u8]) -> (usize, usize) {
 /// Reads the `Cookie` headers of the request, which may name the server, and
 /// takes out of them what the server is not to see.
 pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let frontend = &shared.proxies[stream.session.frontend];
     let cookie = &backend.persistence.cookie;
@@ -256,7 +256,7 @@ pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
 
 /// Goes through the `Set-Cookie` headers. True if there is one.
 fn set_cookies(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let frontend = &shared.proxies[stream.session.frontend];
     let name = &backend.persistence.cookie.name[..];
@@ -345,7 +345,7 @@ fn wants_cookie(stream: &Stream<'_>) -> bool {
 /// server's, the one it inserts, and `option checkcache`.
 /// C: http_ana.c: http_process_res_common
 pub(crate) fn response_cookies(stream: &mut Stream<'_>) -> Result<(), Spoiled> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let status = stream.response.status_line().map(|line| line.status);
     if status.is_some_and(|status| status < 200 && status != 101) {

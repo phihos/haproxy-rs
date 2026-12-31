@@ -47,7 +47,7 @@ pub(super) async fn outgoing_request<C: Client>(
     if let Some(replay) = replay {
         return (replay.sent.clone(), 0);
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let filters = stream.filters.clone();
     let retry_on = shared.proxies[stream.backend].connections.retry_on;
     let may_retry = !(retry_on - RetryOn::CONN_FAILED).is_empty() && !stream.no_l7_retry;

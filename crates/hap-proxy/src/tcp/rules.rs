@@ -285,7 +285,7 @@ pub fn run(
                     name,
                 } => {
                     if at.resolve.is_none() {
-                        let shared = stream.shared.clone();
+                        let shared = stream.shared;
                         at.resolve = crate::http_rules::resolve(
                             &shared,
                             resolvers,
@@ -323,7 +323,7 @@ pub fn run(
                                 None => Err(check),
                             },
                             None => {
-                                let shared = stream.shared.clone();
+                                let shared = stream.shared;
                                 match check_client(&shared, stream, stream.backend) {
                                     Start::Done(verdict) => Ok(verdict),
                                     Start::Wait(check) => Err(check),
@@ -348,7 +348,7 @@ pub fn run(
                     map,
                     value_type,
                 } => {
-                    let shared = stream.shared.clone();
+                    let shared = stream.shared;
                     variables_from_map(*scope, map, *value_type, &shared, stream);
                 }
                 Action::UnsetVar(var) => stream.with_vars(&mut |scopes, limits| {

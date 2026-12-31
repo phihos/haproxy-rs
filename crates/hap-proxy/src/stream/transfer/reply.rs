@@ -25,7 +25,7 @@ pub(in crate::stream) enum Local<'a> {
 }
 
 fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let sources = stream.reply_sources(&shared);
     let (status, message) = match local {
         Local::Error(status) => (status, sources.error_message(status, stream)),
@@ -102,7 +102,7 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
         }
         rules = status != 500;
         status = 500;
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         message = stream
             .reply_sources(&shared)
             .error_message(500, stream)
@@ -152,7 +152,7 @@ pub(in crate::stream) fn answer<'a, C: Client>(
             skip_payload(&mut message);
         }
         client.notice_early().await;
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let timeout = stream.timeouts.client();
         let drains = client.drains();
         {

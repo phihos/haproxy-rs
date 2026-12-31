@@ -438,7 +438,7 @@ impl ServiceRules {
         if self.done {
             return true;
         }
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let proxy = &shared.proxies[stream.backend];
         let response = lists(proxy, |p| &p.tcp.response);
         if response.iter().all(|rules| rules.is_empty()) {
@@ -1045,7 +1045,7 @@ pub(crate) async fn run(
     // first look of the rules.
     yield_now().await;
     pipe.sync_receive(Side::Client);
-    let mut stream = Stream::new(shared.clone(), session, Message::new(0), true);
+    let mut stream = Stream::new(&shared, session, Message::new(0), true);
     stream.pipe = Some(Box::new(pipe));
     stream.count_stream(true);
     crate::stream::debug::accepted(&stream);

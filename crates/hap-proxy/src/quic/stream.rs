@@ -886,8 +886,9 @@ fn run(
         };
         let clock = shared.clone();
         let session = &mut session;
+        let lent = &shared;
         let make = move || {
-            let mut stream = Stream::new(shared, session, message, false);
+            let mut stream = Stream::new(lent, session, message, false);
             // The client has given up before the request was looked at: the rules
             // run but nothing is sent.
             if gone {

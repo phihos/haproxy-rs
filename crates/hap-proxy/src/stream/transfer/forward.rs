@@ -48,7 +48,7 @@ pub(super) fn forward<C: Client>(
     replay: &mut Option<Box<Replay>>,
 ) -> impl Future<Output = Option<Outcome>> {
     async move {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let backend = &shared.proxies[stream.backend];
         let drop_trailers = backend
             .options

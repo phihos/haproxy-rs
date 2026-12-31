@@ -86,7 +86,7 @@ fn say(shared: &Shared, at: usize, level: u8, message: &[u8]) {
 /// `log-steps accept` has made the transaction which `frontend_accept` is about
 /// to make.
 pub(crate) fn accepted(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http) || !shared.logs.has_targets(at) {
@@ -182,7 +182,7 @@ pub(crate) fn request_read(stream: &mut Stream<'_>) {
 /// unique id, which `unique-id-header` puts into it. False if the header does
 /// not fit.
 pub(crate) fn request_processed(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let proxy = &shared.proxies[stream.session.frontend];
     let Some(id) = unique_id(stream) else {
         return true;
@@ -262,7 +262,7 @@ pub(crate) fn stream_ended(stream: &mut Stream<'_>) {
 
 /// The line of a `do-log` rule, at its own moment (`do_log_ctx`).
 pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
     let level = match stream.record.level {
@@ -339,7 +339,7 @@ impl<'a> Targets<'a> {
 
 /// `strm_log()`
 fn log(stream: &mut Stream<'_>, origin: &'static str) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
     let format = compiled(&proxy.logging.format);
@@ -427,7 +427,7 @@ thread_local! {
 /// yet. `None` without the format.
 pub(crate) fn unique_id(stream: &mut Stream<'_>) -> Option<Vec<u8>> {
     if stream.record.unique_id.is_none() {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let proxy = &shared.proxies[stream.session.frontend];
         let format = compiled(&proxy.logging.unique_id)?;
         // A format that names itself gets nothing.

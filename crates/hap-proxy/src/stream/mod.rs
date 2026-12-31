@@ -114,7 +114,9 @@ pub(crate) struct ForcedServer {
 
 /// The state of one transaction.
 pub struct Stream<'a> {
-    pub shared: Arc<Shared>,
+    /// The connection's: a count of its own would be taken and given back
+    /// wherever the stream is lent on beside it.
+    pub shared: &'a Arc<Shared>,
     pub session: &'a mut Session,
     /// The request as far as the proxy still holds it, then the response.
     pub request: Message,
@@ -301,20 +303,19 @@ pub struct Stream<'a> {
 
 impl<'a> Stream<'a> {
     pub fn new(
-        shared: Arc<Shared>,
+        shared: &'a Arc<Shared>,
         session: &'a mut Session,
         request: Message,
         first: bool,
     ) -> Stream<'a> {
-        let counter = shared.clone();
-        Stream::numbered(shared, session, request, first, &counter.logs.requests)
+        Stream::numbered(shared, session, request, first, &shared.logs.requests)
     }
 
     /// A stream which takes its number (`%rt`) from `numbers`. One which only
     /// serves to run rules before there is a stream, or which goes on as
     /// another, must not use up one of the process's.
     pub(crate) fn numbered(
-        shared: Arc<Shared>,
+        shared: &'a Arc<Shared>,
         session: &'a mut Session,
         request: Message,
         first: bool,
@@ -873,7 +874,7 @@ impl<'a> Stream<'a> {
             // The stream is over, with all it held. What is left of its request is
             // the connection's to read, which has the frontend's `timeout client`
             // whatever the stream had set.
-            let shared = me.shared.clone();
+            let shared = me.shared;
             let timeout = millis(shared.proxies[me.session.frontend].timeouts.client);
             drop(me);
             rarely::rarely(async move {

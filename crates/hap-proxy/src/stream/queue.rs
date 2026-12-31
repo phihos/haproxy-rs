@@ -467,7 +467,7 @@ pub(crate) enum Step {
 /// place in a queue (`assign_server_and_queue`). A stream which had a server
 /// before counts a retry or a redispatch.
 pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assign {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = stream.backend;
     let proxy = &shared.proxies[backend];
     let state = &shared.states[backend];

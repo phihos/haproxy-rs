@@ -666,7 +666,7 @@ pub(super) async fn run(
     mut client_response: impl Response,
     mut server: Server,
 ) -> Outcome {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let timeouts = shared.proxies[stream.backend].timeouts;
     stream.timeouts.tunnelled();
     // Without a tunnel timeout each side keeps its own. The client's ends the

@@ -109,7 +109,7 @@ pub(super) fn spawn(
         let mut session = session(&shared, thread, proxy);
         shared.totals.lock().connections += 1;
         crate::trace::session::opened(&shared, || internal(&job, proxy));
-        let mut stream = Stream::new(shared.clone(), &mut session, message, true);
+        let mut stream = Stream::new(&shared, &mut session, message, true);
         // A request with an address does not need one from its rules; one
         // without has any address, which they replace.
         if target.address.is_none() {

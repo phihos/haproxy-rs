@@ -135,7 +135,7 @@ fn run(
             deadline,
             poke,
         } = task;
-        let mut stream = Stream::new(shared.clone(), &mut session, Message::new(0), true);
+        let mut stream = Stream::new(&shared, &mut session, Message::new(0), true);
         stream.count_stream(true);
         stream.backend = backend;
         stream.assign_backend();
@@ -228,7 +228,7 @@ fn run(
 /// The `tcp-request content` rules of the agents' backend and those which say
 /// the server; false if the stream is refused.
 fn request_rules(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let lists = content_lists(backend, None);
     let passed = inspect(stream, lists, &backend.name, Direction::Request);
@@ -243,7 +243,7 @@ fn request_rules(stream: &mut Stream<'_>) -> bool {
 
 /// The `tcp-response content` rules, once the server is there.
 fn response_rules(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     stream.enter_response_scope();
     let lists = handshake::lists(backend, |p| &p.tcp.response);
@@ -301,7 +301,7 @@ async fn attempts(
     if refused {
         return Err(status(error::IO));
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let mut server = match queue::obtain(stream, None, std::future::pending::<bool>()).await {
         Ok(server) => server,
         Err(why) => {
@@ -423,7 +423,7 @@ async fn connect(
     settings: &Settings,
     messages: &[u8],
 ) -> Result<(conn::Stream, bool), Failure> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     let line = &backend.servers[server];

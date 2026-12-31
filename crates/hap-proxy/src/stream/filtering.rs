@@ -100,7 +100,7 @@ pub(super) async fn start<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
 ) -> Result<(), Intercept<'a>> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let frontend = stream.session.frontend;
     match filters::attach(&shared, frontend, stream) {
         Ok(filters) => stream.filters = filters,
@@ -146,7 +146,7 @@ pub(super) async fn set_backend<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
 ) -> Result<(), Intercept<'a>> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let (frontend, backend) = (stream.session.frontend, stream.backend);
     let mut filters = stream.filters.take();
     let attached = filters::attach_backend(&shared, &mut filters, frontend, backend, stream);

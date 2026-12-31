@@ -130,7 +130,7 @@ fn stored_server(stream: &Stream<'_>, entry: &EntryRef) -> Option<usize> {
 
 /// The rules which look at the request.
 pub(crate) fn request(stream: &mut Stream<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     for rule in &shared.proxies[stream.backend].stick_rules {
         let stores = matches!(rule.kind, StickKind::Store | StickKind::MatchAndStore);
         let matches = matches!(rule.kind, StickKind::Match | StickKind::MatchAndStore);
@@ -161,7 +161,7 @@ pub(crate) fn request(stream: &mut Stream<'_>) {
 /// `store-response`, and then everything noted is stored with the server which
 /// has answered.
 pub(crate) fn response(stream: &mut Stream<'_>) {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let backend = &shared.proxies[stream.backend];
     let asked = stream.stores.0.len();
     for rule in &backend.store_response_rules {

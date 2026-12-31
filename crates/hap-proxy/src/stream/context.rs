@@ -998,7 +998,7 @@ impl Target for Stream<'_> {
     fn do_log(&mut self, rule: &log::DoLog<'_>) {
         // The `connection` and `session` rules run before C has a stream.
         if matches!(rule.origin, "tcp-req-conn" | "tcp-req-sess") {
-            let shared = self.shared.clone();
+            let shared = self.shared;
             log::session_rule_log(&shared, self.session, rule);
         } else {
             log::rule_log(self, rule);
@@ -1016,7 +1016,7 @@ impl Target for Stream<'_> {
     }
 
     fn error_message(&mut self, status: u16) -> Option<Message> {
-        let shared = self.shared.clone();
+        let shared = self.shared;
         self.reply_sources(&shared).error_message(status, self).ok()
     }
 

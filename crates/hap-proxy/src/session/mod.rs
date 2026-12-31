@@ -1340,7 +1340,7 @@ fn serve_request(
                 );
                 // Given away rather than lent on, which makes this run once.
                 let session = std::convert::identity(session);
-                Stream::numbered(shared.clone(), session, message, first, numbers)
+                Stream::numbered(&shared, session, message, first, numbers)
             }
         };
         let prepare = {

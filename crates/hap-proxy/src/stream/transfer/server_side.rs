@@ -37,7 +37,7 @@ pub(super) enum Server {
 impl Server {
     /// What carries the request of `stream` on the connection `upstream`.
     pub(super) fn of(stream: &mut Stream<'_>, upstream: Upstream, drop_trailers: bool) -> Server {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         let backend = &shared.proxies[stream.backend];
         match upstream {
             Upstream::Multiplexed(handle) => {

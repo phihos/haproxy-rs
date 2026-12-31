@@ -60,7 +60,7 @@ fn address_value<'a>(
 /// C: http_ext.c: http_handle_xff_header(), http_handle_xot_header()
 pub(super) fn add_addresses(stream: &mut Stream<'_>) -> Result<(), ()> {
     forwarded::add(stream)?;
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let frontend = &shared.proxies[stream.session.frontend].options;
     let backend = &shared.proxies[stream.backend].options;
     let (fe, be) = (frontend.forwardfor.as_ref(), backend.forwardfor.as_ref());

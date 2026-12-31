@@ -68,7 +68,7 @@ pub(super) async fn connected_over_quic<C: Client>(
     tls: Option<Box<server::tls::Attempt>>,
     options: &ConnectOptions,
 ) -> Connected {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let place = lease.place;
     let thread = stream.session.thread;
     let server_address = match lease.key.address {
@@ -195,7 +195,7 @@ pub(super) async fn connected_over_qmux<C: Client>(
     mut transport: Transport,
     limit: Option<Duration>,
 ) -> Connected {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let thread = stream.session.thread;
     let probe = transport.probe();
     let (idle, used) = (Cell::new(false), stream.request.used());

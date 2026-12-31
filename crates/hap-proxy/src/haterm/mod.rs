@@ -109,7 +109,7 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
     if stream.is_bad_head() {
         return Outcome::Close;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let frontend = &shared.proxies[stream.session.frontend];
     let _counted = Counted::new();
     let mut exchange = Exchange {
@@ -445,7 +445,7 @@ async fn run<Q: Request, R: Response>(
         // C's mux sends it before the stream runs again, which may reset.
         yield_now().await;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     if head.eom() {
         // Within one turn of C's loop its clock stands, and `X-req` says 0.
         exchange.ended = Some(exchange.begun);

@@ -115,7 +115,7 @@ async fn analyse(stream: &mut Stream<'_>, which: Which) -> bool {
 
 /// The frontend's filters come with the stream (`flt_stream_init`).
 pub(super) async fn start(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let frontend = stream.session.frontend;
     match filters::attach(&shared, frontend, stream) {
         Ok(chain) => stream.filters = chain,
@@ -146,7 +146,7 @@ async fn receive_first(stream: &mut Stream<'_>) {
 
 /// The backend is chosen: its filters join (`flt_set_stream_backend`).
 pub(super) async fn set_backend(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let (frontend, backend) = (stream.session.frontend, stream.backend);
     let mut chain = stream.filters.take();
     let attached = filters::attach_backend(&shared, &mut chain, frontend, backend, stream);

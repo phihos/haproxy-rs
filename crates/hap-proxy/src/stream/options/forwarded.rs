@@ -162,7 +162,7 @@ fn build(fields: &Forwarded, stream: &mut Stream<'_>) -> Vec<u8> {
 
 /// `option forwarded` of the backend. An error if the header does not fit.
 pub(super) fn add(stream: &mut Stream<'_>) -> Result<(), ()> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let Some(fields) = &shared.proxies[stream.backend].options.forwarded else {
         return Ok(());
     };

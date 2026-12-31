@@ -47,7 +47,7 @@ pub async fn inspect_request<C: Client>(
     if lists.iter().all(|rules| rules.is_empty()) {
         return Decision::Accept;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let timeout = millis(shared.proxies[stream.session.frontend].timeouts.client);
     let reserve = shared.global.tune.max_rewrite.max(0) as usize;
     let delay = millis(proxy.tcp.request_inspect_delay);

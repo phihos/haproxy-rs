@@ -98,7 +98,7 @@ pub(super) fn run<C: Client>(
     client: &mut C,
 ) -> impl Future<Output = Outcome> {
     async move {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         match analyse_request(stream, client, &shared).await {
             Ok(outcome) => outcome,
             Err(intercept) => answer(stream, client, intercept).await,
@@ -360,7 +360,7 @@ fn forward_abandoned<'a, C: Client>(
     client: &'a mut C,
 ) -> Rare<'a, Outcome> {
     rarely(async move {
-        let shared = stream.shared.clone();
+        let shared = stream.shared;
         stream.assign_backend();
         if !shared.proxies[stream.backend].servers.is_empty() {
             return transfer::run(stream, client).await;
@@ -692,7 +692,7 @@ async fn stats_page<'a, C: Client>(
     proxy: &'a Proxy,
     page: Arc<StatsPage>,
 ) -> Result<(), Intercept<'a>> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let owner = match std::ptr::eq(proxy, &shared.proxies[stream.session.frontend]) {
         true => stream.session.frontend,
         false => stream.backend,
@@ -828,7 +828,7 @@ async fn stream_wait<'a, C: Client>(
     wake: Wake,
     client_deadline: &mut Option<Instant>,
 ) -> Result<Woken, Intercept<'a>> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let timeout = stream.timeouts.client();
     let (mut request, _) = client.split();
     let until = match wake {
@@ -941,7 +941,7 @@ async fn hold_request<'a, C: Client>(
     client: &mut C,
     wait: Wait,
 ) -> Result<(), Intercept<'a>> {
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let timeout = stream.timeouts.client();
     let gone = Intercept::Abort(*b"CR");
     match wait {
@@ -955,7 +955,7 @@ async fn hold_request<'a, C: Client>(
                 && !client.handshake_done(&early).await
             {
                 // C: the rule is run once more, to end it, and still yields.
-                let shared = stream.shared.clone();
+                let shared = stream.shared;
                 crate::log::proxy_event(
                     &shared,
                     &shared.proxies[stream.backend],
@@ -1327,7 +1327,7 @@ fn run_response_rules<'r>(
 /// failed (`http_eval_after_res_rules`).
 pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
     stream.enter_response_scope();
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     for (proxy, ran) in response_proxies(&shared, stream).into_iter().flatten() {
         let sets = sets(proxy, ran, |p| &p.http_after_response);
         let mut at = Position::default();
@@ -1352,7 +1352,7 @@ pub(crate) fn switching(stream: &mut Stream<'_>, frontend: &Proxy) {
     if !frontend.caps.contains(Caps::FE) {
         return;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     // A disabled or unpublished backend only takes what `force-be-switch`
     // sends it, which is looked at once.
     let mut forced = None;

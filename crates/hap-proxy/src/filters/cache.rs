@@ -250,7 +250,7 @@ pub(crate) fn use_rule(
     if stream.service.is_some() {
         return None;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let entry = shared.caches.find(name)?;
     let seed = shared.caches.seed;
     let txn = &mut stream.cache;
@@ -349,7 +349,7 @@ pub(crate) fn store_rule(stream: &mut Stream<'_>, proxy: &[u8], name: &[u8]) {
     if stream.cached.is_some() || !stream.cache.version_11 {
         return;
     }
-    let shared = stream.shared.clone();
+    let shared = stream.shared;
     let Some(entry) = shared.caches.find(name) else {
         return;
     };

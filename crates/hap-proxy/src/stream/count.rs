@@ -703,7 +703,7 @@ impl Stream<'_> {
 
     /// The end of the stream: status, bytes, times and how it went wrong.
     pub(crate) fn count_end(&mut self) {
-        let shared = self.shared.clone();
+        let shared = self.shared;
         let assigned = self.assigned;
         let http = |proxy: usize| shared.proxies[proxy].mode == Mode::Http;
         // An HTTP transaction which got no status has -1, which counts
