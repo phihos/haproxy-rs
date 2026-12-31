@@ -450,22 +450,24 @@ impl Lua {
         if self.heap.limit != 0 && total >= self.heap.limit / 2 {
             return self.collect_garbage();
         }
+        // What one call into a library has allocated past the threshold is paid for now: a collection which only
+        // counted the steps taken would fall behind.
+        let owed = total.saturating_sub(self.heap.threshold);
+        let budget = WORK.saturating_add(owed.saturating_mul(WORK / STEP));
         match self.heap.cycle.phase {
             Phase::Idle if total < STEPS_FROM => return self.collect_garbage(),
             Phase::Idle => {
                 self.begin_cycle();
                 self.start_marking();
-                self.mark_some();
+                self.mark_some(budget);
             }
             // The script allocates faster than the steps keep up with.
             _ if total / 3 > self.heap.cycle.start => return self.collect_garbage(),
-            Phase::Mark => self.mark_some(),
-            Phase::Sweep(_) => self.sweep_some(2 * WORK),
+            Phase::Mark => self.mark_some(budget),
+            Phase::Sweep(_) => self.sweep_some(budget.saturating_add(WORK)),
         }
         if !matches!(self.heap.cycle.phase, Phase::Idle) {
-            // What one allocation has put far past the threshold is made up for by a few steps, not all at once.
-            let next = self.heap.threshold.saturating_add(STEP);
-            self.heap.threshold = next.max(self.heap.total.saturating_sub(4 * STEP));
+            self.heap.threshold = self.heap.total.saturating_add(STEP);
         }
     }
 
@@ -558,8 +560,8 @@ impl Lua {
         self.mark_roots(true);
     }
 
-    fn mark_some(&mut self) {
-        if self.marking(true, |marker| marker.some(WORK)) {
+    fn mark_some(&mut self, budget: usize) {
+        if self.marking(true, |marker| marker.some(budget)) {
             self.atomic();
         }
     }
