@@ -73,6 +73,16 @@ shows it, which tells whether our message has C's layout.
 - Allocate all ports of one configuration while holding the sockets: two equal ports make `SO_REUSEPORT` answer with
   the other frontend, which looks like a random difference.
 
+## Acknowledgements and packets
+
+`scripts/packets.py PORT` gives segments per request and the time of GET, POST in one and two writes and uploads. Run it
+for the reference and for ours in front of a server which answers every request, and with `no option tcp-smart-accept`
+in the frontend for the other behaviour of the same binary (on loopback a client which waits for an ACK loses 40 ms).
+Which `TCP_QUICKACK` calls a request gets: `strace -D -f -o OUT -e trace=setsockopt haproxy -f CFG -db` (`-D`: the pid
+you start is haproxy's, so killing it ends the run), send one request per case and read what the file grew by.
+`bind`, `listen` and `connect` in the trace say whose descriptor it is. Ports which another run may also use get a
+second listener (`SO_REUSEPORT`) without an error, and half of the answers are then the other one's.
+
 ## Timers
 
 Every timer comes from `runtime::timer`, never from `tokio::time` (a unit test sees to it). C rings at the millisecond

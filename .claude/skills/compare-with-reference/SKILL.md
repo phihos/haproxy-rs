@@ -368,6 +368,13 @@ rates of a few percent apart; give `flaky.py` its time as a background command.
 A script with many timed cases varies with the load in the same way: run it in turn, three times ours against the reference and three
 times the reference against itself. One clean batch of the reference proves nothing (0 of 1,000 differed once, then 44 to 94).
 
+## Settings which are taken and never used
+
+`scripts/unused_settings.py` (a minute) lists the fields of the parser's and the option structures which nothing outside
+the parser reads, or nothing sets; `unused_settings.py NAME` shows the places. Most are the parser's own state. For the
+rest read what C does with the keyword, and show the difference with a run before calling it a finding: several have
+their effect while parsing (`tune.renice.startup`), and several have none in C either.
+
 ## The dump options
 
 `scripts/dumps.py <reference binary> <our binary> [files...]` lists the `-dK` lines we lack, says whether the rest is in
