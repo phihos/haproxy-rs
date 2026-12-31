@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use super::*;
 use crate::settings::{KeyType, Settings};
@@ -27,10 +28,10 @@ fn does_as_a_btree_map_does() {
         x ^= x << 5;
         x % below
     };
-    for step in 0..100_000u32 {
+    for step in 0..200_000u32 {
         // Keys which share more than the start which sorts them.
-        let key = format!("a key with a long start {:03}", random(600)).into_bytes();
-        let removing = (step / 2000) % 2 == 1;
+        let key = format!("a key with a long start {:03}", random(3000)).into_bytes();
+        let removing = (step / 20_000) % 2 == 1;
         if random(10) < if removing { 8 } else { 3 } {
             let key = map
                 .range(key.clone()..)
@@ -55,7 +56,7 @@ fn does_as_a_btree_map_does() {
         assert_eq!(keys.get(&key).is_some(), map.contains_key(&key));
         if random(700) == 0 {
             keys.order();
-            let after = map.keys().nth(random(50) as usize).map(Vec::as_slice);
+            let after = map.keys().nth(random(2000) as usize).map(Vec::as_slice);
             let found = keys.behind(after).map(|e| &e.key[..]);
             let from = after.map_or(Bound::Unbounded, Bound::Excluded);
             let wanted = map.range::<[u8], _>((from, Bound::Unbounded));

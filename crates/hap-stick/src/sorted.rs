@@ -17,7 +17,10 @@ pub(crate) struct Sorted<K, V> {
 struct Chunk<K, V> {
     /// Its last key, here so that looking for a chunk reads no other memory.
     last: K,
-    entries: VecDeque<(K, V)>,
+    /// Apart from their values: side by side a short key would be filled up
+    /// to the length of a long one.
+    keys: VecDeque<K>,
+    values: VecDeque<V>,
 }
 
 impl<K, V> Default for Sorted<K, V> {
@@ -40,35 +43,41 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
             self.chunk_of(key)
         } else {
             match self.chunks.back_mut() {
-                Some(chunk) if chunk.entries.len() < CHUNK => {
+                Some(chunk) if chunk.keys.len() < CHUNK => {
                     chunk.last = key;
-                    chunk.entries.push_back((key, value));
+                    chunk.keys.push_back(key);
+                    chunk.values.push_back(value);
                 }
                 _ => self.chunks.push_back(Chunk {
                     last: key,
-                    entries: VecDeque::from([(key, value)]),
+                    keys: VecDeque::from([key]),
+                    values: VecDeque::from([value]),
                 }),
             }
             return None;
         };
         let chunk = &mut self.chunks[at];
-        let place = match chunk.entries.binary_search_by_key(&key, |e| e.0) {
-            Ok(found) => return Some(std::mem::replace(&mut chunk.entries[found].1, value)),
+        let place = match chunk.keys.binary_search(&key) {
+            Ok(found) => return Some(std::mem::replace(&mut chunk.values[found], value)),
             Err(place) => place,
         };
-        if chunk.entries.len() < CHUNK {
-            chunk.entries.insert(place, (key, value));
+        if chunk.keys.len() < CHUNK {
+            chunk.keys.insert(place, key);
+            chunk.values.insert(place, value);
             return None;
         }
         let mut rest = Chunk {
             last: chunk.last,
-            entries: chunk.entries.split_off(CHUNK / 2),
+            keys: chunk.keys.split_off(CHUNK / 2),
+            values: chunk.values.split_off(CHUNK / 2),
         };
-        match place.checked_sub(CHUNK / 2) {
-            Some(place) => rest.entries.insert(place, (key, value)),
-            None => chunk.entries.insert(place, (key, value)),
-        }
-        chunk.last = chunk.entries.back().map_or(key, |e| e.0);
+        let (into, place) = match place.checked_sub(CHUNK / 2) {
+            Some(place) => (&mut rest, place),
+            None => (&mut *chunk, place),
+        };
+        into.keys.insert(place, key);
+        into.values.insert(place, value);
+        chunk.last = chunk.keys.back().copied().unwrap_or(key);
         self.chunks.insert(at + 1, rest);
         None
     }
@@ -76,11 +85,12 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
     pub(crate) fn remove(&mut self, key: K) -> Option<V> {
         let at = self.chunk_of(key);
         let chunk = self.chunks.get_mut(at)?;
-        let found = chunk.entries.binary_search_by_key(&key, |e| e.0).ok()?;
-        let (_, value) = chunk.entries.remove(found)?;
-        let left = chunk.entries.len();
-        match chunk.entries.back() {
-            Some(last) => chunk.last = last.0,
+        let found = chunk.keys.binary_search(&key).ok()?;
+        chunk.keys.remove(found);
+        let value = chunk.values.remove(found)?;
+        let left = chunk.keys.len();
+        match chunk.keys.back() {
+            Some(&last) => chunk.last = last,
             None => {
                 self.chunks.remove(at);
                 return Some(value);
@@ -90,7 +100,7 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
             // Two neighbours which fit one chunk become one, so that the
             // chunks stay half full.
             let fits = |other: usize| {
-                let there = self.chunks.get(other).map(|c| c.entries.len());
+                let there = self.chunks.get(other).map(|c| c.keys.len());
                 there.is_some_and(|there| there + left <= CHUNK)
             };
             let first = if fits(at + 1) {
@@ -103,7 +113,8 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
             {
                 let chunk = &mut self.chunks[first];
                 chunk.last = next.last;
-                chunk.entries.append(&mut next.entries);
+                chunk.keys.append(&mut next.keys);
+                chunk.values.append(&mut next.values);
             }
         }
         Some(value)
@@ -112,8 +123,8 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
     /// The first entry of `key` or later.
     pub(crate) fn first_from(&self, key: K) -> Option<(K, &V)> {
         let chunk = self.chunks.get(self.chunk_of(key))?;
-        let at = chunk.entries.partition_point(|e| e.0 < key);
-        chunk.entries.get(at).map(|e| (e.0, &e.1))
+        let at = chunk.keys.partition_point(|&k| k < key);
+        Some((*chunk.keys.get(at)?, chunk.values.get(at)?))
     }
 }
 
@@ -157,10 +168,11 @@ mod tests {
         }
         let chunks = &sorted.chunks;
         for chunk in chunks {
-            assert!(chunk.entries.len() <= CHUNK);
-            assert_eq!(chunk.entries.back().map(|e| e.0), Some(chunk.last));
+            assert!(chunk.keys.len() <= CHUNK);
+            assert_eq!(chunk.keys.len(), chunk.values.len());
+            assert_eq!(chunk.keys.back(), Some(&chunk.last));
         }
-        let held = chunks.iter().map(|c| c.entries.len()).sum::<usize>();
+        let held = chunks.iter().map(|c| c.keys.len()).sum::<usize>();
         assert_eq!(held, map.len());
     }
 }

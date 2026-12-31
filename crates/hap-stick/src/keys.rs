@@ -4,22 +4,24 @@
 //! a new key among many costs a miss of the cache at each step, and a table
 //! which is never walked never pays it.
 
-// The key of an entry, which hashes and orders it, never changes.
+// The key of an entry, which hashes it, never changes.
 #![allow(clippy::mutable_key_type)]
 
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::entry::Entry;
+use crate::keys::order::Order;
+
+mod order;
 
 /// Below this, what has been taken is not given back.
 const SPARE: usize = 64;
 
-/// An entry, found and ordered by its key.
+/// An entry, found by its key.
 #[derive(Debug)]
 struct ByKey(Arc<Entry>);
 
@@ -43,23 +45,11 @@ impl Hash for ByKey {
     }
 }
 
-impl PartialOrd for ByKey {
-    fn partial_cmp(&self, other: &ByKey) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for ByKey {
-    fn cmp(&self, other: &ByKey) -> std::cmp::Ordering {
-        self.0.key.cmp(&*other.0.key)
-    }
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct Keys {
     all: HashSet<ByKey>,
     /// Those of `all` which have their place in the order.
-    ordered: BTreeSet<ByKey>,
+    ordered: Order,
     /// Those which have none yet, mostly in the order they came, which is
     /// the one they expire in. Each is at its [`Entry::fresh_at`] less `base`,
     /// both of which go round.
@@ -133,27 +123,17 @@ impl Keys {
         // In order they go in with far fewer misses, and the start of most
         // keys sorts them without reading the entry again.
         new.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.key.cmp(&*b.1.key)));
-        // Many at once are built into a set of their own and merged, which
-        // fills its nodes: put in one by one in order they stay half empty.
-        let many = new.len() > self.ordered.len() / 8;
-        let new = new.into_iter().map(|(_, entry)| {
+        self.ordered.merge(new.into_iter().map(|(_, entry)| {
             entry.ordered.store(true, Ordering::Relaxed);
-            ByKey(entry)
-        });
-        if many {
-            self.ordered.append(&mut new.collect());
-        } else {
-            self.ordered.extend(new);
-        }
+            entry
+        }));
     }
 
     /// The entries behind `after`, all of them without it, in the order of
     /// their keys. [`Keys::order`] comes first.
     pub(crate) fn behind(&self, after: Option<&[u8]>) -> impl Iterator<Item = &Arc<Entry>> {
         debug_assert!(self.is_ordered());
-        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
-        let range = self.ordered.range::<[u8], _>((from, Bound::Unbounded));
-        range.map(|found| &found.0)
+        self.ordered.behind(after)
     }
 
     /// Drops those which `keep` says no to, asked in the order of the keys.
@@ -161,10 +141,10 @@ impl Keys {
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Arc<Entry>) -> bool) {
         debug_assert!(self.is_ordered());
         let all = &mut self.all;
-        self.ordered.retain(|found| {
-            let kept = keep(&found.0);
+        self.ordered.retain(|entry| {
+            let kept = keep(entry);
             if !kept {
-                all.remove(&found.0.key[..]);
+                all.remove(&entry.key[..]);
             }
             kept
         });
