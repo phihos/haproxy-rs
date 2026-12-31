@@ -1,0 +1,12 @@
+title = "Stick tables: finding the place of a new key costs a lesson its time"
+status = "ready"
+priority = 13
+depends_on = ["peers-lesson-time"]
+touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
+subsystems = []
+vtc = []
+details = """
+Left by peers-lesson-time. A lesson of a million entries takes as long as the learner's CPU: 0.89 s in ours, 0.66 in C (release builds, before the last 5% were taken off). Most of the rest is in `Table::insert`: the key set compares keys through a pointer to each entry, which misses the cache. An entry of ours takes 191 to 332 bytes and C's 322 to 372, so there is room for a part of the key, or its hash, beside the pointer. Trial first with the structures alone (100k, 1M, 3M keys, in order and shuffled), and mind what else walks the set in key order (`show table`, `first`/`next` of dumps).
+The same path serves every new client of a table with `track-sc`: give requests a second for new keys, before and after, with C beside it.
+Some lessons are sent twice (two sessions at the start, then a random delay, 2 to 3 s in all): it happens in C too; is it more frequent with ours? 40 starts of each pairing.
+"""

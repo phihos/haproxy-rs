@@ -191,3 +191,6 @@ A full cache of 1 kB objects holds 73 MB (84 before, C 98); one of 100 kB object
 An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the 2.4 to 2.7 kB which `performance.py` gave until now had the program's own code in it.
 
 31 December, `fcgi-ends`: a FastCGI request which is kept 101.0k instructions, now 89.7k (C 69k); the application's rules were copied for every stream. CPU is 14 to 50% above C's in every kind measured, spread over `fcgi/`, the allocator and `stream/`.
+
+31 December, `peers-lesson-time`: a lesson lasts as long as the learner's CPU time, the teacher is stopped by its receive window meanwhile: a million entries 0.89 s in ours, 0.66 in C (release builds); 5% less since. The rest is the search for a new key's place in the set.
+31 December, `h2-last-reset`: an HTTP/1 client before an HTTP/2 server, C and ours, us of CPU: 1 connection 76.9 and 81.2, 40: 24.3 and 27.5, 400: 29.3 and 31.4. HTTP/2 over TLS at 4000 requests/s: p99.9 13.2 ms in C, 19.5 in ours, of which the first second with its handshakes is the cause; without it 3.4 and 3.9 to 5.2.

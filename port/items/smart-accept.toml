@@ -1,0 +1,15 @@
+title = "tcp-smart-accept has no effect: the acknowledgement of a request goes alone; which other options are read and never used?"
+status = "ready"
+priority = 8
+depends_on = ["ends-told"]
+touches = ["crates/hap-net/src/listen.rs", "crates/hap-net/src/lib.rs", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/listener", "crates/hap-proxy/src/runtime", "crates/hap-proxy/src/peers/mod.rs", "crates/hap-config/src/"]
+subsystems = []
+upstream = ["src/cfgparse.c: BC_O_NOQUICKACK", "src/proto_tcp.c: tcp_bind_listener()", "src/http_ana.c: http_process_request()", "src/peers.c", "src/sink.c"]
+vtc = []
+details = """
+Found by peers-lesson-time. `BindOptions::no_quickack` of hap-net is set by nobody, so every listening socket gets `TCP_QUICKACK` 1.
+1. C (cfgparse.c:2567) sets `BC_O_NOQUICKACK` for a `bind` line where `option tcp-smart-accept` is set, and without it wherever the mode is http or the line has `ssl`, unless `no option tcp-smart-accept`; then the listening socket gets `TCP_QUICKACK` 0 and the acknowledgement of a request goes with its response. Peers (peers.c:3534), log forwards and rings (sink.c:436) and the CLI: look at each. `http_process_request()` (http_ana.c:782) turns quick acknowledgements on again for a request whose body is not all there: without it a client which waits for the ACK is held up for 40 ms. Both together, or uploads get slower. The connections of peers want `delay_ack` too.
+Proof: `strace -e setsockopt` of both programs for http, tcp, ssl, `option`, `no option`, peers, ring, log-forward, CLI over TCP; packets of a request (`ss -ti` segs_in and segs_out, or `/proc/net/netstat` in a namespace) for GET, POST in one and in two writes, keep-alive; latency at 1 and 40 connections and an upload in small writes, before, after and C in turns.
+2. Which other settings are parsed and never used? Go through the public fields of the structures of hap-config (settings.rs, proxy/, bind and server options, sections/) and of the option structures of hap-net and hap-proxy: a field which nothing outside the parser reads, or which nothing sets, is a finding (a script which counts readers and writers by name, then by hand; `NoEffect` is known, but look whether each of its fields really has no effect that shows: `busy_polling`, `low_latency`, `recv_enough`, `buffer_limit`, `max_events_at_once`, `warn_blocked_ms`).
+For each finding: what C does with it, whether a client, server, log, CLI answer or the kernel's sockets show it, and whether it costs or saves time. Mend what is small and lies in the files named above, one commit each; list the rest with the C lines, so that items can be made of them. The list with a reason for every setting which stays without an effect goes to docs/analysis/settings-without-effect.md.
+"""
