@@ -134,3 +134,5 @@ A comparison script which tidies what it prints (joined chunks) had a sound answ
 
 29 December, after tls-handshake-last, burst-latency, trace-ssl-rest, filters-tail and kept-request-cpu: 73 to 98 minutes a round, builds down to 5 to 25% of it, one second round of half an hour. Two performance items ended with a proof that the planned cause was not the cause, in 75 minutes
 each instead of two hours, because the prompt asked for the proof first; what they measured became the plan of the next. Compare with the build we ship: there a kept request runs no more instructions than C's, which a plain build hides, so the next items go by misses, copies and user time.
+
+31 December, after accept-inline and old-worker-end: both were planned with a figure of the development build (half of C's new connections, old workers ending later), and the optimised build had neither. No item about speed or about how long something takes is written without the figure of an optimised build beside C's, and the item names the build.
