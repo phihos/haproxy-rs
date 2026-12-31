@@ -1,0 +1,15 @@
+title = "HTTP/2 downloads: the work per frame, servers over HTTP/2, frame sizes with settings"
+status = "ready"
+priority = 8
+depends_on = ["h2-download", "request-lines"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/upstream.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2s_make_data(), h2_nego_ff()", "src/mux_h1.c: h1_fastfwd()", "src/stconn.c: sc_is_fastfwd_supported()"]
+vtc = []
+details = """
+From h2-download, 31 December; quick builds, `bulkwhere.py perf --h2`, us of CPU a MB over TLS, C and ours: proxy code 104 and 294 (hap_proxy 139, tokio 89, hap_net 14, hap_http 7), kernel 513 and 562, AES-GCM 115 and 151, memcpy 26 and 49.
+1. The proxy's own code: about 2 us in hap_proxy and 1.3 in tokio for each frame of 16 kB, no function above 30 us a MB. How often is each task polled for a frame, and what for: the stream's, the connection's reader and writer; C does all of it in one wake-up of the server's connection.
+2. A server which speaks HTTP/2: one copy more than in C (`h2/demux.rs` into the stream, `send_data` into the output); it needs an output of several pieces.
+3. Frame sizes: with `tune.disable-fast-forward`, `tune.disable-zero-copy-forwarding`, `tune.h2.zero-copy-fwd-send off` or `tune.h1.zero-copy-fwd-recv off` C goes by HTX, frames of 16328, ours 16375 (`forwarded` in response.rs; asking for `forwarding.is_some()` alone made more cases differ). Cache hits (`hitsizes.py h2 100000`): C 16375, ours 16328. `h2windows.py` has the cases, a body which ends with the connection under `tune.disable-fast-forward` too.
+4. Light requests beside heavy downloads (`h2latency.py`): p50 and p99, C beside.
+"""
