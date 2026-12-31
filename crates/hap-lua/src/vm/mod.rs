@@ -51,8 +51,7 @@ pub const SHORT_RESULT: usize = 256;
 pub type SliceLeaf = fn(&Lua, &[Value]) -> Option<(StrRef, std::ops::Range<usize>)>;
 
 /// What a function of a library which returns at once makes of its arguments, if that is one value got without
-/// allocating, failing or calling anything, and the work it has to be charged ([`Lua::work`]). No frame is made
-/// for it then; `None` calls the function as usual, which says what is wrong or does the rest.
+/// allocating, failing or calling anything. No frame is made for it then; `None` calls the function as usual, which says what is wrong or does the rest.
 pub type Leaf = fn(&Lua, &[Value]) -> Option<Value>;
 
 impl HostFn {

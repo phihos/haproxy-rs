@@ -203,7 +203,7 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   with a slot, as `luaL_Buffer` does in C.
 - A library function whose one result comes of its arguments without calling, allocating or failing may have a
   `Leaf` (`set_leaves`): it is then run from `OP_CALL` without a frame, and `None` must hand every other case
-  (errors, coercions) to the full function. Charge the same `work` as the full one, and add the arguments to
+  (errors, coercions) to the full function. Add the arguments to
   `tests/data/leaf.lua`.
   One which makes a string of at most `SHORT_RESULT` bytes may have a `MakeLeaf` (`set_make_leaves`): it interns
   without collecting, and leaves to the full function whatever does not fit under `tune.lua.maxmem`.
