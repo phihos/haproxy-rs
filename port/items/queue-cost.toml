@@ -1,0 +1,14 @@
+title = "CPU of requests which wait in a queue, and the figure of fd_takeover"
+status = "ready"
+priority = 12
+depends_on = ["request-lines", "thread-load"]
+touches = ["crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/cli/engine.rs"]
+subsystems = []
+upstream = ["src/queue.c: process_srv_queue()", "src/activity.c: cli_io_handler_show_activity()"]
+vtc = []
+details = """
+From thread-load, 31 December, optimised build, a server with `maxconn 8` under 40 connections, us of CPU a request, C and ours: 19.6 and 22.7 to 23.2 at one thread; 285 and 34 at four, where ours is far ahead.
+1. At one thread about 1.8 of the 4.3 us of user time are what any request costs more; ours enters `epoll_wait` 0.318 times a request, C 0.231.
+2. `show activity` prints `fd_takeover` as 0 always: there is no counter behind it.
+3. `track-sc` with a rate: 17.1 and 18.5 to 19.1 at one thread, 18.8 and 20.3 to 21.0 at four; not looked into.
+"""

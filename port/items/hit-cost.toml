@@ -1,0 +1,12 @@
+title = "CPU of an answer from the cache at one thread"
+status = "ready"
+priority = 9
+depends_on = ["request-lines", "thread-load"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/cache.c: http_cache_io_handler()", "src/http_ana.c: http_process_req_common()"]
+vtc = []
+details = """
+From thread-load, 31 December, optimised build, `SCENARIO=cache` of `saturate.py`, 40 connections, us of CPU a request, C and two copies of ours: 9.5, 13.3 and 13.2 at one thread; 9.5, 9.4 and 9.8 at four. p50 370, 525 and 522 us at one thread. A `perf record` with a smaller gap showed `session::serve_request` 8%, `stream::phases::service_ready` 3%, malloc and free about 5%.
+Repeat it first on the main of the day with the twin, then name the cause by counts (system calls, allocations, wakes, instructions a request; C beside), also for `http-request return` and the stats page, which take the same way. Done when CPU is within 10% of C at 1 and 4 threads, or each remaining cause has its figure.
+"""
