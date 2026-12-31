@@ -506,6 +506,11 @@ impl Service for Delivery {
         b"<CACHE>"
     }
 
+    fn to_forward(&self) -> u64 {
+        let sent = self.sent.unwrap_or(0);
+        (self.hit.stored.body().len() - sent) as u64
+    }
+
     fn run(&mut self, io: &mut Io, _: &mut dyn Target) -> Step {
         // The request's body is of no interest.
         let unread = io.input().len();

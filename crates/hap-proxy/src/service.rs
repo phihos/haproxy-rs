@@ -55,6 +55,12 @@ pub(crate) trait Service {
         false
     }
 
+    /// Of a service which [forwards](Service::forwards): the bytes of the body it has not written yet. C
+    /// announces them to the client's multiplexer, so that one chunk holds them all.
+    fn to_forward(&self) -> u64 {
+        0
+    }
+
     /// Goes on as far as it can. `stream` answers what it asks about its stream.
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
 }

@@ -153,6 +153,7 @@ impl Outgoing<'_> {
         client: &mut impl Response,
         io: &mut Io,
         (timeout, early): (Option<Duration>, bool),
+        follows: u64,
     ) -> Result<bool, End<'r>> {
         self.waits = false;
         if let Some(filters) = &self.filters
@@ -292,7 +293,8 @@ impl Outgoing<'_> {
             client.early_data();
         }
         stream.sent.res_out += log::payload(message);
-        let written = client.send(message, 0, timeout).await;
+        let announced = if forwards { follows } else { 0 };
+        let written = client.send(message, announced, timeout).await;
         // The message goes back to being empty and open, with its allocations.
         stream.response.renew(shared.message_capacity());
         written.map_err(|_| End::Broken)?;
@@ -410,6 +412,14 @@ pub(super) async fn run<C: Client>(
         ended: false,
         took: false,
     };
+    // Whether C hands the body of what the service says to the client's multiplexer without the stream,
+    // once the first buffer has gone (`sc_is_fastfwd_supported`).
+    let global = &shared.global;
+    let fast_forwards = service.forwards()
+        && global.tune.fast_forward
+        && global.tune.zero_copy_forwarding
+        && global.no_effect.applet_zero_copy
+        && global.no_effect.h1_zero_copy_send;
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
     let mut chunk = Message::new(capacity);
@@ -488,6 +498,12 @@ pub(super) async fn run<C: Client>(
                 step = Some(now);
             }
             let early = !io.input_ended && !request.complete();
+            // What a buffer the service has just filled leaves unwritten. What was left over in its own
+            // buffer goes through C's stream and is announced to nobody.
+            let follows = match fast_forwards && step.is_some() {
+                true => service.to_forward(),
+                false => 0,
+            };
             let delivered = out
                 .deliver(
                     &shared,
@@ -498,6 +514,7 @@ pub(super) async fn run<C: Client>(
                         timeout,
                         early && facts.method == hap_http::method::Method::Connect,
                     ),
+                    follows,
                 )
                 .await;
             let delivered = match delivered {
