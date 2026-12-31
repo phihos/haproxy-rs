@@ -194,3 +194,4 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 
 31 December, `peers-lesson-time`: a lesson lasts as long as the learner's CPU time, the teacher is stopped by its receive window meanwhile: a million entries 0.89 s in ours, 0.66 in C (release builds); 5% less since. The rest is the search for a new key's place in the set.
 31 December, `h2-last-reset`: an HTTP/1 client before an HTTP/2 server, C and ours, us of CPU: 1 connection 76.9 and 81.2, 40: 24.3 and 27.5, 400: 29.3 and 31.4. HTTP/2 over TLS at 4000 requests/s: p99.9 13.2 ms in C, 19.5 in ours, of which the first second with its handshakes is the cause; without it 3.4 and 3.9 to 5.2.
+31 December, `lua-sort`: sorting and `gsub` with a Lua function run it without a trip over the run loop: CPU over liblua 2.0 before, 1.46 now for `table.sort` with an order function, 2.2 and 2.07 for `gsub`; every other row within 1% but `pcall`, 2.65 before and 2.80 now.

@@ -1,17 +1,15 @@
-title = "Lua: what a call costs, and a log line which a script overwrites"
-status = "done"
-priority = 11
-depends_on = ["lua-speed"]
+title = "Lua: tasks which yield take turns as in C, and calls cost less"
+status = "ready"
+priority = 12
+depends_on = ["lua-sort"]
 touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
 subsystems = []
+upstream = ["src/hlua.c: hlua_hook(), hlua_ctx_resume(), hlua_process_task()"]
 vtc = []
 details = """
-Left by lua-speed; `rules_cost.py` (compare-http-exchanges), `hooked.py` and `lua-run` (compare-with-liblua).
-1. A difference first: in C `core.Info` (and its like) called by a fetch inside a `log-format` overwrites the access log line which is being made, as both use one buffer (hlua.c `hlua_sendlog`, log.c); ours prints both lines whole. Find out exactly what C
-   gives (which part is lost, with short and long messages, for each log function, `http-request lua` in the same request), and copy it if it is the same from run to run; else say so for docs/DEVIATIONS.md.
-2. `debug.sethook` is missing.
-3. Calls cost twice liblua's CPU at 1.0 to 1.5 times its instructions (float 2.2, sort 2.05, string library 2.0, closures and methods 1.84, varargs 1.8, tables 1.5). No misses of cache or branches: values copied in pieces and read back whole, and
-   atomics. Take one thing out at a time and time it before building: `Arc` cloned for each call (`Proto` twice, the library's function once), `Frame` moved by value (vm/call.rs `call_frame`, `finish`, `deliver`), comparisons of `sort` through
-   a boxed continuation.
-4. A service costs 1.4 times C's (110 allocations a request).
+Left by lua-sort.
+1. Two Lua tasks which are both forced to yield (`tune.lua.forced-yield 20`) alternate A B A B in C and run A A B B in ours: a counter of both reads `19 19 97 97` against `19 58 97`. Where does C's task go when it is woken (`task_wakeup(..., TASK_WOKEN_MSG)` puts it behind those which wait, `hlua_process_task`), and where does ours? Look at actions, services and fetches besides tasks, and at other work between two slices (a request which comes in while a script counts).
+2. `slices.py fuzz 300 7` of compare-with-liblua: 38 of 300 scripts are preempted elsewhere than in liblua; name the causes, mend what a script can see.
+3. The hook's count is of a coroutine in C (`L->hookcount`); ours has one for the state. `Lua::work` counts the work of the library towards the limit of instructions, C's hook does not see it: what of `tune.lua.*-timeout` and forced yields differs for a script which spends its time in `string.rep`, `gsub`, `table.concat` or `sort`?
+4. CPU over liblua (`speed.py`; least of 7 runs): pcall 2.8, `__index` and other metamethods 2.24, varargs 2.13, methods 1.71, strings 1.6, recursion 1.42. `pcall` had become 6% slower by lua-sort without the cause being found. Take them in the order of what scripts of haproxy use: methods (every `txn.sf:x()`), `__index`, strings, varargs, pcall. No other row above 2% more than before, instructions by callgrind.
 """
