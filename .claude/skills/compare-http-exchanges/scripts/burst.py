@@ -9,7 +9,7 @@ all are there at once when it goes on, whatever the load generator or the handsh
     --strace DIR (order of the proxy's system calls in one burst of the first combination; see burstorder.py)
 
 A line: the time from SIGCONT to an answer at the client, p50 and p99 over all answers, the median of the bursts' first
-and last answer, and the proxy's CPU per request. Builds take turns; medians of the runs. The lists are run as all their
+and last answer, and the proxy's CPU per request; the head says the machine's load before the combination. Builds take turns; medians of the runs. The lists are run as all their
 combinations, a proxy of its own for each.
 """
 import argparse, os, select, shutil, signal, socket, ssl, statistics, subprocess, sys, tempfile, time, struct
@@ -219,6 +219,7 @@ def main():
                     print(out, "server port", SERVER)
                 return
             kept = {label: [] for label, _ in binaries}
+            load = os.getloadavg()[0]
             for r in range(a.runs):
                 for label, binary in binaries if r % 2 == 0 else binaries[::-1]:
                     proxy = start([binary, "-db", "-f", str(work / "proxy.cfg")], PROXY, cpus)
@@ -228,7 +229,7 @@ def main():
                         proxy.send_signal(signal.SIGKILL)
                         proxy.wait()
             what = "return " if a.returns else ""
-            print(f"== {what}{proto}, {n} connections x {STREAMS}, {threads} thread(s)")
+            print(f"== {what}{proto}, {n} connections x {STREAMS}, {threads} thread(s), load {load:.1f} before")
             for label, rows in kept.items():
                 m = [statistics.median(x) for x in zip(*rows)]
                 if a.client_cost:
