@@ -263,10 +263,20 @@ A function which needs the host returns `Action::Hosted(fn)` and reads its argum
 (`check_text` first, `text` then): a boxed `Action::Host` is only for what has to carry something over.
 
 `scripts/fetch_calls.py REF NAME=BINARY.. --seed N --batches 250` calls every fetch, converter and method with
-odd arguments and compares each result and error. A batch which ours answers with nothing has panicked: run its
-config (`FC_DIR=` keeps them) with `log stderr`. Two older builds differ in some 300 of 9,500 calls if one of
-them panics, else in 15 to 30: converters and arguments of hap-sample (`x509_v_err_str(false)`, `ipv4('58')`,
-`http_date('x')`) and what follows from batches the reference does not finish (proc variables, `txn_id32`).
+odd arguments and compares each result and error. A batch which ours answers with nothing has failed as a whole: run
+its config (`FC_DIR=` keeps them) with `log stderr`. A batch which the reference does not finish restarts every
+process, so that what they keep (proc variables, converted dates, `txn_id32`) stays comparable; what is left is a
+handful of calls which depend on the process (`dst_conn`, the order of `dump_all_vars`).
+
+To ask about single calls, write an action which appends `name .. ' ' .. tostring(value)` to a header for each of
+a list of them, and `diff` the answers of both binaries: faster than reading a batch. Lua can give what a
+configuration cannot, so ask with NUL bytes, huge numbers and names of proc variables. C's rules: a `str` argument
+keeps the bytes after a NUL and who reads it as a C string stops there (but `chunk_strcmp` compares the whole
+length).
+
+`host_calls.py --instructions ... --keep DIR` leaves callgrind files whose names `callgrind_annotate` cannot sort out
+(it prints one line for `clone`): sum the self costs of the `fn=` blocks yourself, less those of `base`, and count
+`calls=` under `cfn=` to see who allocates.
 
 ## Events and CertCache
 
