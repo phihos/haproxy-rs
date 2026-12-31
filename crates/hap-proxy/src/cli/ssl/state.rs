@@ -19,7 +19,7 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::server::Verify;
 use hap_tls::jose::{DecryptKey, VerifyKey};
 use hap_tls::store::{
-    CaFile, CaKind, CertificateData, Environment, Parts, SniNames, Store, Stored, system_ca_file,
+    CaFile, CaKind, CertificateData, Environment, Parts, SniNames, Store, Stored,
 };
 use parking_lot::{Mutex, MutexGuard};
 
@@ -396,19 +396,6 @@ impl State {
                 state.add_server(global, at, number, server);
             }
         }
-        // C has a client of HTTP built in which verifies against these, and
-        // lists them therefore.
-        let cli = !global.stats.sockets.is_empty();
-        if cli
-            && !state.ca_files.contains_key(&b"@system-ca"[..])
-            && let Some(file) = system_ca_file(&*state.files)
-        {
-            let entry = CaEntry {
-                kind: CaKind::Certificates,
-                file: Some(Arc::new(file)),
-            };
-            state.ca_files.insert(b"@system-ca".to_vec(), entry);
-        }
         state
     }
 }
@@ -432,7 +419,8 @@ pub(super) fn bind_line<'a>(
 /// `@system-ca`, and the pass phrase command.
 #[derive(Default)]
 pub(crate) struct Files {
-    /// The environment of the configuration, for the pass phrase command.
+    /// The environment of the configuration, for the pass phrase command and
+    /// `SSL_CERT_DIR`.
     variables: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -466,8 +454,8 @@ impl Environment for Files {
     }
 
     fn system_ca_dir(&self) -> Vec<u8> {
-        std::env::var_os("SSL_CERT_DIR")
-            .map_or_else(|| b"/usr/lib/ssl/certs".to_vec(), OsStringExt::into_vec)
+        let set = self.variables.iter().find(|(n, _)| n == b"SSL_CERT_DIR");
+        set.map_or_else(|| b"/usr/lib/ssl/certs".to_vec(), |(_, v)| v.clone())
     }
 }
 

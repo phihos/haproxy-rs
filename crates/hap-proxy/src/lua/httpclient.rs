@@ -5,6 +5,7 @@
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
+use hap_config::env::Environment;
 use hap_core::addr::{AddrEnv, AddrOpts, AddrRequest, Address, IpFamily, SocketInfo};
 use hap_lua::api::{HttpCall, HttpRefusal, HttpRequest, Signal};
 use tokio::sync::{Notify, mpsc};
@@ -25,13 +26,13 @@ impl Signal for Room {
     }
 }
 
-/// What `str2sa_range` asks of the process for `dst`.
-struct Environment;
+/// What `str2sa_range` asks of the process for `dst`: its variables are those
+/// which the configuration's `setenv` and its kind have left.
+struct Dst<'a>(&'a Environment);
 
-impl AddrEnv for Environment {
+impl AddrEnv for Dst<'_> {
     fn var(&self, name: &[u8]) -> Option<Vec<u8>> {
-        let name = std::str::from_utf8(name).ok()?;
-        std::env::var_os(name).map(|v| v.into_encoded_bytes())
+        self.0.get(name).map(<[u8]>::to_vec)
     }
 
     fn resolve(&self, host: &[u8], family: Option<IpFamily>) -> Option<std::net::IpAddr> {
@@ -51,7 +52,7 @@ impl AddrEnv for Environment {
 }
 
 /// `httpclient_set_dst`
-fn destination(text: &[u8]) -> Result<(Address, u16), String> {
+fn destination(env: &Environment, text: &[u8]) -> Result<(Address, u16), String> {
     let request = AddrRequest {
         opts: AddrOpts::PORT_OK | AddrOpts::STREAM,
         want_protocol: false,
@@ -59,7 +60,7 @@ fn destination(text: &[u8]) -> Result<(Address, u16), String> {
         path_prefix: None,
         experimental: false,
     };
-    let parsed = hap_core::addr::parse_address(text, &request, &Environment)
+    let parsed = hap_core::addr::parse_address(text, &request, &Dst(env))
         .map_err(|why| String::from_utf8_lossy(&why).into_owned())?;
     let port = if parsed.port_low == 0 { 0 } else { parsed.port };
     Ok((parsed.address, port as u16))
@@ -70,7 +71,8 @@ pub(super) fn start(
     shared: &Arc<Shared>,
     asked: HttpRequest,
 ) -> Result<Arc<HttpCall>, HttpRefusal> {
-    let to = asked.destination.as_deref().map(destination).transpose();
+    let to = asked.destination.as_deref();
+    let to = to.map(|text| destination(&shared.env, text)).transpose();
     let to = to.map_err(|why| {
         let message = format!("httpclient: Failed to parse destination address in {why}");
         crate::usermsgs::say("ALERT", b"", message.as_bytes(), false);

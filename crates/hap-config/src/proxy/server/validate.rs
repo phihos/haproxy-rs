@@ -574,7 +574,7 @@ pub(crate) fn load_http_client_ca(
 /// Whether the CA file of an HTTP client which nothing configures can be
 /// loaded. Nothing is said of it.
 pub(crate) fn ca_loads(context: &mut Context, path: &[u8]) -> bool {
-    let env = &context.state.env;
+    let env = &*context.env;
     let files = Files {
         system: context.system,
         ca_dir: env.get(b"SSL_CERT_DIR").unwrap_or(CA_DIR),

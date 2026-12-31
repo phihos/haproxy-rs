@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use crate::x509;
 
-pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
+pub use cafile::{CaFile, CaKind, CaObject};
 pub use certificate::{Bases, CertificateData, ExtraFiles, Parts, PayloadKind};
 pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
 pub use generate::{KeyKind, private_key as generate_private_key};
@@ -55,7 +55,7 @@ pub trait Environment {
     /// included; C exits with 1 when the program cannot be run) and the first
     /// 1024 bytes of its output.
     fn passphrase(&self, command: &[Vec<u8>], key_path: &[u8]) -> (u8, Vec<u8>);
-    /// Where `@system-ca` points: `$SSL_CERT_DIR` of the process, else
+    /// Where `@system-ca` points: `$SSL_CERT_DIR` of the configuration, else
     /// OpenSSL's default directory.
     fn system_ca_dir(&self) -> Vec<u8>;
 }

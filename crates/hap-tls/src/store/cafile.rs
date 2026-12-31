@@ -232,16 +232,6 @@ fn has_key(content: &[u8]) -> bool {
     false
 }
 
-/// `@system-ca` as it is loaded for the client of HTTP that C has built in,
-/// which lists it among the CA files.
-pub fn system_ca_file(env: &dyn Environment) -> Option<CaFile> {
-    let mut store = Store::default();
-    let mut reports = Vec::new();
-    let loaded = store.load_ca_file(env, b"@system-ca", CaKind::Certificates, &mut reports);
-    let file = loaded.then(|| store.ca_files.remove(&b"@system-ca"[..]))??;
-    Arc::into_inner(file)
-}
-
 /// The body of a PEM block for `data`.
 pub(super) fn content_of(data: &[u8]) -> Vec<u8> {
     const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
