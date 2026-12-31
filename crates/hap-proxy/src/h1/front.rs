@@ -399,6 +399,55 @@ pub struct H1Request<'a> {
 }
 
 impl H1Request<'_> {
+    /// Takes into `message` what the connection has read already of the request, and says
+    /// whether that has brought anything.
+    fn parse_held(&mut self, message: &mut Message) -> Result<bool, RequestError> {
+        if self.reader.buffer.is_empty() {
+            return Ok(false);
+        }
+        let had = (message.used(), message.eom());
+        let parsed = self
+            .parser
+            // What is left of the room the message may fill.
+            .parse(
+                &mut self.reader.buffer,
+                message,
+                match self.room {
+                    Some(room) => room + BLOCK_OVERHEAD,
+                    None => (self.limit + message.grown())
+                        .saturating_sub(message.used() + self.held.unwrap_or(0)),
+                },
+            )
+            .map_err(|error| {
+                // A body which is read again is refused again, and is
+                // recorded once.
+                self.refused.set(true);
+                let stream = self.sent_flags.get();
+                self.refused_body.get_or_insert_with(|| {
+                    let total = self.glitches.fetch_add(1, Ordering::Relaxed) + 1;
+                    if self.glitch_limit.judge(total) == Glitched::Fails {
+                        self.broken.set(true);
+                    }
+                    Box::new(Refused {
+                        error,
+                        data: self.reader.buffer.clone(),
+                        head: self.reader.head(),
+                        stream,
+                    })
+                });
+                RequestError::Invalid(error.status)
+            })?;
+        self.reader.consume(parsed.consumed);
+        if let Some(side) = &self.reader.trace {
+            side.more_body(self.parser, message);
+        }
+        // The framing of a chunk alone is nothing the client has
+        // been heard to send (C: sc_ep_report_read_activity): the
+        // caller's time for it goes on.
+        Ok(parsed.consumed != 0
+            && (had != (message.used(), message.eom()) || self.parser.is_done()))
+    }
+
     /// Whether the client's close of its side leaves the request standing:
     /// under `no option abortonclose`, and with its share of a tunnel sent,
     /// which goes first (`h1s_is_tunnel_attempt`).
@@ -457,6 +506,13 @@ impl Request for H1Request<'_> {
         self.room = Some(room);
     }
 
+    // C: what goes to a server with the request's head is what the multiplexer has read by then,
+    // while the stream waited for one; it does not read the connection for it.
+    async fn receive_held(&mut self, message: &mut Message) {
+        // A fault is met again by whoever waits for the rest.
+        while !self.parser.is_done() && matches!(self.parse_held(message), Ok(true)) {}
+    }
+
     async fn receive(
         &mut self,
         message: &mut Message,
@@ -506,51 +562,8 @@ impl Request for H1Request<'_> {
             }
         }
         loop {
-            if !self.reader.buffer.is_empty() {
-                let had = (message.used(), message.eom());
-                let parsed = self
-                    .parser
-                    // What is left of the room the message may fill.
-                    .parse(
-                        &mut self.reader.buffer,
-                        message,
-                        match self.room {
-                            Some(room) => room + BLOCK_OVERHEAD,
-                            None => (self.limit + message.grown())
-                                .saturating_sub(message.used() + self.held.unwrap_or(0)),
-                        },
-                    )
-                    .map_err(|error| {
-                        // A body which is read again is refused again, and is
-                        // recorded once.
-                        self.refused.set(true);
-                        let stream = self.sent_flags.get();
-                        self.refused_body.get_or_insert_with(|| {
-                            let total = self.glitches.fetch_add(1, Ordering::Relaxed) + 1;
-                            if self.glitch_limit.judge(total) == Glitched::Fails {
-                                self.broken.set(true);
-                            }
-                            Box::new(Refused {
-                                error,
-                                data: self.reader.buffer.clone(),
-                                head: self.reader.head(),
-                                stream,
-                            })
-                        });
-                        RequestError::Invalid(error.status)
-                    })?;
-                self.reader.consume(parsed.consumed);
-                if let Some(side) = &self.reader.trace {
-                    side.more_body(self.parser, message);
-                }
-                // The framing of a chunk alone is nothing the client has
-                // been heard to send (C: sc_ep_report_read_activity): the
-                // caller's time for it goes on.
-                if parsed.consumed != 0
-                    && (had != (message.used(), message.eom()) || self.parser.is_done())
-                {
-                    return Ok(());
-                }
+            if self.parse_held(message)? {
+                return Ok(());
             }
             if self.parser.is_done() {
                 return Ok(());

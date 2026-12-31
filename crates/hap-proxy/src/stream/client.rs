@@ -48,6 +48,15 @@ pub trait Request {
         inactivity: Option<Duration>,
     ) -> Result<(), RequestError>;
 
+    /// Adds to `message` what has arrived of the request's body, without waiting for more.
+    async fn receive_held(&mut self, message: &mut Message) {
+        tokio::select! {
+            biased;
+            _ = self.receive(message, None) => {}
+            () = std::future::ready(()) => {}
+        }
+    }
+
     /// Whether the whole request has been given out.
     fn complete(&self) -> bool;
 
