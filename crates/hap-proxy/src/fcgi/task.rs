@@ -274,7 +274,7 @@ async fn run(
     let write_limit = millis(shared.proxies[place.backend].timeouts.server);
     let log = shared.logs.own(&app.loggers);
     let descriptor = transport.as_raw_fd();
-    let (mut reader, mut writer) = tokio::io::split(transport);
+    let (mut reader, mut writer) = crate::h1::split::split(transport);
     let mut written = 0;
     // Since when what is left to write has not moved, with no stream to wait
     // for it.

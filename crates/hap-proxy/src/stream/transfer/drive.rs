@@ -49,46 +49,51 @@ pub(super) fn both_directions<'r>(
             }
             Some(next)
         };
-        let response_result = std::pin::pin!(async {
+        let response_result = std::pin::pin!(poll_fn(|context| {
             loop {
-                tokio::select! {
-                    biased;
-                    result = &mut response => break Some(result),
-                    result = poll_fn(|context| match progress.head_waits.get() {
-                        // The response is polled again at once.
-                        true => Poll::Pending,
-                        false => request.as_mut().poll(context),
-                    }), if request_result.is_none() => {
-                        let cause = match result {
-                            Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
-                            Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
-                            _ => None,
-                        };
-                        // A filter of the response which waits gives up and notes it (`SPOE_CTX_ERR_INTERRUPT`).
-                        if matches!(cause, Some(b'C'))
-                            && let Ok(mut stream) = cell.try_borrow_mut()
-                            && let Some(filters) = stream.filters.clone()
-                        {
-                            filters.interrupt(&mut **stream);
-                        }
-                        if let Some(cause) = cause
-                            && (progress.script_waits.get()
-                                || cause == b'C' && progress.filter_holds_head.get())
-                        {
-                            progress.client_left.set(Some(cause));
-                            progress.signals.notify_one(Signal::Changed);
-                            request_result = Some(result);
-                            continue;
-                        }
-                        let failed = result.is_err();
-                        request_result = Some(result);
-                        if failed {
-                            break None;
-                        }
-                    }
+                if let Poll::Ready(result) = response.as_mut().poll(context) {
+                    return Poll::Ready(Some(result));
+                }
+                // The response is polled again at once.
+                if request_result.is_some() || progress.head_waits.get() {
+                    return Poll::Pending;
+                }
+                let (polled, told) = progress.signals.held(|| request.as_mut().poll(context));
+                let Poll::Ready(result) = polled else {
+                    // What the request has told the response, it looks at now.
+                    return match told {
+                        true => response.as_mut().poll(context).map(Some),
+                        false => Poll::Pending,
+                    };
+                };
+                let cause = match result {
+                    Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
+                    Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
+                    _ => None,
+                };
+                // A filter of the response which waits gives up and notes it (`SPOE_CTX_ERR_INTERRUPT`).
+                if matches!(cause, Some(b'C'))
+                    && let Ok(mut stream) = cell.try_borrow_mut()
+                    && let Some(filters) = stream.filters.clone()
+                {
+                    filters.interrupt(&mut **stream);
+                }
+                if let Some(cause) = cause
+                    && (progress.script_waits.get()
+                        || cause == b'C' && progress.filter_holds_head.get())
+                {
+                    progress.client_left.set(Some(cause));
+                    progress.signals.notify_one(Signal::Changed);
+                    request_result = Some(result);
+                    continue;
+                }
+                let failed = result.is_err();
+                request_result = Some(result);
+                if failed {
+                    return Poll::Ready(None);
                 }
             }
-        });
+        }));
         // Few proxies count while the exchange runs, and their counting has a box: the future
         // of every exchange would hold its place.
         let response_result = if contstats {

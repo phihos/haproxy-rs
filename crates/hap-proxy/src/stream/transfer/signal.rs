@@ -29,6 +29,10 @@ pub(super) struct Signals {
     /// A bit for each which has been waited for and not told since.
     waited: Cell<u8>,
     waiter: Cell<Option<Waker>>,
+    /// Set while the one who waits is going to be polled again in the same
+    /// poll of the task: it is then not woken, and `missed` says so.
+    held: Cell<bool>,
+    missed: Cell<bool>,
 }
 
 impl Signals {
@@ -37,6 +41,10 @@ impl Signals {
         self.given.set(self.given.get() | bit);
         if self.waited.get() & bit != 0 {
             self.waited.set(self.waited.get() & !bit);
+            if self.held.get() {
+                self.missed.set(true);
+                return;
+            }
             // The waker stays for the other signals' waits.
             let waiter = self.waiter.take();
             if let Some(waiter) = &waiter {
@@ -44,6 +52,16 @@ impl Signals {
             }
             self.waiter.set(waiter);
         }
+    }
+
+    /// Runs `poll`, whose signals wake nobody, and says whether one was for
+    /// somebody who waits: the caller then polls that one itself. A wake of the
+    /// task's own would cost a turn of the scheduler in which nothing is new.
+    pub(super) fn held<T>(&self, poll: impl FnOnce() -> T) -> (T, bool) {
+        self.held.set(true);
+        let done = poll();
+        self.held.set(false);
+        (done, self.missed.replace(false))
     }
 
     /// Waits for the permit and takes it. One wait for a signal at a time.
@@ -100,6 +118,13 @@ mod tests {
             assert_eq!(woken.0.load(Ordering::Relaxed), 2);
             assert!(other.as_mut().poll(&mut context).is_ready());
         }
+        // Held: the permit is given, the caller is told and nobody is woken.
+        let mut wait = pin!(signals.notified(Signal::Changed));
+        assert!(wait.as_mut().poll(&mut context).is_pending());
+        let ((), missed) = signals.held(|| signals.notify_one(Signal::Changed));
+        assert!(missed);
+        assert_eq!(woken.0.load(Ordering::Relaxed), 2);
+        assert!(wait.as_mut().poll(&mut context).is_ready());
         // Given to nobody, and once.
         signals.notify_one(Signal::Changed);
         signals.notify_one(Signal::Changed);
