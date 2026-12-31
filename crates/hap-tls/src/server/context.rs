@@ -19,6 +19,10 @@ enum Object<'a> {
     List(&'a [u8]),
 }
 
+/// What an object is compared by before anything else: whether it is a list,
+/// and the canonical name.
+type Named = (bool, Vec<u8>);
+
 /// Which objects `X509_STORE_add_cert()` and `X509_STORE_add_crl()` take. One
 /// which is there already is added again unless it is among those which follow
 /// the first of its name: `X509_OBJECT_retrieve_match()` on an unsorted stack.
@@ -26,9 +30,9 @@ enum Object<'a> {
 pub(crate) struct Held {
     /// For each kind and name, the objects which followed the first of them
     /// without one of another name between.
-    runs: HashMap<(bool, Vec<u8>), HashSet<Arc<[u8]>>>,
+    runs: HashMap<Named, HashSet<Arc<[u8]>>>,
     /// The name whose run the next object can still add to.
-    open: Option<(bool, Vec<u8>)>,
+    open: Option<Named>,
 }
 
 impl Held {
@@ -48,7 +52,7 @@ impl Held {
 
     /// `named` is what the store compares by before anything else
     /// (`x509_object_cmp()`).
-    fn add(&mut self, named: (bool, Vec<u8>), der: impl FnOnce() -> Arc<[u8]>) -> bool {
+    fn add(&mut self, named: Named, der: impl FnOnce() -> Arc<[u8]>) -> bool {
         let open = self.open.as_ref() == Some(&named);
         match self.runs.get_mut(&named) {
             None => {
