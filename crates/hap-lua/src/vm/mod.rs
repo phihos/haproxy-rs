@@ -136,6 +136,9 @@ impl Event {
     }
 }
 
+/// Room for pinned values which is not worth giving back.
+pub(crate) const PINNED_KEPT: usize = 64;
+
 /// A Lua state: heap, globals and coroutines.
 pub struct Lua {
     pub(crate) heap: Heap,
@@ -421,6 +424,14 @@ impl Lua {
         self.heap.limit = bytes;
         // What is in use stays, even if the others have since taken more than their share.
         self.heap.floor = self.heap.total;
+    }
+
+    /// Gives back what the making of objects has reserved and does not use: for a state which now waits, as
+    /// those of most threads do for as long as they live. Values the host holds are not kept any more.
+    pub(crate) fn trim(&mut self) {
+        self.pinned.clear();
+        self.pinned.shrink_to(PINNED_KEPT);
+        self.heap.trim();
     }
 
     /// Bytes in use, as counted for the limit.

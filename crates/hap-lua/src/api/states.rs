@@ -99,6 +99,7 @@ fn new_state(
     let mut state = State::new(id, settings, platform.clone(), memory, keywords)
         .map_err(|_| LoadError::Message(b"Lua out of memory error".to_vec()))?;
     state.with_memory(|_| {});
+    state.lua.trim();
     Ok(state)
 }
 
@@ -337,6 +338,7 @@ impl States {
         for state in &mut states {
             state.threads = threads.max(1) as u32;
             lock(&state.data).started = true;
+            state.lua.trim();
         }
         check_references(&states, &mut errors);
         if errors.is_empty() {

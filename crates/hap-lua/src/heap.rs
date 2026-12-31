@@ -58,6 +58,13 @@ impl<T> Arena<T> {
         }
     }
 
+    /// Gives back the room for slots which have never been used.
+    fn trim(&mut self) {
+        self.slots.shrink_to_fit();
+        self.marks.shrink_to_fit();
+        self.free.shrink_to_fit();
+    }
+
     pub fn get(&self, i: usize) -> Option<&T> {
         self.slots.get(i)?.as_ref()
     }
@@ -323,6 +330,17 @@ impl Heap {
             self.strings.mark(s.index());
         }
         s
+    }
+
+    /// Gives back what arenas and the map of strings have reserved beyond what they hold.
+    pub fn trim(&mut self) {
+        self.strings.trim();
+        self.tables.trim();
+        self.functions.trim();
+        self.userdata.trim();
+        self.threads.trim();
+        self.upvalues.trim();
+        self.interned.short.shrink_to_fit();
     }
 
     /// Bytes that can still be allocated.
