@@ -22,6 +22,7 @@ struct Slot {
 
 /// Appends the first `count` bytes of `pieces` to `to`, which has room for them
 /// afterwards and no more than it had to grow by.
+#[inline]
 fn gather<'a>(to: &mut Vec<u8>, mut count: usize, pieces: impl Iterator<Item = &'a [u8]>) {
     to.reserve(count);
     for piece in pieces {
@@ -532,8 +533,17 @@ impl Store {
                 }
             }
         }
-        let mut bytes = Vec::with_capacity(take as usize);
-        gather(&mut bytes, take as usize, pieces);
+        let mut pieces = pieces;
+        let first = pieces.next().unwrap_or_default();
+        let bytes = match first.get(..take as usize) {
+            Some(all) => all.to_vec(),
+            None => {
+                let mut bytes = Vec::with_capacity(take as usize);
+                let pieces = std::iter::once(first).chain(pieces);
+                gather(&mut bytes, take as usize, pieces);
+                bytes
+            }
+        };
         let block = if tunnel {
             Block::Tunnel(bytes)
         } else {
