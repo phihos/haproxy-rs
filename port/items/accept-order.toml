@@ -1,7 +1,7 @@
 title = "A connection which has ended is counted out before the next is accepted"
 status = "ready"
 priority = 10
-depends_on = ["lua-memory", "burst-latency"]
+depends_on = ["lua-memory"]
 touches = ["crates/hap-proxy/src/listener", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/runtime", "crates/hap-proxy/src/cli/engine/descriptors.rs"]
 subsystems = []
 upstream = ["src/listener.c: listener_accept()", "src/ev_epoll.c", "src/task.c"]
