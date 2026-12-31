@@ -261,7 +261,7 @@
  "reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc": "pass",
  "reg-tests/log/last_rule.vtc": "pass",
  "reg-tests/log/load_balancing.vtc": "pass",
- "reg-tests/log/log_backend.vtc": "fail",
+ "reg-tests/log/log_backend.vtc": "pass",
  "reg-tests/log/log_cbor.vtc": "pass",
  "reg-tests/log/log_escaping.vtc": "pass",
  "reg-tests/log/log_filtering.vtc": "pass",
