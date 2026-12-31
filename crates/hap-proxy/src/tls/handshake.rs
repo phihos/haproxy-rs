@@ -569,18 +569,21 @@ pub async fn accept(
                     .iter()
                     .any(|&s| (0x1301..=0x1305).contains(&u16::from(s)));
             let name = hello.server_name().map(str::as_bytes);
+            // rustls has no address for a name and drops a trailing dot.
+            let sent = traced.then(|| hello::server_name(received)).flatten();
+            let told = sent.as_deref().or(name);
             if traced {
-                extension(shared, during, name);
+                extension(shared, during, told);
                 let tls = &shared.proxies[session.frontend].binds[bind].tls;
                 // C gives up before it looks further.
-                if name.is_some() || !tls.strict_sni || tls.generate_certificates {
+                if told.is_some() || !tls.strict_sni || tls.generate_certificates {
                     super::hello_trace::lists(shared, during, received);
                 }
             }
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
                     if traced {
-                        picked(shared, during, name, found.lookup, &found.name);
+                        picked(shared, during, told, found.lookup, &found.name);
                         stapling(shared, during, &found);
                     }
                     let choice = Choice {
@@ -592,10 +595,10 @@ pub async fn accept(
                 }
                 Err(refusal) => {
                     if traced && matches!(refusal, Refusal::Name) {
-                        refused(shared, during, name);
-                    } else if traced && let Some((lookup, file)) = server.searched(hello, name) {
+                        refused(shared, during, told);
+                    } else if traced && let Some((lookup, file)) = server.searched(hello, told) {
                         // What refuses the rest comes after the callback.
-                        picked(shared, during, name, lookup, &file);
+                        picked(shared, during, told, lookup, &file);
                     }
                     offer.refusal = Some(refusal);
                     Err(refusal.alert())
@@ -785,7 +788,8 @@ pub(crate) fn quic_hello(
         error: None,
         detail: Detail::None,
     };
-    let name = hello.server_name().map(str::as_bytes);
+    let sent = hello::server_name(received);
+    let name = sent.as_deref().or(hello.server_name().map(str::as_bytes));
     extension(shared, conn, name);
     let tls = &shared.proxies[frontend].binds[bind].tls;
     if name.is_some() || !tls.strict_sni || tls.generate_certificates {

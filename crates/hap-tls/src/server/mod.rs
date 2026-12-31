@@ -5,7 +5,7 @@
 
 pub mod chain;
 mod constraints;
-mod context;
+pub(crate) mod context;
 mod crl;
 mod generate;
 pub(crate) mod info;

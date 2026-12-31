@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::key::{self, KeyError, PassPhrases};
 use super::{Environment, Report, Store, text};
 use crate::pem::{PemError, Reader, cipher_info};
+use crate::server::context::Held;
 use crate::x509::der::definite;
 use crate::x509::{Certificate, check_crl};
 
@@ -148,8 +149,19 @@ impl CaFile {
         if certificates.is_empty() && lists.is_empty() {
             return Err("no certificate or crl found");
         }
-        // The same object twice counts once. OpenSSL keeps the order of the
-        // file, certificates and lists mixed.
+        // OpenSSL keeps the order of the file, certificates and lists mixed,
+        // and not every object which is there already.
+        let mut held = Held::default();
+        for object in &self.objects {
+            match *object {
+                CaObject::Certificate(at) => {
+                    self.certificates.get(at).map(|c| held.certificate(c));
+                }
+                CaObject::RevocationList(at) => {
+                    self.revocation_lists.get(at).map(|l| held.list(l));
+                }
+            }
+        }
         let mut reader = Reader::new(content);
         let (mut certificates, mut lists) = (certificates.into_iter(), lists.into_iter());
         while let Ok(block) = reader.next_block() {
@@ -158,7 +170,7 @@ impl CaFile {
                     let Some(certificate) = certificates.next() else {
                         continue;
                     };
-                    if !self.certificates.contains(&certificate) {
+                    if held.certificate(&certificate) {
                         self.objects
                             .push(CaObject::Certificate(self.certificates.len()));
                         self.certificates.push(certificate);
@@ -168,7 +180,7 @@ impl CaFile {
                     let Some(list) = lists.next() else {
                         continue;
                     };
-                    if !self.revocation_lists.contains(&list) {
+                    if held.list(&list) {
                         self.objects
                             .push(CaObject::RevocationList(self.revocation_lists.len()));
                         self.revocation_lists.push(list);

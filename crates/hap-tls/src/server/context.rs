@@ -3,7 +3,8 @@
 //! C: ssl_sock.c: ssl_set_session_id_context(), ssl_ctx_hash_X509(),
 //! ssl_ctx_hash_store()
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use graviola::hashing::{Hash, HashContext, Sha256};
 
@@ -18,75 +19,86 @@ enum Object<'a> {
     List(&'a [u8]),
 }
 
-impl<'a> Object<'a> {
-    fn der(self) -> &'a [u8] {
-        match self {
-            Object::Certificate(certificate) => &certificate.der,
-            Object::List(list) => list,
-        }
+/// Which objects `X509_STORE_add_cert()` and `X509_STORE_add_crl()` take. One
+/// which is there already is added again unless it is among those which follow
+/// the first of its name: `X509_OBJECT_retrieve_match()` on an unsorted stack.
+#[derive(Default)]
+pub(crate) struct Held {
+    /// For each kind and name, the objects which followed the first of them
+    /// without one of another name between.
+    runs: HashMap<(bool, Vec<u8>), HashSet<Arc<[u8]>>>,
+    /// The name whose run the next object can still add to.
+    open: Option<(bool, Vec<u8>)>,
+}
+
+impl Held {
+    /// Whether the store takes a certificate; it is counted as there if so.
+    pub(crate) fn certificate(&mut self, certificate: &Certificate) -> bool {
+        let named = (false, name::canonical(&certificate.subject));
+        self.add(named, || certificate.der.clone())
     }
 
-    /// What the store compares it by before anything else: the kind, and the
-    /// subject of a certificate or the issuer of a list
+    /// The same for a revocation list, which is named after its issuer.
+    pub(crate) fn list(&mut self, list: &[u8]) -> bool {
+        let issuer = crl::identity(list).map(|(issuer, _)| issuer);
+        let issuer = issuer.and_then(|der| crate::x509::parse_name(&der));
+        let named = (true, issuer.as_ref().map_or_else(Vec::new, name::canonical));
+        self.add(named, || list.into())
+    }
+
+    /// `named` is what the store compares by before anything else
     /// (`x509_object_cmp()`).
-    fn named(self) -> (bool, Vec<u8>) {
-        match self {
-            Object::Certificate(c) => (false, name::canonical(&c.subject)),
-            Object::List(list) => {
-                let issuer = crl::identity(list).map(|(issuer, _)| issuer);
-                let issuer = issuer.and_then(|der| crate::x509::parse_name(&der));
-                (true, issuer.as_ref().map_or_else(Vec::new, name::canonical))
+    fn add(&mut self, named: (bool, Vec<u8>), der: impl FnOnce() -> Arc<[u8]>) -> bool {
+        let open = self.open.as_ref() == Some(&named);
+        match self.runs.get_mut(&named) {
+            None => {
+                self.runs.insert(named.clone(), HashSet::from([der()]));
+                self.open = Some(named);
+            }
+            Some(run) => {
+                let der = der();
+                if run.contains(&der) {
+                    return false;
+                }
+                if open {
+                    run.insert(der);
+                } else {
+                    self.open = None;
+                }
             }
         }
+        true
     }
 }
 
-/// The store of one context, in the order `X509_STORE_add_cert()` and
-/// `X509_STORE_add_crl()` leave it in.
+/// The store of one context, in the order in which its objects were added.
 #[derive(Default)]
 struct Store<'a> {
     objects: Vec<Object<'a>>,
-    held: HashSet<(bool, &'a [u8])>,
+    held: Held,
 }
 
 impl<'a> Store<'a> {
-    fn add(&mut self, object: Object<'a>) {
-        let key = (matches!(object, Object::List(_)), object.der());
-        // One which is there already is added again unless it is among those
-        // which follow the first of its name (`X509_OBJECT_retrieve_match()`
-        // on an unsorted stack).
-        if !self.held.insert(key) && self.matches(object) {
-            return;
-        }
-        self.objects.push(object);
-    }
-
-    fn matches(&self, object: Object) -> bool {
-        let named = object.named();
-        self.objects
-            .iter()
-            .skip_while(|o| o.named() != named)
-            .take_while(|o| o.named() == named)
-            .any(|o| o.der() == object.der())
-    }
-
-    /// The objects of one file, which have been added to a store of their own
-    /// before they come to that of a context (`ssl_set_cert_crl_file()`).
+    /// The objects of one file, in the order of its own store
+    /// (`ssl_set_cert_crl_file()`).
     fn load(&mut self, file: &'a CaFile) {
-        let mut own = Store::default();
         for object in &file.objects {
-            let object = match *object {
-                CaObject::Certificate(at) => file.certificates.get(at).map(Object::Certificate),
-                CaObject::RevocationList(at) => {
-                    file.revocation_lists.get(at).map(|l| Object::List(l))
+            match *object {
+                CaObject::Certificate(at) => {
+                    if let Some(certificate) = file.certificates.get(at)
+                        && self.held.certificate(certificate)
+                    {
+                        self.objects.push(Object::Certificate(certificate));
+                    }
                 }
-            };
-            if let Some(object) = object {
-                own.add(object);
+                CaObject::RevocationList(at) => {
+                    if let Some(list) = file.revocation_lists.get(at)
+                        && self.held.list(list)
+                    {
+                        self.objects.push(Object::List(list));
+                    }
+                }
             }
-        }
-        for object in own.objects {
-            self.add(object);
         }
     }
 }
@@ -184,6 +196,28 @@ pub(super) fn id(common: &Common, instance: &InstanceSpec) -> ContextId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_duplicate_counts_again_behind_another_name() {
+        let mut held = Held::default();
+        let mut add = |name: u8, der: u8| held.add((false, vec![name]), || Arc::from(vec![der]));
+        let taken = [
+            (1, 1),
+            (1, 1),
+            (2, 2),
+            (1, 3),
+            (1, 3),
+            (1, 1),
+            (2, 2),
+            (3, 4),
+            (3, 4),
+        ]
+        .map(|(name, der)| add(name, der));
+        assert_eq!(
+            taken,
+            [true, false, true, true, true, false, false, true, false]
+        );
+    }
 
     #[test]
     fn integers_lose_their_sign_and_padding() {
