@@ -64,9 +64,9 @@ fn entries_are_found_by_their_key() {
         entries(&file),
         [entry("a", "2"), entry("a", "2"), entry("c", "3")]
     );
-    // only the first of those with the key goes
+    // all of those with the key go
     assert!(file.delete_key(b"a"));
-    assert_eq!(entries(&file), [entry("a", "2"), entry("c", "3")]);
+    assert_eq!(entries(&file), [entry("c", "3")]);
 }
 
 #[test]
@@ -206,16 +206,60 @@ fn a_script_commits_the_generation_in_use_again() {
 }
 
 #[test]
-fn a_lower_generation_keeps_a_higher_one_from_being_cleared() {
+fn a_generation_is_cleared_whatever_older_ones_hold() {
     let file = PatternStore::default().inline();
     file.add(b"a", None, PARSER).expect("stored");
     let generation = file.prepare();
     file.add_to(generation, b"b", None, PARSER).expect("stored");
     drop(file.clear(generation));
-    assert_eq!(file.changes(), (2, 0));
+    assert_eq!(file.changes(), (2, 1));
+    assert_eq!(file.find_in(0, b"a"), Some(None));
+    assert_eq!(file.find_in(generation, b"b"), None);
+    // A range from the older one leaves a newer one.
+    file.add_to(generation, b"b", None, PARSER).expect("stored");
     drop(file.clear(0));
-    drop(file.clear(generation));
-    assert_eq!(file.changes(), (2, 2));
+    assert_eq!(file.find_in(0, b"a"), None);
+    assert_eq!(file.find_in(generation, b"b"), Some(None));
+}
+
+#[test]
+fn every_entry_of_a_key_is_deleted_and_one_change_told() {
+    use super::file::change::DEL;
+    for method in [Match::Str, Match::Beg, Match::End] {
+        let (file, s) = index(method, false, &["aa", "b", "aa", "A", "aa"]);
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = told.clone();
+        file.watch(move |kind| seen.lock().unwrap().push(kind));
+        // Enough entries for the results to be remembered.
+        for n in 0..30 {
+            let key = format!("other{n}.");
+            file.add(key.as_bytes(), None, PARSER).expect("stored");
+        }
+        told.lock().unwrap().clear();
+        assert_eq!(found(&s, "aa"), Some("aa".to_string()));
+        assert!(file.delete_key(b"aa"));
+        assert_eq!(found(&s, "aa"), None);
+        assert_eq!(found(&s, "b"), Some("b".to_string()));
+        assert_eq!(found(&s, "A"), Some("A".to_string()));
+        assert_eq!(file.entry_count(), 32);
+        assert_eq!(file.changes(), (35, 3));
+        assert!(!file.delete_key(b"aa"));
+        assert_eq!(*told.lock().unwrap(), [DEL]);
+    }
+    // Networks, and the generation that is prepared.
+    let file = PatternStore::default().inline();
+    let kept = file.index(kind(Match::Ip, false), PARSER).expect("index");
+    let next = file.prepare();
+    for key in [&b"10.0.0.0/8"[..], b"10.0.0.0/8"] {
+        file.add(key, None, PARSER).expect("stored");
+        file.add_to(next, key, None, PARSER).expect("stored");
+    }
+    assert!(file.delete_key_in(next, b"10.0.0.0/8"));
+    assert_eq!(file.changes(), (4, 2));
+    assert_eq!(found(&kept, "10.1.2.3"), Some("10.0.0.0/8".to_string()));
+    assert!(file.delete_key(b"10.0.0.0/8"));
+    assert_eq!(found(&kept, "10.1.2.3"), None);
+    assert_eq!(file.changes(), (4, 4));
 }
 
 #[test]

@@ -190,19 +190,8 @@ impl Contents {
 
     /// The generations from `from` to `to`, counting round.
     fn within(&self, from: u32, to: u32) -> Vec<u32> {
-        let mut wanted = Vec::new();
-        for &n in self.generations.keys() {
-            if n.wrapping_sub(from) > to.wrapping_sub(from) {
-                // C stops at the first one outside, unless the range wraps,
-                // so a lower generation keeps a higher one from being cleared.
-                if from <= to {
-                    break;
-                }
-                continue;
-            }
-            wanted.push(n);
-        }
-        wanted
+        let inside = |n: &u32| n.wrapping_sub(from) <= to.wrapping_sub(from);
+        self.generations.keys().copied().filter(inside).collect()
     }
 
     fn generation_of(&self, id: u64) -> Option<u32> {
@@ -302,7 +291,6 @@ impl Contents {
         }
         self.count(u64::MAX);
         self.freed += 1;
-        self.tell(change::DEL);
         true
     }
 
@@ -661,26 +649,35 @@ impl File {
     pub fn delete(&self, id: u64) -> bool {
         let mut contents = self.lock();
         match contents.generation_of(id) {
-            Some(generation) => contents.remove(generation, id),
-            None => false,
+            Some(generation) if contents.remove(generation, id) => {
+                contents.tell(change::DEL);
+                true
+            }
+            _ => false,
         }
     }
 
-    /// Removes the first entry with this key (`del map`, `del-acl`). False if
-    /// there is none.
+    /// Removes every entry with this key (`del map`, `del-acl`), of which one
+    /// change is told. False if there is none.
     pub fn delete_key(&self, key: &[u8]) -> bool {
         let current = self.lock().current;
         self.delete_key_in(current, key)
     }
 
     /// [`File::delete_key`] in the generation `generation` (`pat_ref_gen_delete`).
-    pub fn delete_key_in(&self, current: u32, key: &[u8]) -> bool {
+    pub fn delete_key_in(&self, generation: u32, key: &[u8]) -> bool {
         let mut contents = self.lock();
-        let found = contents.generations.get(&current);
-        match found.and_then(|g| g.by_key.get(key)?.first()) {
-            Some(id) => contents.remove(current, id),
-            None => false,
+        let found = contents.generations.get(&generation);
+        let Some(ids) = found.and_then(|g| g.by_key.get(key)) else {
+            return false;
+        };
+        // From the last, which is taken out of a list of ids without moving
+        // the others: a key may have as many entries as the file.
+        for id in ids.as_slice().to_vec().into_iter().rev() {
+            contents.remove(generation, id);
         }
+        contents.tell(change::DEL);
+        true
     }
 
     /// Numbers a new generation (`prepare map`).
