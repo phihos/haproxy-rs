@@ -1,9 +1,10 @@
 //! A transport against a rustls client over a socket pair.
 
 use std::io::{Read, Write};
-use std::net::Shutdown;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -71,9 +72,9 @@ fn server() -> Arc<ServerConfig> {
 }
 
 /// A client on a thread, which does `run` with its connection.
-fn client<T: Send + 'static>(
-    socket: UnixStream,
-    run: impl FnOnce(&mut rustls::Stream<ClientConnection, UnixStream>) -> T + Send + 'static,
+fn client<S: Read + Write + Send + 'static, T: Send + 'static>(
+    socket: S,
+    run: impl FnOnce(&mut rustls::Stream<ClientConnection, S>) -> T + Send + 'static,
 ) -> thread::JoinHandle<T> {
     thread::spawn(move || {
         let provider = Arc::new(rustls_graviola::default_provider());
@@ -130,6 +131,47 @@ fn data_arrives_whole_for_a_slow_reader_and_ends_with_close_notify() {
         transport.write_all(&sent).await.expect("write");
         transport.shutdown().await.expect("shutdown");
         client.join().expect("client");
+    });
+}
+
+#[test]
+fn records_of_an_unfinished_message_wait_for_more_of_it() {
+    run(async {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let theirs = TcpStream::connect(listener.local_addr().expect("address")).expect("connect");
+        let (ours, _) = listener.accept().expect("accept");
+        ours.set_nonblocking(true).expect("nonblocking");
+        let mut transport = Transport::new(Socket::from(ours), false).expect("transport");
+        let patience = theirs.try_clone().expect("clone");
+        let (held, told) = std::sync::mpsc::channel();
+        let client = client(theirs, move |stream| {
+            stream.write_all(b"ping").expect("write");
+            told.recv().expect("written");
+            // The system holds a part back for 200 ms at most.
+            let short = std::time::Duration::from_millis(20);
+            patience.set_read_timeout(Some(short)).expect("timeout");
+            let waiting = stream.read(&mut [0; 8]).expect_err("held back");
+            patience.set_read_timeout(None).expect("timeout");
+            let mut got = [0; 8];
+            stream.read_exact(&mut got).expect("read");
+            assert_eq!(&got, b"partrest");
+            waiting.kind()
+        });
+        transport
+            .accept_tls(&mut Default::default(), false, false, |_, _| Ok(server()))
+            .await
+            .expect("handshake");
+        let mut ping = [0; 4];
+        transport.read_exact(&mut ping).await.expect("read");
+        let more = transport.more_flag();
+        more.store(true, Ordering::Relaxed);
+        transport.write_all(b"part").await.expect("write");
+        held.send(()).expect("client");
+        // The client's look at the socket is over long before the system gives up.
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        more.store(false, Ordering::Relaxed);
+        transport.write_all(b"rest").await.expect("write");
+        assert_eq!(client.join().expect("client"), std::io::ErrorKind::WouldBlock);
     });
 }
 
