@@ -115,7 +115,7 @@ pub(crate) enum Function {
     },
     Host {
         f: HostFn,
-        upvalues: Vec<Value>,
+        upvalues: Box<[Value]>,
     },
 }
 

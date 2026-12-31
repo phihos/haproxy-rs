@@ -211,16 +211,17 @@ impl Marker<'_> {
         for node in &mut table.nodes {
             if node.value.is_nil() {
                 // The entry is gone; its key only serves `next`.
-                node.dead |= is_object(node.key);
+                node.dead |= is_object(node.key());
                 continue;
             }
+            let key = node.key();
             if !weak_keys {
-                self.mark(node.key);
-            } else if let Value::Str(_) = node.key {
-                self.mark(node.key);
+                self.mark(key);
+            } else if let Value::Str(_) = key {
+                self.mark(key);
             }
             // With weak keys, a value is only reached through a key reached otherwise.
-            if !weak_values && !(weak_keys && self.is_dead(node.key)) {
+            if !weak_values && !(weak_keys && self.is_dead(key)) {
                 self.mark(node.value);
             } else if let Value::Str(_) = node.value {
                 self.mark(node.value);
@@ -384,7 +385,7 @@ impl Marker<'_> {
             };
             table.remove_if(|k, v| self.is_dead(if values { v } else { k }));
             for node in &mut table.nodes {
-                node.dead |= node.value.is_nil() && is_object(node.key);
+                node.dead |= node.value.is_nil() && is_object(node.key());
             }
             if let Some(slot) = self.heap.tables.get_mut(w.table.index()) {
                 *slot = table;

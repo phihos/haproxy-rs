@@ -803,7 +803,10 @@ impl Lua {
         self.make_room(32 + 16 * upvalues.len(), &upvalues)?;
         let function = self
             .heap
-            .new_function(Function::Host { f, upvalues })
+            .new_function(Function::Host {
+                f,
+                upvalues: upvalues.into_boxed_slice(),
+            })
             .map_err(|OutOfMemory| self.memory_error())?;
         Ok(self.pin(Value::Function(function)))
     }

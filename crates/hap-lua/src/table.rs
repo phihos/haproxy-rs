@@ -7,26 +7,86 @@
 use std::cell::Cell;
 
 use crate::number::float_to_int;
-use crate::value::{StrRef, TableRef, Value};
+use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, UserDataRef, Value};
 
 /// Largest key that may live in the array part.
 const MAX_ARRAY: u64 = 1 << 31;
 /// Largest number of hash nodes.
 const MAX_NODES: usize = 1 << 30;
 
+/// An entry of the hash part. The key is kept as its kind and its bits, beside the other small fields: a
+/// [`Value`] of its own would make the node a quarter larger.
 #[derive(Clone, Copy)]
 pub(crate) struct Node {
-    pub key: Value,
     pub value: Value,
+    bits: u64,
     next: i32,
+    kind: Kind,
     /// The key was collected: it only serves to continue a traversal with `next`.
     pub dead: bool,
 }
 
+/// Which [`Value`] a key is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Nil,
+    Bool,
+    Int,
+    Float,
+    Str,
+    Table,
+    Function,
+    UserData,
+    Thread,
+    LightUserData,
+}
+
+/// A key as a node holds it. No float key has an integral value or is NaN, so equal keys have equal bits.
+#[inline]
+fn packed(key: Value) -> (Kind, u64) {
+    match key {
+        Value::Nil => (Kind::Nil, 0),
+        Value::Bool(b) => (Kind::Bool, b.into()),
+        Value::Int(i) => (Kind::Int, i as u64),
+        Value::Float(f) => (Kind::Float, f.to_bits()),
+        Value::Str(s) => (Kind::Str, s.0.into()),
+        Value::Table(r) => (Kind::Table, r.0.into()),
+        Value::Function(r) => (Kind::Function, r.0.into()),
+        Value::UserData(r) => (Kind::UserData, r.0.into()),
+        Value::Thread(r) => (Kind::Thread, r.0.into()),
+        Value::LightUserData(p) => (Kind::LightUserData, p as u64),
+    }
+}
+
+impl Node {
+    #[inline]
+    pub fn key(&self) -> Value {
+        match self.kind {
+            Kind::Nil => Value::Nil,
+            Kind::Bool => Value::Bool(self.bits != 0),
+            Kind::Int => Value::Int(self.bits as i64),
+            Kind::Float => Value::Float(f64::from_bits(self.bits)),
+            Kind::Str => Value::Str(StrRef(self.bits as u32)),
+            Kind::Table => Value::Table(TableRef(self.bits as u32)),
+            Kind::Function => Value::Function(FuncRef(self.bits as u32)),
+            Kind::UserData => Value::UserData(UserDataRef(self.bits as u32)),
+            Kind::Thread => Value::Thread(ThreadRef(self.bits as u32)),
+            Kind::LightUserData => Value::LightUserData(self.bits as usize),
+        }
+    }
+
+    /// Whether this node's key is the string `key`, not collected.
+    #[inline]
+    fn holds_str(&self, key: StrRef) -> bool {
+        self.kind == Kind::Str && self.bits == u64::from(key.0) && !self.dead
+    }
+}
+
 const FREE: Node = Node {
-    key: Value::Nil,
     value: Value::Nil,
+    bits: 0,
     next: 0,
+    kind: Kind::Nil,
     dead: false,
 };
 
@@ -53,12 +113,12 @@ impl KeyError {
 
 #[derive(Default)]
 pub(crate) struct Table {
-    pub array: Vec<Value>,
-    /// Where the last border was found; never larger than `array.len()`.
-    limit: Cell<usize>,
-    pub nodes: Vec<Node>,
+    pub array: Box<[Value]>,
+    /// Where the last border was found; never larger than `array.len()`, which is at most [`MAX_ARRAY`].
+    limit: Cell<u32>,
     /// Free nodes are below this position.
-    last_free: usize,
+    last_free: u32,
+    pub nodes: Box<[Node]>,
     pub metatable: Option<TableRef>,
     /// Listed for finalization.
     pub finalizable: bool,
@@ -114,8 +174,8 @@ fn ceil_log2(x: usize) -> usize {
 impl Table {
     pub fn with_capacity(array: usize, hash: usize) -> Table {
         let mut t = Table {
-            array: vec![Value::Nil; array],
-            limit: Cell::new(array),
+            array: vec![Value::Nil; array].into_boxed_slice(),
+            limit: Cell::new(array as u32),
             ..Table::default()
         };
         t.set_node_count(hash);
@@ -166,10 +226,11 @@ impl Table {
         if self.nodes.is_empty() {
             return None;
         }
+        let (kind, bits) = packed(key);
         let mut i = self.main_position(key);
         loop {
             let n = &self.nodes[i];
-            if n.key == key && (dead || !n.dead) {
+            if n.kind == kind && n.bits == bits && (dead || !n.dead) {
                 return Some(i);
             }
             i = self.chain_next(i)?;
@@ -179,10 +240,10 @@ impl Table {
     pub fn get_int(&self, key: i64) -> Value {
         let index = (key as u64).wrapping_sub(1);
         let limit = self.limit.get();
-        if index < limit as u64 {
+        if index < u64::from(limit) {
             self.array[index as usize]
         } else if index < self.array.len() as u64 {
-            self.limit.set(key as usize);
+            self.limit.set(key as u32);
             self.array[index as usize]
         } else {
             self.find_node(Value::Int(key), false)
@@ -200,7 +261,7 @@ impl Table {
         let mut i = mix(u64::from(key.0)) as usize & (self.nodes.len() - 1);
         loop {
             let node = &self.nodes[i];
-            if node.key == Value::Str(key) && !node.dead {
+            if node.holds_str(key) {
                 return &node.value;
             }
             match node.next {
@@ -220,7 +281,7 @@ impl Table {
         let mut i = mix(u64::from(key.0)) as usize & (self.nodes.len() - 1);
         loop {
             let node = &mut self.nodes[i];
-            if node.key == Value::Str(key) && !node.dead {
+            if node.holds_str(key) {
                 let present = !node.value.is_nil();
                 if present {
                     node.value = value;
@@ -254,8 +315,8 @@ impl Table {
             let index = (i as u64).wrapping_sub(1);
             if index < self.array.len() as u64 {
                 // C finds the slot as `get_int` does, which moves the limit.
-                if index >= self.limit.get() as u64 {
-                    self.limit.set(i as usize);
+                if index >= u64::from(self.limit.get()) {
+                    self.limit.set(i as u32);
                 }
                 self.array[index as usize] = value;
                 return true;
@@ -287,8 +348,9 @@ impl Table {
     fn free_position(&mut self) -> Option<usize> {
         while self.last_free > 0 {
             self.last_free -= 1;
-            if self.nodes[self.last_free].key.is_nil() {
-                return Some(self.last_free);
+            let at = self.last_free as usize;
+            if self.nodes[at].kind == Kind::Nil {
+                return Some(at);
             }
         }
         None
@@ -304,7 +366,7 @@ impl Table {
             let Some(free) = self.free_position() else {
                 return self.rehash(key, value, room);
             };
-            let mut other = self.main_position(self.nodes[mp].key);
+            let mut other = self.main_position(self.nodes[mp].key());
             if other != mp {
                 // The colliding node is not in its main position: move it to the free one.
                 while let Some(next) = self.chain_next(other) {
@@ -330,7 +392,7 @@ impl Table {
             }
         }
         let node = &mut self.nodes[mp];
-        node.key = key;
+        (node.kind, node.bits) = packed(key);
         node.value = value;
         node.dead = false;
         Ok(())
@@ -342,8 +404,8 @@ impl Table {
         } else {
             1 << ceil_log2(size.min(MAX_NODES))
         };
-        self.nodes = vec![FREE; size];
-        self.last_free = size;
+        self.nodes = vec![FREE; size].into_boxed_slice();
+        self.last_free = size as u32;
     }
 
     /// Resizes both parts and puts every entry where it now belongs.
@@ -359,20 +421,27 @@ impl Table {
         self.set_node_count(hash);
         let old_array = self.array.len();
         if array < old_array {
-            let vanishing = self.array.split_off(array);
-            self.limit.set(array);
+            let mut kept = std::mem::take(&mut self.array).into_vec();
+            let vanishing = kept.split_off(array);
+            self.array = kept.into_boxed_slice();
+            self.limit.set(array as u32);
             for (offset, value) in vanishing.into_iter().enumerate() {
                 if !value.is_nil() {
                     self.set(Value::Int((array + offset + 1) as i64), value, usize::MAX)?;
                 }
             }
         } else {
-            self.array.resize(array, Value::Nil);
-            self.limit.set(array);
+            if array > old_array {
+                let mut grown = std::mem::take(&mut self.array).into_vec();
+                grown.reserve_exact(array - old_array);
+                grown.resize(array, Value::Nil);
+                self.array = grown.into_boxed_slice();
+            }
+            self.limit.set(array as u32);
         }
         for node in old_nodes {
             if !node.value.is_nil() {
-                self.set(node.key, node.value, usize::MAX)?;
+                self.set(node.key(), node.value, usize::MAX)?;
             }
         }
         Ok(())
@@ -405,7 +474,7 @@ impl Table {
         for node in &self.nodes {
             if !node.value.is_nil() {
                 total += 1;
-                if let Value::Int(k) = node.key
+                if let Value::Int(k) = node.key()
                     && let Some(k) = array_index(k)
                 {
                     count(k, &mut integers);
@@ -449,19 +518,19 @@ impl Table {
 
     /// A border, the value of `#t`.
     pub fn length(&self) -> i64 {
-        let mut limit = self.limit.get();
+        let mut limit = self.limit.get() as usize;
         let size = self.array.len();
         let pow2_size = size == 0 || size.is_power_of_two();
         if limit > 0 && self.array[limit - 1].is_nil() {
             if limit >= 2 && !self.array[limit - 2].is_nil() {
                 if pow2_size && !(limit - 1).is_power_of_two() && limit != 1 {
-                    self.limit.set(limit - 1);
+                    self.limit.set(limit as u32 - 1);
                 }
                 return limit as i64 - 1;
             }
             let border = self.binary_search(0, limit);
             if pow2_size && border > size / 2 {
-                self.limit.set(border);
+                self.limit.set(border as u32);
             }
             return border as i64;
         }
@@ -471,8 +540,8 @@ impl Table {
             }
             limit = size;
             if self.array[limit - 1].is_nil() {
-                let border = self.binary_search(self.limit.get(), limit);
-                self.limit.set(border);
+                let border = self.binary_search(self.limit.get() as usize, limit);
+                self.limit.set(border as u32);
                 return border as i64;
             }
         }
@@ -534,7 +603,7 @@ impl Table {
         Ok(self.nodes[start.max(size) - size..]
             .iter()
             .find(|n| !n.value.is_nil())
-            .map(|n| (n.key, n.value)))
+            .map(|n| (n.key(), n.value)))
     }
 
     /// Entries in traversal order.
@@ -545,7 +614,7 @@ impl Table {
             .enumerate()
             .map(|(i, &v)| (Value::Int(i as i64 + 1), v));
         array
-            .chain(self.nodes.iter().map(|n| (n.key, n.value)))
+            .chain(self.nodes.iter().map(|n| (n.key(), n.value)))
             .filter(|(_, v)| !v.is_nil())
     }
 
@@ -557,7 +626,7 @@ impl Table {
             }
         }
         for n in &mut self.nodes {
-            if !n.value.is_nil() && gone(n.key, n.value) {
+            if !n.value.is_nil() && gone(n.key(), n.value) {
                 n.value = Value::Nil;
             }
         }
@@ -612,6 +681,38 @@ mod tests {
         assert_eq!(t.set(int(5), int(5), 8), Err(KeyError::Memory(64)));
         assert_eq!((t.size_bytes(), t.length()), (size, 4));
         assert_eq!(t.get(int(5)), Value::Nil);
+    }
+
+    #[test]
+    fn every_kind_of_key_is_given_back_from_its_node() {
+        let keys = [
+            Value::Bool(false),
+            Value::Bool(true),
+            int(i64::MIN),
+            Value::Float(0.5),
+            Value::Float(f64::NEG_INFINITY),
+            Value::Str(StrRef::long(3)),
+            Value::Table(TableRef(u32::MAX)),
+            Value::Function(FuncRef(1)),
+            Value::UserData(UserDataRef(2)),
+            Value::Thread(ThreadRef(3)),
+            Value::LightUserData(usize::MAX),
+        ];
+        let mut t = Table::default();
+        for (i, &key) in keys.iter().enumerate() {
+            t.set(key, int(i as i64), usize::MAX).unwrap();
+        }
+        for (i, &key) in keys.iter().enumerate() {
+            assert_eq!(t.get(key), int(i as i64));
+        }
+        let found: Vec<_> = t.iter().collect();
+        assert_eq!(found.len(), keys.len());
+        for (key, value) in found {
+            let Value::Int(i) = value else { panic!() };
+            assert_eq!(key, keys[i as usize]);
+        }
+        // What a node and a table cost: a script may have millions of each.
+        assert_eq!((size_of::<Node>(), size_of::<Option<Table>>()), (32, 56));
     }
 
     #[test]
