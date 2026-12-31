@@ -237,6 +237,9 @@ impl Kept {
         let name = name.as_deref().unwrap_or_default();
         let length = [u8::try_from(name.len()).unwrap_or_default()];
         let group = self.group.to_be_bytes();
+        // rustls' copy of the name is replaced when it is opened.
+        let unnamed = Encoded::of(value).map(|e| e.named(None));
+        let value = unnamed.as_deref().unwrap_or(value);
         [&self.context[..], &group, &length, name, value].concat()
     }
 
