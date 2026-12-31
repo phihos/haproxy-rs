@@ -58,5 +58,5 @@ pub use key::{Key, KeyValue};
 pub use ops::{Counter, Event};
 pub use settings::{DataType, KeyType, Kind, ServerKeyType, Settings, Store};
 pub use sync::Later;
-pub use table::{Expiry, NewEntry, Table};
+pub use table::{Cursor, Expiry, NewEntry, Table, Walked};
 pub use values::{Data, Values};

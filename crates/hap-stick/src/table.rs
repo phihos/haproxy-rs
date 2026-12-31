@@ -90,6 +90,34 @@ impl std::fmt::Debug for Sooner {
     }
 }
 
+/// Where a walk or a clear which is done a run at a time has come to.  It
+/// holds nothing in the table: the next run goes on behind the key it keeps,
+/// whether that key is still there or not.
+#[derive(Debug, Default)]
+pub struct Cursor {
+    bucket: usize,
+    passed: Option<Arc<Entry>>,
+}
+
+impl Cursor {
+    /// Behind `entry`.
+    pub fn after(entry: &EntryRef) -> Cursor {
+        Cursor {
+            bucket: usize::from(entry.entry.bucket),
+            passed: Some(entry.entry.clone()),
+        }
+    }
+}
+
+/// What [`Table::walk_some`] came to.
+#[derive(Debug)]
+pub enum Walked {
+    Found(EntryRef),
+    /// Nothing yet: ask again, with the same cursor.
+    NotYet,
+    End,
+}
+
 /// A stick table.
 #[derive(Debug)]
 pub struct Table {
@@ -470,45 +498,41 @@ impl Table {
         })
     }
 
-    /// The next entry after `after` which `wanted` picks by its values, or
-    /// which has expired, so that releasing it removes it as a walk past it
-    /// does. As [`Table::walk`], but those passed over are only looked at,
-    /// some of a bucket under one lock.
-    pub fn walk_where(
+    /// Looks on from `at` for the next entry which `wanted` picks by its
+    /// values, or which has expired, so that releasing it removes it as a
+    /// walk past it does.  As [`Table::walk`], but those passed over are only
+    /// looked at, and no more of them than one lock is held for: a caller
+    /// which gives others their turn does so before it asks again.
+    pub fn walk_some(
         self: &Arc<Self>,
-        after: Option<&EntryRef>,
+        at: &mut Cursor,
         now: u32,
         mut wanted: impl FnMut(&Values<'_, RwLockReadGuard<'_, Data>>) -> bool,
-    ) -> Option<EntryRef> {
-        let (first, mut key) = match after {
-            Some(entry) => (usize::from(entry.entry.bucket), Some(entry.key())),
-            None => (0, None),
-        };
+    ) -> Walked {
         let expires = self.settings.expire != 0;
-        for at in first..BUCKETS {
-            // The last one looked at; it keeps its key if it leaves.
-            let mut passed: Option<Arc<Entry>> = None;
-            let start = key.take();
-            loop {
-                let bucket = self.ordered(at);
-                let from = passed.as_ref().map_or(start, |e| Some(&e.key[..]));
-                let mut seen = 0;
-                let mut last = None;
-                for found in bucket.keys.behind(from).take(HOLD) {
-                    let expire = found.expire.load(Ordering::Relaxed);
-                    if expires && tick::is_expired(expire, now) || wanted(&self.values_of(found)) {
-                        return Some(EntryRef::hold(self, found));
-                    }
-                    seen += 1;
-                    last = Some(found);
+        let mut left = HOLD;
+        while at.bucket < BUCKETS {
+            let bucket = self.ordered(at.bucket);
+            let from = at.passed.as_ref().map(|e| &e.key[..]);
+            let mut seen = 0;
+            let mut last = None;
+            for found in bucket.keys.behind(from).take(left) {
+                let expire = found.expire.load(Ordering::Relaxed);
+                if expires && tick::is_expired(expire, now) || wanted(&self.values_of(found)) {
+                    return Walked::Found(EntryRef::hold(self, found));
                 }
-                if seen < HOLD {
-                    break;
-                }
-                passed = last.cloned();
+                seen += 1;
+                last = Some(found);
             }
+            if seen == left {
+                at.passed = last.cloned();
+                return Walked::NotYet;
+            }
+            left -= seen;
+            at.bucket += 1;
+            at.passed = None;
         }
-        None
+        Walked::End
     }
 
     /// Bucket `at`, locked for reading, with the keys in it in their order.
@@ -549,50 +573,52 @@ impl Table {
     /// holds, bucket by bucket, in the order of the keys. C looks for a holder
     /// of the entry after it in its bucket too, and leaves it if that one has
     /// one.
-    pub fn clear_where(
+    ///
+    /// Each call does the next run of one bucket from `at` on, which it moves;
+    /// true once the whole table has been gone through.
+    pub fn clear_some(
         &self,
+        at: &mut Cursor,
         mut wanted: impl FnMut(&Values<'_, RwLockReadGuard<'_, Data>>) -> bool,
-    ) {
+    ) -> bool {
+        if at.bucket >= BUCKETS {
+            return true;
+        }
         let held = |entry: &Entry| entry.refs.load(Ordering::Acquire) != 0;
-        // Those of one turn and the one behind them.
+        // Those of this run and the one behind them.
         let mut some: Vec<Arc<Entry>> = Vec::with_capacity(HOLD + 1);
-        for at in 0..BUCKETS {
-            let mut passed: Option<Arc<Entry>> = None;
-            loop {
-                drop(self.ordered(at));
-                let mut bucket = self.buckets[at].write();
-                // What came in between, which is little.
-                while !bucket.keys.is_ordered() {
-                    bucket.keys.order_some(ORDER_HOLD);
-                }
-                let from = passed.as_ref().map(|e| &e.key[..]);
-                let next = bucket.keys.behind(from).take(HOLD + 1).cloned();
-                some.extend(next);
-                let mut removed = false;
-                for (i, entry) in some.iter().take(HOLD).enumerate() {
-                    let free = !held(entry) && !some.get(i + 1).is_some_and(|next| held(next));
-                    if free && wanted(&self.values_of(entry)) && self.forget(entry) {
-                        bucket.queue.remove(queued_place(entry));
-                        bucket.keys.remove_but_place(entry);
-                        entry.gone.store(true, Ordering::Relaxed);
-                        self.used.fetch_sub(1, Ordering::Relaxed);
-                        removed = true;
-                    }
-                }
-                if let (true, Some(first)) = (removed, some.first()) {
-                    let last = &some[some.len().min(HOLD) - 1];
-                    bucket.keys.sweep(&first.key, &last.key);
-                }
-                drop(bucket);
-                let more = some.len() > HOLD;
-                passed = more.then(|| some[HOLD - 1].clone());
-                // Freed with no lock held.
-                some.clear();
-                if !more {
-                    break;
-                }
+        drop(self.ordered(at.bucket));
+        let mut bucket = self.buckets[at.bucket].write();
+        // What came in between, which is little.
+        while !bucket.keys.is_ordered() {
+            bucket.keys.order_some(ORDER_HOLD);
+        }
+        let from = at.passed.as_ref().map(|e| &e.key[..]);
+        some.extend(bucket.keys.behind(from).take(HOLD + 1).cloned());
+        let mut removed = false;
+        for (i, entry) in some.iter().take(HOLD).enumerate() {
+            let free = !held(entry) && !some.get(i + 1).is_some_and(|next| held(next));
+            if free && wanted(&self.values_of(entry)) && self.forget(entry) {
+                bucket.queue.remove(queued_place(entry));
+                bucket.keys.remove_but_place(entry);
+                entry.gone.store(true, Ordering::Relaxed);
+                self.used.fetch_sub(1, Ordering::Relaxed);
+                removed = true;
             }
         }
+        if let (true, Some(first)) = (removed, some.first()) {
+            let last = &some[some.len().min(HOLD) - 1];
+            bucket.keys.sweep(&first.key, &last.key);
+        }
+        drop(bucket);
+        if some.len() > HOLD {
+            at.passed = Some(some[HOLD - 1].clone());
+        } else {
+            at.bucket += 1;
+            at.passed = None;
+        }
+        // `some` is freed with no lock held.
+        at.bucket >= BUCKETS
     }
 
     /// The entry after `after`, the first one without it: bucket by bucket,

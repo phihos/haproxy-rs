@@ -4,12 +4,13 @@
 use std::io::Write as _;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hap_config::bind::AccessLevel;
 use hap_core::ip::format_ip;
 use hap_core::number::parse_i64;
 use hap_sample::{Data, SmpType};
-use hap_stick::{DataType, EntryRef, KeyType, Kind, Table, Values};
+use hap_stick::{Cursor, DataType, EntryRef, KeyType, Kind, Table, Values, Walked};
 use parking_lot::RwLockReadGuard;
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, decimal, error, signed};
@@ -688,6 +689,12 @@ struct Walk {
     not_dumped: bool,
     /// How far the keys of the table at `at` have been put in order.
     ordering: usize,
+    /// How far `clear table` has come in the table at `at`.
+    clearing: Option<Cursor>,
+    /// Where the next entry which the filters let through is looked for.
+    seeking: Option<Cursor>,
+    /// What of the part being made waits for it to be full.
+    made: Vec<u8>,
     action: Action,
     filters: Vec<Filter>,
     size: usize,
@@ -696,85 +703,133 @@ struct Walk {
     sharding: Vec<Sharding>,
 }
 
+/// How long a part goes on before others get their turn.
+const SLICE: Duration = Duration::from_millis(1);
+
 impl Walk {
-    /// Appends the next part; false once the walk is over. As in C others
-    /// get their turn only when a buffer is full: `clear table`, and a filter
-    /// which lets nothing through, go through the whole table at once.
+    /// Appends the next part, which may be nothing; false once the walk is
+    /// over. C gives others their turn only when a buffer is full, and goes
+    /// through a whole table at once for `clear table` and for a filter which
+    /// lets nothing through. Ours also gives way after [`SLICE`] of work, as
+    /// requests would wait all that time. What the command answers and leaves
+    /// is the same: a part is still handed out only when it is full, with the
+    /// entry behind it held, however often others had their turn before.
     fn part(&mut self, out: &mut Vec<u8>) -> bool {
         let now = stick::now(self.clock);
-        while out.len() < self.size {
+        let begun = Instant::now();
+        out.append(&mut self.made);
+        while out.len() < self.size || self.seeking.is_some() {
             // The walk is slower here than in C: it is warned of as there,
             // and does not end the process where C's would be through.
             crate::watchdog::excuse();
-            let filters = &self.filters;
             let Some(entry) = self.entry.take() else {
-                let Some(found) = self.tables.get(self.at) else {
+                if !self.advance(out, now) {
                     return false;
-                };
-                let table = &found.table;
-                if table.settings().size != 0 {
-                    // C keeps them in order; ours does it now, giving
-                    // others their turn as it goes.
-                    if self.entries && !table.order_some(&mut self.ordering) {
-                        return true;
-                    }
-                    self.ordering = 0;
-                    if self.action == Action::Show {
-                        out.extend(head(table, self.size, self.not_dumped));
-                    }
-                    if self.entries && self.action == Action::Clear {
-                        table.clear_where(|values| {
-                            filters.iter().all(|f| f.matches(table, values, now))
-                        });
-                    } else if self.entries {
-                        self.entry = first_shown(table, filters, None, now);
-                    }
                 }
-                if self.entry.is_none() {
-                    self.at += 1;
+                // Never with an entry at hand, which others would find
+                // held.
+                if self.entry.is_none() && begun.elapsed() >= SLICE {
+                    self.made = std::mem::take(out);
+                    return true;
                 }
                 continue;
             };
             let table = entry.table().clone();
             let wanted = {
                 let values = entry.values();
-                filters.iter().all(|f| f.matches(&table, &values, now))
+                self.filters.iter().all(|f| f.matches(&table, &values, now))
             };
             if wanted {
                 let sharding = self.sharding.get(self.at).copied().unwrap_or_default();
                 out.extend(line(&entry, sharding, self.size, now));
             }
-            let next = first_shown(&table, filters, Some(&entry), now);
-            entry.release(now);
-            if next.is_none() {
+            // The next one is held before this one is let go, as long as no
+            // filter has it looked for.
+            if self.filters.is_empty() {
+                let next = table.walk(Some(&entry));
+                entry.release(now);
+                if next.is_none() {
+                    self.at += 1;
+                }
+                self.entry = next;
+            } else {
+                self.seeking = Some(Cursor::after(&entry));
+                entry.release(now);
+            }
+        }
+        true
+    }
+
+    /// Does the next step while no entry is at hand; false once there is
+    /// none left.
+    fn advance(&mut self, out: &mut Vec<u8>, now: u32) -> bool {
+        let Some(found) = self.tables.get(self.at) else {
+            return false;
+        };
+        let table = &found.table;
+        let filters = &self.filters;
+        if let Some(cursor) = &mut self.seeking {
+            match table.walk_some(cursor, now, |values| {
+                filters.iter().all(|f| f.matches(table, values, now))
+            }) {
+                Walked::Found(entry) => {
+                    self.entry = Some(entry);
+                    self.seeking = None;
+                }
+                Walked::NotYet => {}
+                Walked::End => {
+                    self.seeking = None;
+                    self.at += 1;
+                }
+            }
+        } else if let Some(cursor) = &mut self.clearing {
+            if table.clear_some(cursor, |values| {
+                filters.iter().all(|f| f.matches(table, values, now))
+            }) {
+                self.clearing = None;
                 self.at += 1;
             }
-            self.entry = next;
+        } else if table.settings().size == 0 {
+            self.at += 1;
+        } else {
+            // C keeps them in order; ours does it now.
+            if self.entries && !table.order_some(&mut self.ordering) {
+                return true;
+            }
+            self.ordering = 0;
+            if self.action == Action::Show {
+                out.extend(head(table, self.size, self.not_dumped));
+            }
+            if !self.entries {
+                self.at += 1;
+            } else if self.action == Action::Clear {
+                self.clearing = Some(Cursor::default());
+            } else if filters.is_empty() {
+                self.entry = table.walk(None);
+                if self.entry.is_none() {
+                    self.at += 1;
+                }
+            } else {
+                self.seeking = Some(Cursor::default());
+            }
         }
         true
     }
 }
 
-/// The next entry a `show table` with `filters` has to stop at.
-fn first_shown(
-    table: &Arc<Table>,
-    filters: &[Filter],
-    after: Option<&EntryRef>,
-    now: u32,
-) -> Option<EntryRef> {
-    if filters.is_empty() {
-        return table.walk(after);
-    }
-    table.walk_where(after, now, |values| {
-        filters.iter().all(|f| f.matches(table, values, now))
-    })
-}
-
 impl Drop for Walk {
     fn drop(&mut self) {
+        let now = stick::now(self.clock);
         // The client has gone.
         if let Some(entry) = self.entry.take() {
-            entry.release(stick::now(self.clock));
+            entry.release(now);
+        }
+        // C has cleared everything before it can learn that.
+        while self.action == Action::Clear && self.at < self.tables.len() {
+            crate::watchdog::excuse();
+            if !self.advance(&mut Vec::new(), now) {
+                break;
+            }
         }
     }
 }
@@ -797,6 +852,9 @@ fn dump(
     let mut walk = Walk {
         sharding,
         ordering: 0,
+        clearing: None,
+        seeking: None,
+        made: Vec::new(),
         tables,
         at: 0,
         entry: None,

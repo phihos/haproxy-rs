@@ -177,6 +177,10 @@ pub(super) struct Running {
 }
 
 impl World for Running {
+    fn working(&self) {
+        crate::watchdog::excuse();
+    }
+
     fn acme_challenge_ready(&self, certificate: &[u8], domain: &[u8]) -> Result<usize, bool> {
         let shared = self.shared.upgrade().ok_or(false)?;
         let answer = shared.acme.challenge_ready(certificate, domain);

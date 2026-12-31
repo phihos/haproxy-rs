@@ -283,7 +283,14 @@ fn dump(lua: &mut Lua, data: &Shared) -> Outcome {
     };
     let result = lua.create_table(0, 0)?;
     let mut last: Option<EntryRef> = None;
+    let mut walked = 0u32;
+    let process = world(data);
     while let Some(entry) = table.walk(last.as_ref()) {
+        // A large table takes long, and ours longer the first time.
+        walked = walked.wrapping_add(1);
+        if walked.is_multiple_of(1024) {
+            process.working();
+        }
         last = Some(entry);
         let Some(entry) = &last else { break };
         if filters.iter().any(|filter| filter.skips(entry, now)) {

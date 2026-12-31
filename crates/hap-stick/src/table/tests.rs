@@ -29,6 +29,29 @@ fn same_bucket(table: &Table, count: usize) -> Vec<String> {
         .collect()
 }
 
+/// `clear table` without a filter.
+fn clear(table: &Table) {
+    let mut at = Cursor::default();
+    while !table.clear_some(&mut at, |_| true) {}
+}
+
+/// The next entry a filtered walk stops at.
+fn walk_where(
+    table: &Arc<Table>,
+    after: Option<&EntryRef>,
+    now: u32,
+    wanted: bool,
+) -> Option<EntryRef> {
+    let mut at = after.map(Cursor::after).unwrap_or_default();
+    loop {
+        match table.walk_some(&mut at, now, |_| wanted) {
+            Walked::Found(entry) => return Some(entry),
+            Walked::NotYet => {}
+            Walked::End => return None,
+        }
+    }
+}
+
 fn keys(table: &Arc<Table>) -> Vec<String> {
     let mut found = Vec::new();
     let mut at = table.walk(None);
@@ -339,11 +362,11 @@ fn clear_spares_what_is_held_and_what_comes_before_it() {
         drop(table.entry(&key(&table, name), 100));
     }
     let held = table.lookup(&key(&table, &sorted[2])).expect("there");
-    table.clear_where(|_| true);
+    clear(&table);
     assert_eq!(keys(&table), [sorted[1].clone(), sorted[2].clone()]);
     assert_eq!(table.used(), 2);
     drop(held);
-    table.clear_where(|_| true);
+    clear(&table);
     assert_eq!(table.used(), 0);
 }
 
@@ -352,13 +375,13 @@ fn a_picking_walk_stops_at_what_it_is_asked_for_and_at_what_expired() {
     let table = table(8, 1000);
     drop(table.entry(&key(&table, "old"), 100));
     drop(table.entry(&key(&table, "new"), 5000));
-    let first = table.walk_where(None, 2000, |_| false).expect("expired");
+    let first = walk_where(&table, None, 2000, false).expect("expired");
     assert_eq!(first.key(), b"old");
-    assert!(table.walk_where(Some(&first), 2000, |_| false).is_none());
+    assert!(walk_where(&table, Some(&first), 2000, false).is_none());
     first.release(2000);
     assert_eq!(keys(&table), ["new"]);
-    assert!(table.walk_where(None, 5000, |_| false).is_none());
-    assert!(table.walk_where(None, 5000, |_| true).is_some());
+    assert!(walk_where(&table, None, 5000, false).is_none());
+    assert!(walk_where(&table, None, 5000, true).is_some());
 }
 
 #[test]
@@ -393,11 +416,8 @@ fn clearing_and_walking_go_across_turns() {
     let holding: Vec<_> = [HOLD, 2 * HOLD + 1]
         .map(|at| table.lookup(&key(&table, &names[at])).expect("there"))
         .into();
-    let last = table
-        .walk_where(None, 1, |_| false)
-        .map(|e| e.key().to_vec());
-    assert_eq!(last, None);
-    table.clear_where(|_| true);
+    assert!(walk_where(&table, None, 1, false).is_none());
+    clear(&table);
     let left = [HOLD - 1, HOLD, 2 * HOLD, 2 * HOLD + 1].map(|at| names[at].clone());
     assert_eq!(keys(&table), left);
     assert_eq!(table.used(), 4);
