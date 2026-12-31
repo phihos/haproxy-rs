@@ -1,5 +1,5 @@
 title = "Stick tables: finding the place of a new key costs a lesson its time"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["peers-lesson-time"]
 touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
