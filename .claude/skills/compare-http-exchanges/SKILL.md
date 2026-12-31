@@ -105,6 +105,18 @@ unwind): a file `x.gdb` with `catch syscall sched_yield`, `commands`, `bt 8`, `c
 and `gdb -batch -x x.gdb BINARY`. A `BINARY` which is a shell script around `strace` leaves haproxy running when the
 script's `kill` comes: look with `pgrep -af` afterwards.
 
+`scripts/fdstate.py BINARY` gives what `show sess all` and `show fd` say of each connection's descriptor after a
+request which came at once, late, split or on a kept connection (`FD_POLL_IN`). Ours knows only that bit; a
+blocked write (`0x11`, `0x22` in the low byte) is not noted.
+
+To count what an accept costs in system calls at several threads: `timeout -s TERM 8 BINARY -db -f a.cfg` under
+`strace -f -c -e trace=sched_yield,futex,accept4,epoll_wait` while a script makes a few thousand connections.
+
+A build of the state before beside yours: `git archive <base> | tar x -C DIR/src`, `cp -a target/quick DIR/target/`,
+then `find DIR/src -name '*.rs' -exec touch {} +` before `CARGO_TARGET_DIR=DIR/target cargo build --profile quick`.
+Without the touch cargo takes the copied artifacts of your own sources for the old ones and says `Finished` at once.
+`icount.py` needs the binary unstripped, else its lists are addresses.
+
 `scripts/newconn.py ROUNDS NAME=BINARY...` (under `quiet.sh`) gives new connections a second, CPU per connection and
 the p50 and p99 of a light client beside them, in the clear and with TLS.
 
