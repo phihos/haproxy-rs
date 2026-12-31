@@ -160,6 +160,15 @@ runs for a configuration.
   written stay in the same buffer as what the filter adds (`tcp/pipe.rs`).
 - One Python process with many peers needs `selectors`: a thread per connection fails under `RLIMIT_AS`.
 
+## Traces and writes of the reference
+
+- `-dt` output goes into a file: a pipe which nobody empties stops the proxy in the middle of a response.
+- What was written with `MSG_MORE` and not yet sent is lost by the reset which follows: before C resets a server whose
+  request fails it shuts its side (`shutdown`), which sends it. `strace -e trace=sendmsg,sendto,shutdown,setsockopt,close`
+  shows the order.
+- The first piece of a filtered upload goes by how soon the server is connected: where it has to wait (a server with
+  `maxconn 1` and a request before), C reads `tune.maxrewrite` more into the first chunk.
+
 ## Bodies which must arrive whole
 
 `uploads.py <binary>` sends numbered bodies around the size of a buffer, in one piece or split, through every filter
@@ -196,6 +205,8 @@ call (`filters/compression.rs`), so compare compressed bytes and chunk sizes exa
 and the reference against itself first. Two parts of a body which leave in one write make one chunk only where they
 came from one HTX block (`Body::resumes`). A filter which replaces all a buffer holds, head forwarded, leaves the
 end of the message on a block of its own (`Body::emptied`).
+
+`checked_load.py BINARY h2 2000 64` puts many requests at once through each filter and checks every body at both ends.
 
 ## Byte counts
 
