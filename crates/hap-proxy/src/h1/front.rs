@@ -790,7 +790,8 @@ impl Request for H1Request<'_> {
     ) -> Poll<Result<usize, RequestError>> {
         if self.reader.owes_turn() {
             self.reader.turn_had();
-            context.waker().wake_by_ref();
+            // Behind what the system has ready, which waking the task at once would not wait for.
+            let _ = std::pin::pin!(tokio::task::yield_now()).poll(context);
             return Poll::Pending;
         }
         let left = self.parser.body_left().unwrap_or(0);
