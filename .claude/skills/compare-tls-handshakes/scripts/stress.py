@@ -4,6 +4,10 @@ keep-alive connections (HTTP and TCP mode), handshakes split at every byte, stal
 and garbage ones, slow readers, half-closes; then that nothing is left open and nothing spins.
 
     stress.py [binary] [clients] [seed]
+
+`EARLY=1` gives the lines `allow-0rtt`, adds one which answers with a HelloRetryRequest and replays recorded first
+flights with early data (needs `openssl`), whole, cut, split, half-closed, reset and left to wait. `ROUNDS=n` runs the
+clients n times and says what the process holds after each.
 """
 import asyncio, hashlib, os, random, resource, signal, socket, ssl, subprocess, sys, tempfile, time
 
@@ -12,6 +16,8 @@ ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
 BINARY = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "target/debug/haproxy")
 CLIENTS = int(sys.argv[2]) if len(sys.argv) > 2 else 500
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+EARLY = bool(os.environ.get("EARLY"))
+ROUNDS = int(os.environ.get("ROUNDS", "1"))
 limit = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
 resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))
 failures = []
@@ -267,6 +273,70 @@ async def bad_client(port, rng):
     writer.close()
 
 
+def flight(port, directory, name, request):
+    """What a client sends before it hears from the server when it resumes with early data: the bytes."""
+    session = "%s/%s.sess" % (directory, name)
+    client = ["openssl", "s_client", "-ign_eof", "-connect"]
+    subprocess.run(client + ["127.0.0.1:%d" % port, "-sess_out", session], input=b"GET / HTTP/1.1\r\nhost: a\r\n"
+                   b"connection: close\r\n\r\n", capture_output=True, timeout=10)
+    listener = socket.create_server(("127.0.0.1", 0))
+    early = "%s/%s.early" % (directory, name)
+    open(early, "wb").write(request)
+    running = subprocess.Popen(client + ["127.0.0.1:%d" % listener.getsockname()[1], "-sess_in", session,
+                                         "-early_data", early], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    peer, _ = listener.accept()
+    peer.settimeout(0.5)
+    got = b""
+    try:
+        while data := peer.recv(65536):
+            got += data
+    except socket.timeout:
+        pass
+    running.kill()
+    running.wait()
+    peer.close()
+    listener.close()
+    return got
+
+
+async def replay_client(port, flight, rng):
+    """A first flight again, which is never finished."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    kind = rng.choice(["wait", "split", "cut", "shut", "reset", "close", "twice"])
+    try:
+        if kind == "split":
+            at = 0
+            while at < len(flight):
+                n = rng.randint(1, rng.choice([1, 5, 60]))
+                writer.write(flight[at:at + n])
+                at += n
+                await writer.drain()
+                await asyncio.sleep(0.0005)
+        elif kind == "cut":
+            writer.write(flight[:rng.randrange(1, len(flight))])
+        else:
+            writer.write(flight * (2 if kind == "twice" else 1))
+        if kind == "shut":
+            writer.write_eof()
+        elif kind == "reset":
+            writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+            writer.close()
+            return
+        elif kind == "close":
+            await reader.read(rng.choice([1, 100, 65536]))
+            writer.close()
+            return
+        try:
+            while await asyncio.wait_for(reader.read(65536), 25):
+                pass
+        except asyncio.TimeoutError:
+            fail("replay %s was not closed" % kind)
+    except ConnectionError:
+        pass
+    writer.close()
+
+
 def descriptors(pid):
     return len(os.listdir("/proc/%d/fd" % pid))
 
@@ -282,13 +352,52 @@ def memory(pid):
             return int(line.split()[1])
 
 
+async def load(proxy, ports, flights, idle_fds, seed):
+    rng = random.Random(seed)
+    started = time.time()
+
+    async def run(what, call):
+        try:
+            await asyncio.wait_for(call, 60)
+        except Exception as e:  # noqa: BLE001
+            fail("%s: %s: %s" % (what, type(e).__name__, e))
+
+    tasks = []
+    for i in range(CLIENTS):
+        r = random.Random(rng.random())
+        kind = r.choices(["http", "tcp", "split", "bad", "replay"], [4, 2, 1, 3, 4 if flights else 0])[0]
+        slow = r.random() < 0.05
+        if kind == "http":
+            tasks.append(run("http %d" % i, http_client(ports["http"], r, slow)))
+        elif kind == "tcp":
+            tasks.append(run("tcp %d" % i, tcp_client(ports["tcp"], r, slow)))
+        elif kind == "split":
+            tasks.append(run("split %d" % i, split_client(ports["http"], r)))
+        elif kind == "replay":
+            port, sent = r.choice(flights)
+            tasks.append(run("replay %d" % i, replay_client(port, sent, r)))
+        else:
+            tasks.append(run("bad %d" % i, bad_client(ports[r.choice(["http", "tcp"])], r)))
+    await asyncio.gather(*tasks)
+    print("%d clients in %.1fs, %d failures" % (CLIENTS, time.time() - started, len(failures)))
+    print("rss", memory(proxy.pid), "kB")
+    await asyncio.sleep(10)
+    before = cpu_ticks(proxy.pid)
+    await asyncio.sleep(3)
+    spent = cpu_ticks(proxy.pid) - before
+    left = descriptors(proxy.pid) - idle_fds
+    print("idle cpu ticks in 3s:", spent, " descriptors left open:", left, " alive:", proxy.poll() is None)
+    if spent > 10 or left > 0 or proxy.poll() is not None:
+        fail("leftovers")
+
+
 async def main():
     directory = tempfile.mkdtemp(prefix="tls-stress.")
     subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 30 -subj /CN=x "
                    "2>/dev/null && cat c.pem k.pem > s.pem", shell=True, check=True, cwd=directory)
     http = await asyncio.start_server(http_backend, "127.0.0.1", 0, backlog=2000)
     echo = await asyncio.start_server(echo_backend, "127.0.0.1", 0, backlog=2000)
-    ports = {name: free_port() for name in ["http", "tcp"]}
+    ports = {name: free_port() for name in ["http", "tcp", "hrr"]}
     config = """global
     nbthread 4
     maxconn 4000
@@ -314,43 +423,29 @@ backend tcp_be
     server s 127.0.0.1:%d
 """ % (ports["http"], directory, http.sockets[0].getsockname()[1], ports["tcp"], directory,
        echo.sockets[0].getsockname()[1])
+    if EARLY:
+        config = config.replace("ssl crt %s/s.pem" % directory, "ssl crt %s/s.pem allow-0rtt" % directory)
+        config += ("frontend hrr\n    mode http\n    bind 127.0.0.1:%d ssl crt %s/s.pem allow-0rtt curves P-256\n"
+                   "    default_backend http_be\n") % (ports["hrr"], directory)
     open(directory + "/h.cfg", "w").write(config)
     proxy = subprocess.Popen([BINARY, "-f", directory + "/h.cfg"])
     await asyncio.sleep(0.7)
     idle_fds = descriptors(proxy.pid)
-    rng = random.Random(SEED)
-    started = time.time()
-
-    async def run(what, call):
-        try:
-            await asyncio.wait_for(call, 60)
-        except Exception as e:  # noqa: BLE001
-            fail("%s: %s: %s" % (what, type(e).__name__, e))
-
-    tasks = []
-    for i in range(CLIENTS):
-        r = random.Random(rng.random())
-        kind = r.choices(["http", "tcp", "split", "bad"], [4, 2, 1, 3])[0]
-        slow = r.random() < 0.05
-        if kind == "http":
-            tasks.append(run("http %d" % i, http_client(ports["http"], r, slow)))
-        elif kind == "tcp":
-            tasks.append(run("tcp %d" % i, tcp_client(ports["tcp"], r, slow)))
-        elif kind == "split":
-            tasks.append(run("split %d" % i, split_client(ports["http"], r)))
-        else:
-            tasks.append(run("bad %d" % i, bad_client(ports[r.choice(["http", "tcp"])], r)))
-    await asyncio.gather(*tasks)
-    print("%d clients in %.1fs, %d failures" % (CLIENTS, time.time() - started, len(failures)))
-    print("rss", memory(proxy.pid), "kB")
-    await asyncio.sleep(10)
-    before = cpu_ticks(proxy.pid)
-    await asyncio.sleep(3)
-    spent = cpu_ticks(proxy.pid) - before
-    left = descriptors(proxy.pid) - idle_fds
-    print("idle cpu ticks in 3s:", spent, " descriptors left open:", left, " alive:", proxy.poll() is None)
-    if spent > 10 or left > 0 or proxy.poll() is not None:
-        fail("leftovers")
+    flights = []
+    if EARLY:
+        requests = {
+            "get": b"GET / HTTP/1.1\r\nhost: a\r\n\r\n",
+            "post": b"POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 4000\r\n\r\n" + b"x" * 4000,
+            "short": b"POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 9000\r\n\r\n" + b"x" * 100,
+            "head": b"GET / HTTP/1.1\r\nho",
+        }
+        for where, port in ports.items():
+            for name, request in requests.items():
+                got = await asyncio.to_thread(flight, port, directory, where + name, request)
+                flights.append((port, got))
+        print("flights of", sorted({len(f) for _, f in flights}), "bytes")
+    for turn in range(ROUNDS):
+        await load(proxy, ports, flights, idle_fds, SEED + turn)
     proxy.send_signal(signal.SIGTERM)
     proxy.wait(10)
     sys.exit(1 if failures else 0)

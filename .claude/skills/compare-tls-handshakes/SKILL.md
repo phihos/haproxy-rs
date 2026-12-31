@@ -177,6 +177,16 @@ list of signature algorithms in a CertificateRequest. Before reading a differenc
 - `s_client -curves` without the curve of an ECDSA certificate fails in TLS 1.2 with both: add the curve to `-curves`,
   also for `s_server` and on `server` lines.
 
+`traces.py <ref> <ours> names [<openssl 3.5>]` compares how the lines name the server for odd names, with and without
+`strict-sni`. Refused handshakes differ from the reference against itself in the flag `0x40000` of the last two lines;
+names which rustls cannot parse (`a..`, `.a.test`, a label over 63 bytes) are its own refusal.
+
+`stress.py BINARY 400 SEED` with `EARLY=1 ROUNDS=4` puts `allow-0rtt` on its lines and replays recorded first flights
+with early data between its other clients; run the reference beside it (`side.py`) and compare the growth of VmRSS.
+
+OpenSSL takes early data with a ticket only if the age the client gives fits, so on a loaded machine the reference's
+`earlydata.py` says `rejected` where it says `accepted` alone: compare the two binaries one after the other.
+
 For what a `server` line signs with, run `s_server -Verify 3 -client_sigalgs LIST -www` and read `Peer signing digest`:
 the reference takes the first of the server's list that it has, not its own first.
 

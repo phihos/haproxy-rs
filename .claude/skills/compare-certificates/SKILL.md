@@ -138,3 +138,11 @@ program outside the tree, linked with `../upstream/openssl-3.5.10/lib*/libssl.a`
 `s_client` is the peer. OpenSSL writes the private key as `both` (seed and expanded key); the other forms of its
 `ml_dsa_codecs.c` table are made by rewriting the `privateKey` OCTET STRING. Damage them with
 `fuzz_pem.py ... --as bind --seed a.pem --seed b.pem`.
+
+## What a CA file's store holds, and in which order
+
+`scripts/cadups.py <ref> <ours> [seed [files]]` makes CA files of repeated certificates and lists, of subjects which
+count as one and of `TRUSTED` copies, and diffs `-c`, `show ssl ca-file` and what the CLI adds to such files (seconds).
+The order is not that of the file: `PEM_X509_INFO_read_bio()` groups a certificate, a list and a key until one of a
+kind it has comes, and the certificate of a group is added first. `X509_STORE_add_cert()` then drops an object only if
+it is among those which follow the first of its subject (`server/context.rs: Held`).
