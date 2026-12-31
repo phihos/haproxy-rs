@@ -5,9 +5,14 @@ another (or the same) line under another name, and what the client and the fetch
     resume.py REFERENCE OURS [name-part ...]      # -v prints every case
     resume.py REFERENCE OURS random SEED COUNT    # names and lines drawn anew for the second handshake
 
+    resume.py REFERENCE OURS --quic OPENSSL ...   # the same over QUIC with an `openssl` of 3.5 (openssl35.sh)
+
+Over QUIC the second handshake alone tells what was resumed: there is no request, so no fetches, no early
+data, and the lines with TLS 1.3 only.
+
 A line with `!!` is a case which only we resume: there must be none.
 """
-import atexit, concurrent.futures, os, random, re, shutil, subprocess, sys, tempfile, time
+import atexit, concurrent.futures, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -15,6 +20,8 @@ from handshakes import free_ports
 
 BODY = ("R=%[ssl_fc_is_resumed] S=%[ssl_fc_sni] H=%[ssl_fc_has_sni] CU=%[ssl_c_used] CS=%[ssl_c_s_dn] "
         "V=%[ssl_c_verify] F=%[ssl_f_s_dn] A=%[ssl_fc_alpn] P=%[ssl_fc_protocol]")
+# The `openssl` with `s_client -quic`, when the bind lines are QUIC ones.
+QUIC = None
 NAMES = [None, "default.example", "a.test", "b.test", "c.test", "x.example.com", "A.Test"]
 
 
@@ -94,20 +101,35 @@ LISTS = {
                    "{d}/ab.pem [alpn foo ciphers ECDHE-RSA-CHACHA20-POLY1305] b.test"],
     "l-certs": ["{d}/default.pem", "{d}/aonly.pem", "{d}/bonly.pem [verify optional ca-file {d}/ca.crt]"],
 }
+# A QUIC line refuses these, or has no TLS 1.3 left with them.
+NOT_OVER_QUIC = {"max12", "splitver"}
 # How the sessions travel from one line to another.
 MODES = {"own": "", "keys": " tls-ticket-keys {d}/keys", "cache": " no-tls-tickets"}
 
 
+def udp_ports(count):
+    """A TCP port which is free may be one the other proxy has for QUIC."""
+    held = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(count)]
+    for s in held:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in held]
+    for s in held:
+        s.close()
+    return ports
+
+
 class Proxy:
     def __init__(self, binary, directory, pki, name):
-        lines = [(v, m) for v in VARIANTS for m in MODES if not (v == "lifetime" and m != "own")]
-        self.ports = dict(zip(lines, free_ports(len(lines))))
+        lines = [(v, m) for v in VARIANTS for m in MODES if not (v == "lifetime" and m != "own")
+                 and not (QUIC and v in NOT_OVER_QUIC)]
+        self.ports = dict(zip(lines, udp_ports(len(lines)) if QUIC else free_ports(len(lines))))
         config = ["global", "    tune.ssl.default-dh-param 2048", "defaults", "    mode http",
-                  "    timeout client 3s", "    timeout server 3s", "    timeout connect 3s"]
+                  "    timeout client %s" % ("700ms" if QUIC else "3s"), "    timeout server 3s", "    timeout connect 3s"]
         for (v, m), port in self.ports.items():
             options = VARIANTS[v] + MODES[m]
             config += ["frontend %s-%s" % (v, m),
-                       "    bind 127.0.0.1:%d ssl %s" % (port, options.format(d=pki)),
+                       "    bind %s127.0.0.1:%d ssl %s%s" % ("quic4@" if QUIC else "", port,
+                           options.format(d=pki), " alpn h3" if QUIC and " alpn " not in options else ""),
                        '    http-request return status 200 content-type text/plain lf-string "%s"' % BODY]
         path = os.path.join(directory, name + ".cfg")
         open(path, "w").write("\n".join(config) + "\n")
@@ -120,7 +142,9 @@ class Proxy:
 
 
 def run(port, version, name, extra, session_out=None, session_in=None):
-    command = ["openssl", "s_client", "-connect", "127.0.0.1:%d" % port, "-ign_eof", version]
+    command = [QUIC or "openssl", "s_client", "-connect", "127.0.0.1:%d" % port, "-ign_eof"]
+    # `-quic` takes no option of a version.
+    command += ["-quic", "-alpn", "h3"] if QUIC else [version]
     command += ["-servername", name] if name else ["-noservername"]
     command += extra
     if session_out:
@@ -129,7 +153,7 @@ def run(port, version, name, extra, session_out=None, session_in=None):
         command += ["-sess_in", session_in]
     request = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     try:
-        p = subprocess.run(command, input=b"" if "-early_data" in extra else request,
+        p = subprocess.run(command, input=b"" if QUIC or "-early_data" in extra else request,
                            capture_output=True, timeout=8)
         text = p.stdout.decode(errors="replace") + p.stderr.decode(errors="replace")
     except subprocess.TimeoutExpired:
@@ -229,6 +253,9 @@ def main():
     verbose = "-v" in args
     args = [a for a in args if a != "-v"]
     reference, ours, wanted = args[0], args[1], args[2:]
+    global QUIC
+    if wanted[:1] == ["--quic"]:
+        QUIC, wanted = wanted[1], wanted[2:]
     directory = tempfile.mkdtemp(prefix="tls-resume.")
     atexit.register(shutil.rmtree, directory, True)
     pki = os.path.join(directory, "pki")
@@ -244,6 +271,9 @@ def main():
         chosen = drawn(int(wanted[1]), int(wanted[2]))
     else:
         chosen = [c for c in cases() if not wanted or any(w in label(c) for w in wanted)]
+    if QUIC:
+        chosen = [c for c in chosen if c["version"] == "-tls1_3" and not c.get("early") and "version2" not in c
+                  and not {c["first"][0], c["second"][0]} & NOT_OVER_QUIC]
     def both(item):
         number, case = item
         return case, [one(p, directory, pki, number, case) for p in proxies]
