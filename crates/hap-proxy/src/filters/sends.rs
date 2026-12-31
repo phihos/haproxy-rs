@@ -168,4 +168,16 @@ mod tests {
         assert!(sends.pace(part(b"d"), false, false, false).1);
         assert!(!sends.pace(nothing(), false, false, false).1);
     }
+
+    #[test]
+    fn the_wake_after_a_new_connections_one_write_more_has_two_looks() {
+        let mut sends = Sends::default();
+        sends.fresh();
+        let nothing = || Message::new(100);
+        for data in [b"a", b"b", b"c", b"d"] {
+            assert!(sends.pace(part(data), false, false, false).1);
+        }
+        assert!(sends.pace(nothing(), false, false, false).1);
+        assert!(!sends.pace(nothing(), false, false, false).1);
+    }
 }
