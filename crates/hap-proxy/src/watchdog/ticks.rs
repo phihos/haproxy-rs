@@ -30,6 +30,8 @@ pub(super) struct Ticks {
     alive: u64,
     from: u64,
     stuck: bool,
+    /// At the last tick which found work of ours that C does in less than the second.
+    graced: u64,
     /// At the last look.
     looked: u64,
 }
@@ -42,6 +44,7 @@ impl Ticks {
             alive: ran,
             from: ran,
             stuck: false,
+            graced: ran,
             looked: ran,
         }
     }
@@ -63,6 +66,13 @@ impl Ticks {
         ran >= self.last + self.every
     }
 
+    /// What runs is long and ends by itself, and C is through it sooner than we are: the second starts
+    /// anew from the next tick. Warnings come as before.
+    pub fn grace(&mut self, ran: u64) {
+        self.graced = ran;
+        self.stuck = false;
+    }
+
     /// A tick: `alive` says that the thread has gone on since the one before,
     /// `excused` that what runs does not want to count as stuck.
     pub fn at(&mut self, ran: u64, alive: bool, excused: bool) -> Tick {
@@ -78,7 +88,7 @@ impl Ticks {
         if self.stuck {
             return Tick::Panic { since: self.from };
         }
-        self.stuck = ran - self.alive >= STUCK_AFTER;
+        self.stuck = ran - self.alive.max(self.graced) >= STUCK_AFTER;
         Tick::Warn {
             since: self.from,
             now: ran,
@@ -122,6 +132,17 @@ mod tests {
     fn what_excuses_itself_is_warned_of_and_stays() {
         let (said, end) = until_panic(100, true);
         assert_eq!((said.len(), end), (38, 0));
+    }
+
+    #[test]
+    fn graced_work_has_a_second_after_it() {
+        let mut ticks = Ticks::new(100 * MS, 0);
+        for tick in 1..40 {
+            ticks.grace(tick * 100 * MS);
+            assert!(!matches!(ticks.at(tick * 100 * MS, false, false), Tick::Panic { .. }));
+        }
+        let end = (40..60).find(|&tick| matches!(ticks.at(tick * 100 * MS, false, false), Tick::Panic { .. }));
+        assert_eq!(end, Some(50));
     }
 
     #[test]

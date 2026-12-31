@@ -267,6 +267,7 @@ struct Concat {
 impl Task for Concat {
     fn step(&mut self, lua: &mut Lua, answer: Value) -> Result<Request, LuaError> {
         if self.asked {
+            lua.working.at(self.i as usize);
             let Some(text) = lua.string_like(answer).map(|t| t.into_owned()) else {
                 let (kind, i) = (answer.type_name(), self.i);
                 return Err(lua.error_from_host(format!(

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 /// The proxies of the process.
 pub trait World: Send + Sync {
-    /// A walk which gives others no turn says that it is still going.
+    /// A walk, a library function or a collection which gives others no turn says that it is still going.
     fn working(&self) {}
     /// Those a script can list, in the order of their declaration.
     fn proxies(&self) -> Vec<usize>;

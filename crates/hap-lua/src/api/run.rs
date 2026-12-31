@@ -457,6 +457,8 @@ impl State {
 
     /// Lets the scripts ask about proxies and servers from now on.
     pub fn set_world(&mut self, world: Arc<dyn World>) {
+        let told = world.clone();
+        self.lua.on_long_work(move || told.working());
         lock(&self.data).world = Some(world);
     }
 

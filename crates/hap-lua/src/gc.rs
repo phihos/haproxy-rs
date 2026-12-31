@@ -7,7 +7,7 @@ use crate::heap::{Arena, Function, Heap, Upvalue, UserData};
 use crate::table::Table;
 use crate::value::{TableRef, ThreadRef, Value};
 use crate::vm::thread::{FrameKind, THREAD_BYTES, Thread};
-use crate::vm::{Event, Lua};
+use crate::vm::{Event, Lua, Working};
 
 /// Smallest size at which a collection starts.
 const MIN_THRESHOLD: usize = 256 * 1024;
@@ -38,6 +38,7 @@ struct Marker<'a> {
     /// Bytes of the prototypes seen.
     protos: usize,
     mode: Value,
+    working: Working,
 }
 
 impl Marker<'_> {
@@ -248,7 +249,10 @@ impl Marker<'_> {
     }
 
     fn drain(&mut self) {
+        let mut done = 0;
         while let Some(v) = self.gray.pop() {
+            self.working.at(done);
+            done += 1;
             self.traverse(v);
         }
     }
@@ -312,9 +316,11 @@ fn sweep<T>(
     arena: &mut Arena<T>,
     size: impl Fn(&T) -> usize,
     mut freed: impl FnMut(T, usize),
+    working: &Working,
 ) -> usize {
     let mut total = 0;
     for i in 0..arena.slots.len() {
+        working.at(i);
         let marked = std::mem::replace(&mut arena.marks[i], false);
         match &arena.slots[i] {
             Some(object) if marked => total += size(object),
@@ -359,6 +365,7 @@ impl Lua {
             weak: Vec::new(),
             protos: 0,
             mode,
+            working: self.working.clone(),
         };
         // The running thread is not in its slot: mark the slot and traverse the thread here.
         marker.heap.threads.mark(current_ref.index());
@@ -431,11 +438,11 @@ impl Lua {
         // The slot of the running thread holds an empty placeholder.
         let mut total = protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
         let heap = &mut self.heap;
-        total += sweep(&mut heap.tables, Table::size_bytes, |_, _| {});
-        total += sweep(&mut heap.functions, Function::size_bytes, |_, _| {});
-        total += sweep(&mut heap.upvalues, |_| 40, |_, _| {});
-        total += sweep(&mut heap.userdata, UserData::size_bytes, |_, _| {});
-        total += sweep(&mut heap.threads, Thread::size_bytes, |_, _| {});
+        total += sweep(&mut heap.tables, Table::size_bytes, |_, _| {}, &self.working);
+        total += sweep(&mut heap.functions, Function::size_bytes, |_, _| {}, &self.working);
+        total += sweep(&mut heap.upvalues, |_| 40, |_, _| {}, &self.working);
+        total += sweep(&mut heap.userdata, UserData::size_bytes, |_, _| {}, &self.working);
+        total += sweep(&mut heap.threads, Thread::size_bytes, |_, _| {}, &self.working);
         let interned = &mut heap.interned;
         total += sweep(
             &mut heap.strings,
@@ -443,6 +450,7 @@ impl Lua {
             |s, i| {
                 interned.remove(&s, i);
             },
+            &self.working,
         );
         self.heap.total = total;
         self.heap.check_limit();

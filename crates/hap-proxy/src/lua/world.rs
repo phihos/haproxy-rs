@@ -178,7 +178,7 @@ pub(super) struct Running {
 
 impl World for Running {
     fn working(&self) {
-        crate::watchdog::excuse();
+        crate::watchdog::still_working();
     }
 
     fn acme_challenge_ready(&self, certificate: &[u8], domain: &[u8]) -> Result<usize, bool> {

@@ -46,6 +46,8 @@ struct Slot {
     probed: AtomicU32,
     /// The code under way says that it knows it takes long (`~TH_FL_STUCK`).
     excused: AtomicBool,
+    /// It is in work which we are slower at than C, see [`Ticks::grace`].
+    graced: AtomicBool,
     /// Streams it has.
     streams: AtomicU32,
     /// [`Lua`] which runs on it, and whether that is the shared state.
@@ -291,6 +293,9 @@ fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
         }));
     }
     let excused = slot.excused.swap(false, Ordering::Relaxed);
+    if slot.graced.swap(false, Ordering::Relaxed) {
+        watched.ticks.grace(ran);
+    }
     let tick = watched.ticks.at(ran, alive, excused);
     slot.stuck.store(watched.ticks.stuck(), Ordering::Relaxed);
     match tick {
@@ -451,6 +456,12 @@ impl Drop for InPieces {
 /// What runs on the calling thread says that it is known to take long.
 pub(crate) fn excuse() {
     own(|slot| slot.excused.store(true, Ordering::Relaxed));
+}
+
+/// A walk, a library function or a collection of a script says that it is still going: it ends by itself,
+/// and takes us longer than C, which would not have come to the second.
+pub(crate) fn still_working() {
+    own(|slot| slot.graced.store(true, Ordering::Relaxed));
 }
 
 /// A command of the command line keeps the calling thread while this lives.

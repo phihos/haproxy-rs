@@ -77,6 +77,8 @@ struct Sort {
     reading: usize,
     /// The next answer is that of a comparison.
     asking: bool,
+    /// Comparisons so far.
+    compared: usize,
     /// What `l_randomizePivot` would give now.
     randomness: u32,
 }
@@ -197,6 +199,8 @@ impl Sort {
     }
 
     fn answered(&mut self, lua: &mut Lua, less: bool) -> Result<(), LuaError> {
+        lua.working.at(self.compared);
+        self.compared = self.compared.wrapping_add(1);
         let Range { low, up, .. } = self.range;
         match self.wait {
             Wait::Ends => {
@@ -336,6 +340,7 @@ pub(super) fn sort(lua: &mut Lua) -> Outcome {
             j: 0,
             reading: 0,
             asking: false,
+            compared: 0,
             randomness: 0,
         };
         sort.begin();

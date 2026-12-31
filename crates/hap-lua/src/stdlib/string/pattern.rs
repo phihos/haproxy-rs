@@ -674,6 +674,7 @@ impl Task for Substitution {
         let mut matcher = Matcher::new(&src, &pat[usize::from(self.anchor)..]);
         while !self.done && self.count < self.max {
             let s = self.position;
+            lua.working.at(s);
             let found = matcher.attempt(s);
             let end = match found {
                 Ok(end) => end.filter(|&e| self.last_match != Some(e)),

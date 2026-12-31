@@ -181,6 +181,26 @@ pub struct Lua {
     pub(crate) gc_stopped: bool,
     /// Finalizers being run by `collectgarbage`.
     pub(crate) finalizing: usize,
+    /// Told now and then by work which takes long and ends by itself.
+    pub(crate) working: Working,
+}
+
+/// What a long piece of the library or of the collector says it is still at work to.
+#[derive(Clone, Default)]
+pub(crate) struct Working(Option<std::sync::Arc<dyn Fn() + Send + Sync>>);
+
+impl Working {
+    /// Called with the number of things done; says so every [`Working::EVERY`] of them.
+    #[inline]
+    pub fn at(&self, done: usize) {
+        if done % Working::EVERY == Working::EVERY - 1
+            && let Some(say) = &self.0
+        {
+            say();
+        }
+    }
+
+    const EVERY: usize = 4096;
 }
 
 /// C counts an instruction before it runs it, so the first call comes before the `count`th. One instruction
@@ -202,6 +222,11 @@ impl Lua {
         crate::stdlib::open_base(&mut lua);
         crate::stdlib::open_coroutine(&mut lua);
         lua
+    }
+
+    /// Has `say` called every now and then from work of the library and the collector which is long but ends.
+    pub fn on_long_work(&mut self, say: impl Fn() + Send + Sync + 'static) {
+        self.working = Working(Some(std::sync::Arc::new(say)));
     }
 
     /// A state with an empty global table.
@@ -254,6 +279,7 @@ impl Lua {
             print: Box::new(|_| {}),
             gc_stopped: false,
             finalizing: 0,
+            working: Working::default(),
         };
         // A state without a memory limit cannot fail here.
         let _ = lua.fill_registry();
