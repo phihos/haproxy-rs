@@ -287,6 +287,10 @@ pub(crate) struct Heap {
     pub to_finalize: VecDeque<Value>,
     /// The collection under way, if it is one done in steps.
     pub cycle: Cycle,
+    /// That one is marking, which every write of a reference asks: a `bool` of its own, which is quicker.
+    pub marking: bool,
+    /// A cycle in steps has been begun since the marks were last cleared: some may be left.
+    pub stale: bool,
 }
 
 impl Heap {
@@ -294,7 +298,7 @@ impl Heap {
     /// be looked at again (`luaC_barrierback`). Threads are looked at again in any case, and so are upvalues.
     #[inline]
     pub fn written(&mut self, object: Value) {
-        if self.cycle.marking() {
+        if self.marking {
             self.revisit(object);
         }
     }

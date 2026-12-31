@@ -10,7 +10,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::bytecode::Proto;
-use crate::heap::{Arena, Function, Heap, MARKED, Upvalue, UserData, WHITE};
+use crate::heap::{Arena, Function, Heap, Upvalue, UserData, WHITE};
 use crate::table::Table;
 use crate::value::{TableRef, ThreadRef, Value};
 use crate::vm::thread::{FrameKind, THREAD_BYTES, Thread};
@@ -41,13 +41,6 @@ pub(crate) struct Cycle {
     protos: usize,
     /// Bytes in use when the cycle began.
     start: usize,
-}
-
-impl Cycle {
-    #[inline]
-    pub fn marking(&self) -> bool {
-        matches!(self.phase, Phase::Mark)
-    }
 }
 
 #[derive(Default)]
@@ -400,11 +393,14 @@ impl Marker<'_> {
     }
 }
 
+/// The slots swept between two looks at the budget.
+const RUN: usize = 512;
+
 /// Frees the unmarked objects among the slots `from..to` and returns the bytes of the others. Stops before `to` once
 /// `budget` is used up; gives the slot it has come to.
 fn sweep<T>(
     arena: &mut Arena<T>,
-    (from, to): (usize, usize),
+    (mut from, to): (usize, usize),
     budget: &mut usize,
     size: impl Fn(&T) -> usize,
     mut freed: impl FnMut(T, usize),
@@ -412,29 +408,30 @@ fn sweep<T>(
 ) -> (usize, usize) {
     let mut total = 0;
     let to = to.min(arena.slots.len());
-    for i in from..to {
-        if *budget == 0 {
-            return (i, total);
-        }
-        working.at(i);
-        let marked = arena.marks[i].replace(WHITE) >= MARKED;
-        match &arena.slots[i] {
-            Some(object) if marked => {
-                let size = size(object);
-                total += size;
-                *budget = budget.saturating_sub(size);
-            }
-            Some(_) => {
-                if let Some(object) = arena.slots[i].take() {
-                    freed(object, i);
+    while from < to && *budget != 0 {
+        let end = to.min(from + RUN);
+        working.at(from);
+        let before = total;
+        let mut gone = 0;
+        let slots = arena.slots[from..end].iter_mut();
+        for (at, (slot, mark)) in slots.zip(&arena.marks[from..end]).enumerate() {
+            let marked = mark.replace(WHITE) != WHITE;
+            match slot {
+                Some(object) if marked => total += size(object),
+                Some(_) => {
+                    if let Some(object) = slot.take() {
+                        freed(object, from + at);
+                    }
+                    arena.free.push((from + at) as u32);
+                    gone += 1;
                 }
-                arena.free.push(i as u32);
-                *budget = budget.saturating_sub(64);
+                None => {}
             }
-            None => *budget = budget.saturating_sub(16),
         }
+        *budget = budget.saturating_sub(total - before + gone * 64 + (end - from) * 8);
+        from = end;
     }
-    (to, total)
+    (from, total)
 }
 
 impl Lua {
@@ -480,12 +477,16 @@ impl Lua {
             start: heap.total,
             ..Cycle::default()
         };
-        heap.tables.whiten();
-        heap.functions.whiten();
-        heap.upvalues.whiten();
-        heap.userdata.whiten();
-        heap.threads.whiten();
-        heap.strings.whiten();
+        heap.marking = false;
+        // A whole cycle leaves every mark white.
+        if std::mem::take(&mut heap.stale) {
+            heap.tables.whiten();
+            heap.functions.whiten();
+            heap.upvalues.whiten();
+            heap.userdata.whiten();
+            heap.threads.whiten();
+            heap.strings.whiten();
+        }
     }
 
     /// Runs `mark` with a marker which goes on where the last step stopped.
@@ -552,6 +553,8 @@ impl Lua {
 
     fn start_marking(&mut self) {
         self.heap.cycle.phase = Phase::Mark;
+        self.heap.marking = true;
+        self.heap.stale = true;
         self.mark_roots(true);
     }
 
@@ -563,7 +566,7 @@ impl Lua {
 
     /// Ends the marking and prepares the sweep.
     fn atomic(&mut self) {
-        let stepped = self.heap.cycle.marking();
+        let stepped = self.heap.marking;
         self.mark_roots(false);
         let current = self.thread_ref.index();
         let again = std::mem::take(&mut self.heap.cycle.again);
@@ -658,6 +661,7 @@ impl Lua {
         // The slot of the running thread holds an empty placeholder.
         let live =
             heap.cycle.protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
+        heap.marking = false;
         heap.cycle.phase = Phase::Sweep(Sweeping {
             ends,
             live,

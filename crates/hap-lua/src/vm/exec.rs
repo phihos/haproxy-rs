@@ -227,7 +227,10 @@ impl Lua {
         let (Value::Table(table), Value::Str(key)) = (table, key) else {
             return false;
         };
-        self.heap.written(Value::Table(table));
+        // While a collection marks, the store is left to the full way, which notes the table.
+        if self.heap.marking {
+            return false;
+        }
         let table = self.heap.tables.get_mut(table.index());
         table.is_some_and(|table| table.replace_str(key, value))
     }
