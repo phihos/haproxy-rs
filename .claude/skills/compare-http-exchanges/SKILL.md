@@ -109,8 +109,15 @@ script's `kill` comes: look with `pgrep -af` afterwards.
 request which came at once, late, split or on a kept connection (`FD_POLL_IN`). Ours knows only that bit; a
 blocked write (`0x11`, `0x22` in the low byte) is not noted.
 
-To count what an accept costs in system calls at several threads: `timeout -s TERM 8 BINARY -db -f a.cfg` under
-`strace -f -c -e trace=sched_yield,futex,accept4,epoll_wait` while a script makes a few thousand connections.
+`scripts/perfcount.sh BINARY THREADS` counts system calls, context switches and CPU per new connection with
+tracepoints. Do not count this with `strace`: it slows the threads until no two are woken for one connection, and
+both the failed `accept4`s and the sleeps vanish. `perf record -e cpu-clock` (the binary is under
+`/usr/lib/linux-tools/*/`) shows them as `finish_task_switch`.
+
+System calls and CPU need not move together. Ours accepts under one lock where C takes none: removing it took the
+`sched_yield`s away and cost CPU per connection, as the threads woken for nothing went to sleep at once instead of
+being there for the next connection. A change to who waits for whom is measured by CPU per connection
+(`newconn.py`, `THREADS=1,2,4`, with a twin) before it is called a gain.
 
 A build of the state before beside yours: `git archive <base> | tar x -C DIR/src`, `cp -a target/quick DIR/target/`,
 then `find DIR/src -name '*.rs' -exec touch {} +` before `CARGO_TARGET_DIR=DIR/target cargo build --profile quick`.
