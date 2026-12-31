@@ -9,7 +9,8 @@ all are there at once when it goes on, whatever the load generator or the handsh
     --strace DIR (order of the proxy's system calls in one burst of the first combination; see burstorder.py)
 
 A line: the time from SIGCONT to an answer at the client, p50 and p99 over all answers, the median of the bursts' first
-and last answer, and the proxy's CPU per request; the head says the machine's load before the combination. Builds take turns; medians of the runs. The lists are run as all their
+and last answer, the proxy's CPU per request and how often per answer the client and the server went to sleep (`woken`: a
+send which finds its receiver asleep pays for waking it, 10 to 20 us here); the head says the machine's load before the combination. Builds take turns; medians of the runs. The lists are run as all their
 combinations, a proxy of its own for each.
 """
 import argparse, os, select, shutil, signal, socket, ssl, statistics, subprocess, sys, tempfile, time, struct
@@ -138,6 +139,12 @@ def ticks(pid):
     return [int(fields[i]) * 1e6 / os.sysconf("SC_CLK_TCK") for i in (11, 12)]
 
 
+def switches(pid):
+    """How often the threads of a process have gone to sleep: each time, what woke it again paid for that."""
+    return sum(int(line.split()[1]) for t in Path(f"/proc/{pid}/task").iterdir()
+               for line in (t / "status").read_text().splitlines() if line.startswith("voluntary_ctxt"))
+
+
 def run(pid, n, bursts):
     conns = [Conn() for _ in range(n)]
     poll = select.epoll()
@@ -170,10 +177,11 @@ def run(pid, n, bursts):
             lasts.append(wait(want, since)[-1])
         for c in conns:
             c.s.close()
-        return (0, 0, 0, statistics.median(lasts), 0, 0, 0)
+        return (0, 0, 0, statistics.median(lasts), 0, 0, 0, 0, 0)
     for i in range(bursts + 20):
         if i == 20:
             before, split = cpu(pid), ticks(pid)
+            slept = switches("self"), switches(server.pid) if server else 0
         os.kill(pid, signal.SIGSTOP)
         while not stopped(pid):
             pass
@@ -189,14 +197,18 @@ def run(pid, n, bursts):
         time.sleep(0.003)
     used = (cpu(pid) - before) / (bursts * want)
     user, system = [(now - then) / (bursts * want) for now, then in zip(ticks(pid), split)]
+    # The client also sleeps once between two bursts and may for the proxy to stop.
+    woken = (switches("self") - slept[0] - bursts) / (bursts * want)
+    origin = (switches(server.pid) - slept[1]) / (bursts * want) if server else 0
     for c in conns:
         c.s.close()
     times.sort()
     at = lambda q: times[min(len(times) - 1, int(len(times) * q))]
-    return (at(0.5), at(0.99), statistics.median(firsts), statistics.median(lasts), used, user, system)
+    return (at(0.5), at(0.99), statistics.median(firsts), statistics.median(lasts), used, user, system, woken, origin)
 
 
 def main():
+    global server
     binaries = [b.split("=", 1) for b in a.binaries]
     server = None if a.returns else start([REF + "/haproxy", "-db", "-f", str(work / "server.cfg")], SERVER, "1")
     combos = [(proto, int(t), int(n)) for proto in a.proto.split(",") for t in a.threads.split(",") for n in a.conns.split(",")]
@@ -235,7 +247,7 @@ def main():
                 if a.client_cost:
                     print(f"{label:8} the client alone takes {m[3]:6.0f} us for the burst")
                 else:
-                    print(f"{label:8} p50 {m[0]:6.0f}  p99 {m[1]:6.0f}  first {m[2]:6.0f}  last {m[3]:6.0f} us  cpu {m[4]:5.1f} us (user {m[5]:4.1f}, sys {m[6]:4.1f})", flush=True)
+                    print(f"{label:8} p50 {m[0]:6.0f}  p99 {m[1]:6.0f}  first {m[2]:6.0f}  last {m[3]:6.0f} us  cpu {m[4]:5.1f} us (user {m[5]:4.1f}, sys {m[6]:4.1f})  woken: client {m[7]:4.2f} server {m[8]:4.2f}", flush=True)
     finally:
         if server:
             server.kill()

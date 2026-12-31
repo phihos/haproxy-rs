@@ -1235,6 +1235,14 @@ between two runs of one binary: compare two runs of C first.
   writes of one burst round by round. Read `cpu` first: a burst's `p50` follows it, and `user`/`sys` say whether it is
   writes or our own work. The turns of `stream/turns.rs` are not what an HTTP/2 burst waits for (switched off, same p50,
   `first` and `last`), and an HTTP/1 burst is worse without them (CPU a request 27 to 36 us, quick build).
+  `woken: client` of its line is the first thing to read for CPU time which instructions do not explain (December
+  2026, item burst-cost: an answer written by its stream went out between two reads of a server, the client slept 0.1
+  to 0.5 times an answer instead of 0.03, and each time cost the proxy 10 to 20 us; `icount.py` with `SIM=yes` showed no
+  more cache misses, and `perf` has no hardware counters on this machine). Writes in a run wake their receiver once:
+  `stream/turns.rs` puts the heads of responses behind the requests of the turn for that.
+  What `stream/turns.rs` does happens only where other connections' tasks run too, so comparison cases with one
+  connection never take that path: build once with the `among_others` test of the function taken out, run the case
+  files with that binary, and throw it away.
   Temporary environment switches in one `--profile quick` build, each behind a wrapper script named `haproxy`
   (`exec env X=1 binary "$@"`), compare several ideas with one build.
 - What one client connection does not show: `H2CONNS=40 BATCH=100 MAXC=9000 icount.py BINARY h2 ir 40000 OUT`. With many
