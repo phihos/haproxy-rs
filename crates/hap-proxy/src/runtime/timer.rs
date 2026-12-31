@@ -44,10 +44,17 @@ pub(crate) fn on_grid(at: std::time::Instant) -> std::time::Instant {
 pub(crate) fn on_the_grid<R>(mut build: impl FnMut() -> R) -> R {
     /// How far after a point of the grid a runtime may begin.
     const NEAR: Duration = Duration::from_micros(50);
+    /// How much later than asked a sleeping thread may wake.
+    const LATE: Duration = Duration::from_micros(100);
     let mut tries = 0;
     loop {
         let began = std::time::Instant::now();
         let point = on_grid(began) + Duration::from_millis(1);
+        // Asleep for most of the way: the threads all start at once, and what
+        // they spin they take from whoever answers the first connections.
+        if let Some(wait) = (point - began).checked_sub(LATE) {
+            std::thread::sleep(wait);
+        }
         while std::time::Instant::now() < point {
             std::hint::spin_loop();
         }
