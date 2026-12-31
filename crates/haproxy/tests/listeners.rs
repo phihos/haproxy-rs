@@ -32,13 +32,18 @@ fn connect(port: u16) -> TcpStream {
 #[test]
 fn many_bind_lines_under_a_small_maxconn() {
     const LINES: usize = 100;
-    let held: Vec<_> = (0..LINES)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+    // Not port 0: such a port is given to someone else as soon as it is let
+    // go, before the proxy has it. These are below those the kernel gives out.
+    let from = 10_000 + (std::process::id() % 200) as u16 * 100;
+    let held: Vec<_> = (from..32_000)
+        .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+        .take(LINES)
         .collect();
     let ports: Vec<u16> = held
         .iter()
         .map(|l| l.local_addr().unwrap().port())
         .collect();
+    assert_eq!(ports.len(), LINES);
     drop(held);
     let mut text = "global\n maxconn 100\n nbthread 4\ndefaults\n mode http\n \
                     timeout client 5s\n timeout server 5s\n timeout connect 5s\n"
