@@ -1,5 +1,5 @@
 title = "What several threads cost, measured as one thread is"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["accept-last"]
 touches = ["crates/hap-proxy/src/listener/", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/server/"]
