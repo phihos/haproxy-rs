@@ -24,9 +24,11 @@ use crate::values::{Data, Layout, Values};
 const BUCKETS: usize = 64;
 /// `STKTABLE_MAX_UPDATES_AT_ONCE`
 const AT_ONCE: usize = 100;
-/// The most entries of a bucket which are put in order, looked at or cleared
-/// while its lock is held: some tenth of a millisecond.
+/// The most entries of a bucket which are looked at or cleared while its lock
+/// is held: some tenth of a millisecond.
 const HOLD: usize = 100;
+/// The same for those put in order, each of which takes longer.
+const ORDER_HOLD: usize = 64;
 
 /// A place in the queue of expirations: the tick in the upper half, then the
 /// order of queuing.
@@ -517,7 +519,7 @@ impl Table {
                 return bucket;
             }
             drop(bucket);
-            self.buckets[at].write().keys.order_some(HOLD);
+            self.buckets[at].write().keys.order_some(ORDER_HOLD);
         }
     }
 
@@ -528,7 +530,7 @@ impl Table {
     pub fn order_some(&self, from: &mut usize) -> bool {
         while let Some(bucket) = self.buckets.get(*from) {
             if !bucket.read().keys.is_ordered() {
-                bucket.write().keys.order_some(HOLD);
+                bucket.write().keys.order_some(ORDER_HOLD);
                 return false;
             }
             *from += 1;
@@ -561,7 +563,7 @@ impl Table {
                 let mut bucket = self.buckets[at].write();
                 // What came in between, which is little.
                 while !bucket.keys.is_ordered() {
-                    bucket.keys.order_some(HOLD);
+                    bucket.keys.order_some(ORDER_HOLD);
                 }
                 let from = passed.as_ref().map(|e| &e.key[..]);
                 let next = bucket.keys.behind(from).take(HOLD + 1).cloned();

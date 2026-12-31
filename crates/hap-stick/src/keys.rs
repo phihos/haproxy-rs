@@ -53,7 +53,7 @@ impl Keys {
     pub(crate) fn remove(&mut self, entry: &Entry) {
         self.all.remove(&entry.key);
         if entry.ordered.load(Ordering::Relaxed) {
-            self.ordered.remove(&entry.key);
+            self.ordered.remove(entry);
         } else {
             // The oldest takes its place, so that nothing else is touched
             // when it is the oldest which goes.
