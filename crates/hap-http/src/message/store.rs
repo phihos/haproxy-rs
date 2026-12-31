@@ -20,16 +20,17 @@ struct Slot {
     addr: u32,
 }
 
-/// Appends the first `count` bytes of `pieces` to `to`.
+/// Appends the first `count` bytes of `pieces` to `to`, which has room for them
+/// afterwards and no more than it had to grow by.
 fn gather<'a>(to: &mut Vec<u8>, mut count: usize, pieces: impl Iterator<Item = &'a [u8]>) {
     to.reserve(count);
     for piece in pieces {
-        let part = piece.len().min(count);
-        to.extend_from_slice(&piece[..part]);
-        count -= part;
-        if count == 0 {
-            break;
+        match piece.get(..count) {
+            // Most often one piece has it all.
+            Some(all) => return to.extend_from_slice(all),
+            None => to.extend_from_slice(piece),
         }
+        count -= piece.len();
     }
 }
 
@@ -65,7 +66,9 @@ impl Store {
     /// Empty again, with `size` bytes of room and the table's allocation kept.
     pub fn reset(&mut self, size: usize) {
         let mut slots = std::mem::take(&mut self.slots);
-        slots.clear();
+        if !slots.is_empty() {
+            slots.clear();
+        }
         *self = Store {
             slots,
             ..Store::new(size)
@@ -529,7 +532,7 @@ impl Store {
                 }
             }
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(take as usize);
         gather(&mut bytes, take as usize, pieces);
         let block = if tunnel {
             Block::Tunnel(bytes)

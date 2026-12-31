@@ -533,8 +533,11 @@ impl Service for Delivery {
         };
         let body = self.hit.stored.body();
         let left = body.len() - sent;
+        let piece = body.piece(sent);
         let taken = match left {
             0 => 0,
+            // All that is left lies together, or all there is room for does.
+            _ if piece.len() >= left.min(io.response.free()) => io.write(piece),
             _ => io.write_pieces(left, body.from(sent)),
         };
         self.sent = Some(sent + taken);

@@ -105,6 +105,15 @@ impl Body {
         self.len == 0
     }
 
+    /// The bytes from `at` on which lie together, `at` not past the end.
+    pub fn piece(&self, at: usize) -> &[u8] {
+        let piece = match at / PIECE {
+            0 => Some(&self.first),
+            n => self.more.get(n - 1),
+        };
+        piece.and_then(|p| p.get(at % PIECE..)).unwrap_or_default()
+    }
+
     /// The bytes from `at` on, which is not past the end.
     pub fn from(&self, at: usize) -> impl Iterator<Item = &[u8]> {
         let (piece, offset) = (at / PIECE, at % PIECE);
