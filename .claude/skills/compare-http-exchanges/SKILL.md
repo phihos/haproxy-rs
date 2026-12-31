@@ -815,6 +815,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   (`h1_fastfwd`; ours: `Source::lend` into `Response::forward`, `Request::poll_lend`). `bodies_load.py` checks that path
   only with `FORWARD=1`. A rule which makes up a `content-length` has to stay on the path through the message
   (`h1_clen_short_payload.vtc`).
+- After a change to how bodies are read or framed, `scripts/bodies_random.py BINARY... [--seed N]` compares random bodies
+  in both directions byte for byte with the reference (a few seconds for 150 cases; `SHOW=1` prints the chunk sizes where
+  they differ). Chunk framing and how a half-closed upload ends follow arrival times, so some seeds differ in any build:
+  give the build from before as a second binary and repeat a single seed (`--cases 1`) before reading one as yours.
 - `scripts/stall_memory.py BINARY 300` gives the memory of a transfer which stands still, in each direction: a buffer
   kept past its send shows here (16 kB a stream) and in no other figure.
 - `scripts/upload_cpu.py BINARY` gives the CPU per GB of bodies uploaded over HTTP/2: what a copy of a body costs
