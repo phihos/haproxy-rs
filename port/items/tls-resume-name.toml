@@ -1,5 +1,5 @@
 title = "TLS: a session is resumed whatever server name the client sends, as in C"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["tls-first-second"]
 touches = ["crates/hap-tls/src/server/", "crates/hap-net/src/tls"]
