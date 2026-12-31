@@ -1,0 +1,17 @@
+title = "Filters: ends with trailers passed in parts, counts of calls, sizes of chunks"
+status = "ready"
+priority = 14
+depends_on = ["filter-cost"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/response.rs"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_make_trailers()", "src/http_ana.c: http_response_forward_body()"]
+vtc = []
+details = """
+Left by filters-last, 31 December; `random_filters.py` and `counters.py` of compare-filters.
+1. A response whose trailers a filter passes in parts: C waits until `timeout client` (`cD`), ours ends `--`. Seeds 41760/70, 93021/78, 98011000/10; `counters.py` `three` and `forward` with 1000 bytes chunked. Wanted: response.rs waits while `filters.unending(Response)`, as request.rs does, and `body.unending &= direction == Direction::Request` in filters/chain.rs goes.
+2. Number of `forward=0` calls and chunk sizes: 318811000/13, 41760/1, 48213000/12, 58120000/64 and 126, 94501000/13 and 28; most part where the first buffer drains. For uploads C reads 15209 bytes first when the server connects at once and 16233 when the request was queued; ours always as if queued.
+3. counters.py: `three` and `forward` 40000 chunked with a trailer (C delivers it and ends `--`, ours `ID`); `set`: C reads two buffers before `PH`, ours one; `comp` 40000: `req.bytes_out` 737 and 817, chunks to the server 246, 238, 110 and 485, 189.
+4. A request body of one byte with a trailer through `forward`: 504 `sH` over HTTP/3 and 500 `IH` over HTTP/1 in C, the reverse in ours.
+5. From compressed-chunks: 300,000 chunks of one byte through gzip (58 chunks of 138 bytes, ours 116 of 110, 104 and 31); a Lua filter with a limit in front of compression, chunked with trailers.
+6. Retries of compressed large bodies of HTTP/2 and HTTP/3 clients were not compared.
+"""

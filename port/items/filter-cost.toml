@@ -1,0 +1,14 @@
+title = "What a filter costs: large answers and small ones through bwlim and compression"
+status = "ready"
+priority = 9
+depends_on = ["filters-last", "request-lines"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/response.rs"]
+subsystems = []
+upstream = ["src/filters.c: flt_http_payload()", "src/flt_bwlim.c: bwlim_http_payload()", "src/http_ana.c: http_response_forward_body()"]
+vtc = []
+details = """
+From filters-last, 31 December, quick builds (`cost.py` of compare-filters with SIZE, `saturate.py` with FILTERS and SIZE), C and ours.
+1. 1 MB through one `bwlim-out`, CPU: 1 connection 788 and 1024 us, without a filter 603 and 644; 8 connections 611 and 767, without 508 and 550. C makes 419 system calls for it, ours 96 `epoll_wait` with the filter against 14 without: the filtered path gives up its turn after each round (response.rs). C forwards such a body without looking at it again once `flt_http_payload` has let it through.
+2. A small GET through `bwlim`: 6.1k instructions above one without a filter in C, 16.9k in ours. Compression 238k and 268k, SPOE 88.9k and 111.7k in all.
+Name the cause of each with its count first; prove a gain with optimised builds and a `twin`.
+"""
