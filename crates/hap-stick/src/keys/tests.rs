@@ -68,8 +68,11 @@ fn does_as_a_btree_map_does() {
         }
     }
     keys.order();
-    keys.retain(|entry| entry.key.ends_with(b"0"));
-    assert!(keys.iter().all(|entry| entry.key.ends_with(b"0")));
-    map.retain(|key, _| key.ends_with(b"0"));
-    assert_eq!(keys.iter().count(), map.len());
+    for end in [&b"0"[..], b"00"] {
+        keys.retain(|entry| entry.key.ends_with(end));
+        map.retain(|key, _| key.ends_with(end));
+        assert_eq!(keys.iter().count(), map.len());
+        let found = keys.behind(None).map(|e| &e.key[..]);
+        assert!(found.eq(map.keys().map(Vec::as_slice)));
+    }
 }

@@ -140,5 +140,14 @@ impl Order {
             !chunk.is_empty()
         });
         self.len = len;
+        // What stays may lie one to a chunk: then all of it is laid out anew.
+        if len < self.chunks.len() * CHUNK / 4 {
+            let all: Vec<Arc<Entry>> = std::mem::take(&mut self.chunks)
+                .into_iter()
+                .flatten()
+                .collect();
+            self.len = 0;
+            self.merge(all.into_iter());
+        }
     }
 }

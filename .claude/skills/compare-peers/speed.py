@@ -86,7 +86,8 @@ def main():
             good = sorted(t for t in times if t is not None)
             print(f"{pair}: median {good[len(good) // 2]:.3f} s, {good[0]:.3f}..{good[-1]:.3f}, "
                   f"cpu {sorted(teaching)[len(teaching) // 2]:.2f} s to teach, {sorted(learning)[len(learning) // 2]:.2f} s "
-                  f"to learn, load {os.getloadavg()[0]:.1f}", flush=True)
+                  f"to learn, load {os.getloadavg()[0]:.1f}; over 1 s (sent again): "
+                  f"{sum(t >= 1 for t in good)} of {len(times)}, never {len(times) - len(good)}", flush=True)
         finally:
             for p in procs.values():
                 p.kill()
