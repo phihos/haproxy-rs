@@ -363,6 +363,8 @@ fn quic_client(shared: &Shared, at: usize) -> bool {
     listener.endpoint.datagram && matches!(listener.owner, Owner::Frontend { .. })
 }
 
+const NO_STATE: &str = "0x000000(cl heopi W:sra R:sra)";
+
 /// The line of descriptor `fd`, if it is of the kinds `mask` asks for.
 fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>) {
     let Some(ends) = socket_ends(fd) else {
@@ -421,9 +423,22 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
         Holder::Front(at, _) if quic_client(shared, at) => "quic_conn_sock_fd_iocb",
         _ => "sock_conn_iocb",
     };
+    // Of a stream's connections, and a waiting one, what `show sess all` says.
+    let state = match holder {
+        Holder::Front(at, _) if quic_client(shared, at) => NO_STATE,
+        Holder::Front(at, _) if frontend(shared, at).2 || hap_net::polled_in(fd) => {
+            "0x000121(cl heopI W:sRa R:srA)"
+        }
+        Holder::Front(..) => "0x000021(cl heopi W:sRa R:srA)",
+        Holder::Server(..) | Holder::Waiting { .. } if hap_net::polled_in(fd) => {
+            "0x010121(cL heopI W:sRa R:srA)"
+        }
+        Holder::Server(..) | Holder::Waiting { .. } => "0x010421(cL heOpi W:sRa R:srA)",
+        _ => NO_STATE,
+    };
     let _ = write!(
         out,
-        "  {fd:5} : st=0x000000(cl heopi W:sra R:sra) ref=0 gid={} tmask={bit:#x} umask=0x0 \
+        "  {fd:5} : st={state} ref=0 gid={} tmask={bit:#x} umask=0x0 \
          prmsk=0x0 pwmsk=0x0 owner=0x0 gen=0 tkov=0 iocb=0x0({handler})",
         group + 1,
     );

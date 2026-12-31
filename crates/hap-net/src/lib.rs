@@ -58,6 +58,7 @@ pub use tls::{
     Without, limit_key_updates,
 };
 pub use transport::{
+    polled_in,
     ClientOptions, Detached, Held, HoldDropped, ResetDropped, Transport, leave_tcp_info_unasked,
     leave_unannounced,
 };

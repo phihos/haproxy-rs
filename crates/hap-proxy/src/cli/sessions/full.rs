@@ -323,12 +323,14 @@ impl Described<'_> {
             Stage::Internal(Role::Sink) => 0x1000_0300,
             _ => 0x300,
         };
-        // A TLS client has had to wait for its handshake, so the poller has
-        // told of its socket (`FD_POLL_IN`).
+        // `FD_POLL_IN`: a TLS client has had to wait for its handshake, others
+        // where their input was not there at once.
+        let polled = fd >= 0 && hap_net::polled_in(fd);
         let mut state = (
             match back {
+                true if polled => "10121",
                 true => "10421",
-                false if secure => "121",
+                false if secure || polled => "121",
                 false => "21",
             },
             u8::from(view.stage == Stage::Cli),

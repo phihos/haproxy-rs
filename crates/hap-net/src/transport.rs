@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 
@@ -58,6 +58,7 @@ pub struct Detached {
     tls: Option<Box<Layer>>,
     alive: Option<Arc<Ending>>,
     meter: Option<Box<dyn Meter>>,
+    polled: bool,
 }
 
 impl Detached {
@@ -73,6 +74,7 @@ impl Detached {
             tls: None,
             alive: None,
             meter: None,
+            polled: false,
         }
     }
 
@@ -85,6 +87,9 @@ impl Detached {
         transport.tls = self.tls;
         transport.alive = self.alive;
         transport.meter = self.meter;
+        if self.polled {
+            transport.note_polled();
+        }
         Ok(transport)
     }
 }
@@ -120,6 +125,25 @@ pub struct Transport {
     read_all: bool,
 }
 
+/// By descriptor, whether the poller has told of input of the connection
+/// which has it (`FD_POLL_IN`), which `show sess all` and `show fd` print.
+/// Blocks are made as descriptors come into use; a new connection begins anew.
+static POLLED_IN: [OnceLock<Box<[AtomicBool]>>; 4096] = [const { OnceLock::new() }; 4096];
+const PER_BLOCK: usize = 4096;
+
+fn polled_slot(fd: RawFd) -> Option<&'static AtomicBool> {
+    let fd = usize::try_from(fd).ok()?;
+    let block = POLLED_IN.get(fd / PER_BLOCK)?;
+    let block = block.get_or_init(|| (0..PER_BLOCK).map(|_| AtomicBool::new(false)).collect());
+    block.get(fd % PER_BLOCK)
+}
+
+/// Whether input of the connection of descriptor `fd` has had to be waited
+/// for. For TLS it is the handshake which says so, and this is not asked.
+pub fn polled_in(fd: RawFd) -> bool {
+    polled_slot(fd).is_some_and(|slot| slot.load(Ordering::Relaxed))
+}
+
 /// Puts a socket which `silent-drop` closes into repair mode, where `ttl` is 0
 /// and that is allowed. What has arrived is acknowledged first, so that the
 /// peer does not send it again to a closed socket
@@ -136,6 +160,9 @@ impl Transport {
         // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
         // stays open and the same for as long as the `AsyncFd`.
         let io = unsafe { AsyncFd::register(socket) }?;
+        if let Some(slot) = polled_slot(io.get_ref().as_raw_fd()) {
+            slot.store(false, Ordering::Relaxed);
+        }
         Ok(Self {
             io: Arc::new(io),
             inet,
@@ -219,6 +246,7 @@ impl Transport {
         let tls = self.tls.take();
         let alive = self.alive.take();
         let meter = self.meter.take();
+        let polled = polled_in(self.as_raw_fd());
         // `Drop` has nothing left to do, and the descriptor has to outlive the
         // registration.
         let this = std::mem::ManuallyDrop::new(self);
@@ -237,6 +265,17 @@ impl Transport {
             tls,
             alive,
             meter,
+            polled,
+        }
+    }
+
+    /// Something has come which the first read, made before the poller is
+    /// asked, did not give.
+    fn note_polled(&self) {
+        if let Some(slot) = polled_slot(self.as_raw_fd())
+            && !slot.load(Ordering::Relaxed)
+        {
+            slot.store(true, Ordering::Relaxed);
         }
     }
 
@@ -687,6 +726,9 @@ impl Transport {
             Some(tls) => tls.try_read(self.io.get_ref(), buf),
             None => self.socket().read(buf),
         };
+        if result.is_ok() && !self.fresh {
+            self.note_polled();
+        }
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
         let read = result?;
         if read == 0 {
@@ -718,6 +760,9 @@ impl Transport {
     /// written before.
     fn try_receive(&mut self, room: &mut [std::mem::MaybeUninit<u8>]) -> io::Result<usize> {
         let result = self.socket().recv(room);
+        if result.is_ok() && !self.fresh {
+            self.note_polled();
+        }
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
         let read = result?;
         if read == 0 {
@@ -877,6 +922,7 @@ impl AsyncRead for Transport {
             self.read_all = true;
             self.note(event::SHUTR);
         }
+        self.note_polled();
         self.count_received(read);
         Poll::Ready(Ok(()))
     }
