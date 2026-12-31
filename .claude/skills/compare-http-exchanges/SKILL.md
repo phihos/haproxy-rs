@@ -462,6 +462,7 @@ and its keywords may be given as the last lines). The reference's `show info` ra
 ```sh
 python3 -B .claude/skills/compare-http-exchanges/scripts/queues.py 80 1    # limits, priorities, commands, clients leaving
 python3 -B .claude/skills/compare-http-exchanges/scripts/retries.py 100 1  # failing servers, retry-on, redispatch
+BASE=10000 python3 -B .claude/skills/compare-http-exchanges/scripts/retry_matrix.py BINARY SEED  # all retry-on x bodies
 ```
 
 `queues.py` goes one step at a time against servers which hold each request until it is released, so which request
@@ -474,6 +475,16 @@ server states. It found that C serves no queue when a server leaves drain or get
   of `Duration::ZERO` around a read waits for a turn of the runtime; `Transport::try_read` does not.
 - Which the reference does first, a write or a log line: `strace -f -tt -s 40` of one request with a `udp@` log server.
   Its first line comes with the making of the socket, so compare the order, not the times.
+- C keeps a request for a layer 7 retry only if it is whole when it is first written to the server
+  (`sc_conn_send`): what the multiplexer has read by then counts, also what arrived while the stream waited in a
+  queue or for a slow connect. A body which follows the head in a write of its own is retried by chance, in the
+  reference about every second time at 0 s and hardly ever from 50 us on, on loopback: compare rates over 60
+  tries with gaps of 0 to 20 ms, not single cases. Waits which make it certain: `wait-for-body`, a Lua sleep,
+  `maxconn 1` on the server with a held request.
+- A retried status leaves the connection as the response's head says (`Connection`, HTTP/1.0, length): check
+  with a server which says `close` and does not close at once, else the close hides it.
+- HTTP/3 clients: put a second reference in front with a `server ... quic4@... alpn h3` line and drive it with
+  plain HTTP (compare-quic-interop). Give each side its own log file when both run at once.
 - `retries.py`: the reference dies of `SIGFPE` (`broken ... -8`) where `option redispatch -N` and `retries` add up to a
   modulo by zero. `interim` servers send and close at once: whether C then sees the close with the interim response
   (`0 SD`, no retry) or after it (retried, else `502 SH`) is chance, about 2 in 3 the former; ours always takes the former
