@@ -2,6 +2,9 @@
 """How long each kind of timer of the proxy takes, measured from outside: median, 10th and 90th percentile
 and the shortest, in milliseconds, one row per kind and length, the builds side by side.
   quiet.sh python3 -B timers.py NAME=BINARY... [--load=REQUESTS_A_SECOND] [--kinds=pause,check] [--values=1,5,20,1000]
+  python3 -B timers.py NAME=BINARY... --wakeups=SECONDS
+`--wakeups` counts instead, with strace, how often the proxy comes back from `epoll_wait` in a second: at rest,
+with 1000 idle client connections, and with 100 servers checked every 100 ms.
 The proxy has one thread (core 0), the script core 1. `--load` runs h2load (cores 2 and 3) against a frontend of
 the same proxy while it measures: give half of what `saturate.py` says the slower build does. Lengths of 100 ms and
 more are measured eight at a time. `none` is the path without a timer. A timer of C counts from `now_ms`, the
@@ -287,6 +290,58 @@ def stop(p):
         p.kill()
         p.wait()
 
+
+def wakeups(binary, seconds):
+    out = []
+    for what in ("rest", "idle", "checks"):
+        port, server = free_port(), listener()
+        cfg = work / "w.cfg"
+        servers = "".join(f"  server s{i} 127.0.0.1:{server.getsockname()[1]} check inter 100ms\n" for i in range(100))
+        cfg.write_text("global\n  nbthread 1\n  maxconn 4000\n" + DEF.format(mode="http").replace("30s", "600s")
+                       + f"frontend f\n  bind 127.0.0.1:{port}\n  http-request return status 200\n"
+                       + ("backend b\n" + servers if what == "checks" else ""))
+        stopped = False
+
+        def accept():
+            while not stopped:
+                try:
+                    server.accept()[0].close()
+                except OSError:
+                    return
+
+        threading.Thread(target=accept, daemon=True).start()
+        p = subprocess.Popen([binary, "-db", "-f", str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+        idle = []
+        if what == "idle":
+            idle = [connect(port) for _ in range(1000)]
+            for c in idle:
+                c.sendall(REQUEST)
+                c.recv(4096)
+        time.sleep(1)
+        trace = work / "strace"
+        t = subprocess.Popen(["strace", "-f", "-c", "-e", "trace=epoll_wait,epoll_pwait,epoll_pwait2", "-p", str(p.pid),
+                              "-o", str(trace)], stderr=subprocess.DEVNULL)
+        time.sleep(seconds)
+        t.send_signal(2)
+        t.wait()
+        calls = sum(int(f[3]) for f in (line.split() for line in trace.read_text().splitlines())
+                    if f and f[-1].startswith("epoll"))
+        out.append((what, calls / seconds))
+        stopped = True
+        stop(p)
+        for c in idle:
+            c.close()
+        server.close()
+    return out
+
+
+if "wakeups" in opts:
+    for name, binary in bins.items():
+        got = wakeups(binary, int(opts["wakeups"]))
+        print(f"{name:<12}" + "".join(f"  {what} {n:8.1f}/s" for what, n in got), flush=True)
+    shutil.rmtree(work, ignore_errors=True)
+    sys.exit()
 
 kinds = opts["kinds"].split(",") if "kinds" in opts else list(KINDS)
 LOAD_PORT = {name: free_port() for name in bins}
