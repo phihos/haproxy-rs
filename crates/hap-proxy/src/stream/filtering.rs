@@ -354,6 +354,9 @@ async fn look_again<C: Client>(
     if rounds > 0 && !filters.moved(Direction::Request) {
         filters.looked_again();
     }
+    // The head is in front of all this until the server is there, so a body which was taken out leaves
+    // C's buffer no block of its own to carry the end.
+    let _ = filters.take_bare(Direction::Request);
     true
 }
 
