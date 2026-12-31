@@ -151,6 +151,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_scope_is_every_scope() {
+        let mut args = Vec::new();
+        let mut env = ParseEnv::new(&|_| None, &|_| Err(std::io::ErrorKind::NotFound.into()));
+        check(&mut args, &mut env).expect("no argument");
+        assert_eq!(args.sint_at(0), Some(-1));
+    }
+
+    #[test]
     fn scopes_and_values() {
         let mut args = vec![Arg::Str(b"req".to_vec())];
         let mut env = ParseEnv::new(&|_| None, &|_| Err(std::io::ErrorKind::NotFound.into()));
