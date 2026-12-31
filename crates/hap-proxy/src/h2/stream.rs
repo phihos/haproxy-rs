@@ -1184,15 +1184,18 @@ impl Response for H2Response<'_> {
         }
         if end {
             conn.end_sent(self.sid);
+            self.sent.done = true;
         }
-        conn.wake.notify_one();
         conn.wake_sender();
         self.sent.data = true;
         self.sent.waiting = None;
         self.sent.kept = false;
-        if end {
-            self.sent.done = true;
-            conn.write_now();
+        // Alone on its connection the stream writes the frame itself: that task is only woken
+        // for what is left, so that a frame costs no turn of it.
+        // C: h2_done_ff, whose wake-up of the tasklet is all the frame's way out
+        conn.write_now();
+        if !conn.out.is_empty() {
+            conn.wake.notify_one();
         }
         Ok(())
     }

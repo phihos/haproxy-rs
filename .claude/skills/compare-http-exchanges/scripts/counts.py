@@ -8,10 +8,14 @@ c      `show activity` and `show profiling tasks` of the reference (BINARY must 
 calls  callgrind of ours (a build with names): polls of tasks by task, wakes, timers made, moved, dropped
 An HTTP/3 client is the reference with a `server quic4@` line before the proxy, one QUIC connection a client, and
 `calls` of ours then wants a build made with VALGRIND_BUG_494162=1 (graviola panics at the handshake under valgrind).
-TOP=n lists so many callers, KEEP=FILE keeps the dump of the longer run for `icount.py sum FILE N ...`."""
+SIZE=1m makes it a download: the origin is `mode haterm` with a body of that size, over h1 or h2; read the figures for a
+frame as the figure a request by 64. TLS=1 puts the h2 client on TLS (`calls` wants the build above).
+TOP=n lists so many callers, KEEP=FILE keeps the dump of the longer run and FILE.low that of the shorter:
+`icount.py sum FILE N diff FILE.low` is what N requests cost without the start.."""
 import collections, glob, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 binary, proto, conns = sys.argv[1], sys.argv[2], int(sys.argv[3])
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 4000
+SIZE = os.environ.get("SIZE")
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 d = tempfile.mkdtemp(prefix="counts-")
 def port():
@@ -20,9 +24,11 @@ def udp_port():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 ORIGIN, FRONT, BRIDGE = port(), port() if proto != "h3" else udp_port(), port()
 DFL = "defaults\n mode http\n timeout client 300s\n timeout server 300s\n timeout connect 50s\n"
-open(d + "/o.cfg", "w").write("global\n nbthread 1\n" + DFL + f"frontend o\n bind 127.0.0.1:{ORIGIN}\n http-request return status 200 content-type text/plain string {'x'*100}\n")
+open(d + "/o.cfg", "w").write("global\n nbthread 1\n" + DFL + (f"frontend o\n mode haterm\n bind 127.0.0.1:{ORIGIN}\n" if SIZE else
+    f"frontend o\n bind 127.0.0.1:{ORIGIN}\n http-request return status 200 content-type text/plain string {'x'*100}\n"))
 subprocess.run(f"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost -keyout {d}/key -out {d}/crt 2>/dev/null; cat {d}/crt {d}/key > {d}/pem", shell=True, check=True)
-bind = {"h1": f"127.0.0.1:{FRONT}", "h2": f"127.0.0.1:{FRONT} proto h2", "h3": f"quic4@127.0.0.1:{FRONT} ssl crt {d}/pem alpn h3"}[proto]
+TLS = os.environ.get("TLS")
+bind = {"h1": f"127.0.0.1:{FRONT}", "h2": f"127.0.0.1:{FRONT} " + (f"ssl crt {d}/pem alpn h2" if TLS else "proto h2"), "h3": f"quic4@127.0.0.1:{FRONT} ssl crt {d}/pem alpn h3"}[proto]
 def cfg(extra=""):
     open(d + "/p.cfg", "w").write("global\n nbthread 1\n maxconn 1000\n chroot /\n warn-blocked-traffic-after 1000ms\n limited-quic\n" + extra + DFL +
         f"frontend fe\n bind {bind}\n default_backend b\nbackend b\n server s 127.0.0.1:{ORIGIN}\n")
@@ -44,7 +50,7 @@ def stop(p, sig=signal.SIGKILL):
     except subprocess.TimeoutExpired: p.kill(); p.wait()
 client = BRIDGE if proto == "h3" else FRONT
 def load(n):
-    args = ["h2load", "-c%d" % conns, "-n%d" % n, "-t1", "http://127.0.0.1:%d/" % client]
+    args = ["h2load", "-c%d" % conns, "-n%d" % n, "-t1", "%s://127.0.0.1:%d/%s" % ("https" if TLS else "http", client, "?s=" + SIZE if SIZE else "")]
     if proto != "h2": args.insert(1, "--h1")
     out = subprocess.run(args, capture_output=True, text=True, timeout=600).stdout
     assert " 0 failed" in out, out + open(d + "/out1").read()[-3000:]
@@ -71,7 +77,7 @@ WHAT = os.environ.get("WHAT", "sys,calls,c").split(",")
 try:
     if "sys" in WHAT:
         cfg(); p, br = proxy()
-        load(max(400, 10 * conns))
+        load(max(400 if not SIZE else 40, 10 * conns))
         time.sleep(0.2)
         st = start(["strace", "-f", "-c", "-p", str(p.pid), "-o", d + "/st"]); time.sleep(0.8)
         load(N); time.sleep(0.2)
@@ -86,7 +92,7 @@ try:
             if q: stop(q)
     if "c" in WHAT and os.path.realpath(binary) == os.path.realpath(REF):
         cfg(f" stats socket {d}/cli level admin\n profiling.tasks on\n"); p, br = proxy()
-        load(max(400, 10 * conns)); time.sleep(0.2)
+        load(max(400 if not SIZE else 40, 10 * conns)); time.sleep(0.2)
         def activity():
             return {l.split(":")[0]: int(l.split(":")[1].split()[0]) for l in cli("show activity").splitlines() if ":" in l and l.split(":")[1].split()[:1] and l.split(":")[1].split()[0].isdigit()}
         cli("set profiling tasks on")
@@ -124,7 +130,9 @@ try:
                     calls[fn, cfn] += int(line[6:].split()[0])
             return calls
         low, high = under(N // 4, "low"), under(N // 4 + N, "high")
-        if os.environ.get("KEEP"): shutil.copy(d + "/cg.high", os.environ["KEEP"])
+        if os.environ.get("KEEP"):
+            shutil.copy(d + "/cg.high", os.environ["KEEP"])
+            shutil.copy(d + "/cg.low", os.environ["KEEP"] + ".low")
         per = {k: (high[k] - low[k]) / N for k in high}
         def total(pattern, group=lambda f: f):
             found = collections.Counter()
