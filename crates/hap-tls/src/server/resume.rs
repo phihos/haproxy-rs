@@ -168,7 +168,9 @@ impl Name {
         let compared = compared.and_then(|n| std::str::from_utf8(n).ok());
         Name {
             compared: compared.map(|n| n.to_ascii_lowercase().into()),
-            sent: sent.filter(|n| n.len() <= usize::from(u8::MAX)).map(Into::into),
+            sent: sent
+                .filter(|n| n.len() <= usize::from(u8::MAX))
+                .map(Into::into),
         }
     }
 }
@@ -662,8 +664,8 @@ mod tests {
         let of = |name: &str| {
             let mut view = view(&sessions, 1);
             view.kept.name = Name::new(
-                (!name.is_empty()).then(|| name.as_bytes()),
-                (!name.is_empty()).then(|| name.as_bytes()),
+                (!name.is_empty()).then_some(name.as_bytes()),
+                (!name.is_empty()).then_some(name.as_bytes()),
             );
             view
         };
@@ -689,7 +691,7 @@ mod tests {
             assert!(third.get(&[3]).is_some());
             assert_eq!(
                 third.kept.found.found().session_name.as_deref(),
-                (!name.is_empty()).then(|| name.as_bytes())
+                (!name.is_empty()).then_some(name.as_bytes())
             );
         }
         // What does not read as a session is not taken up.
@@ -709,9 +711,7 @@ mod tests {
             lifetime: 60,
             allowed: Arc::new(|| true),
         };
-        let ticket = tickets(1, &keys)
-            .encrypt(&session("", 1))
-            .expect("ticket");
+        let ticket = tickets(1, &keys).encrypt(&session("", 1)).expect("ticket");
         assert_eq!(tickets(1, &keys).decrypt(&ticket), Some(session("", 1)));
         assert_eq!(tickets(2, &keys).decrypt(&ticket), None);
         let other = Arc::new(TicketKeys::random().expect("keys"));
