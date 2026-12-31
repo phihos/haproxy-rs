@@ -1,5 +1,5 @@
 title = "Latency when many connections send at the same instant"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["ends-told", "smart-accept"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/server/reuse.rs", "crates/hap-proxy/src/stream/transfer/connect.rs"]
