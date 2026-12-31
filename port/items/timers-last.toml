@@ -1,7 +1,7 @@
 title = "Timers: the files which still ask tokio, and fewer wakes with many checked servers"
 status = "ready"
 priority = 11
-depends_on = ["timer-rounding", "lua-args-last", "table-insert"]
+depends_on = ["lua-long-work", "timer-rounding", "lua-args-last", "table-insert"]
 touches = ["crates/hap-proxy/src/lua/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime", "crates/haproxy/src/master/"]
 subsystems = []
 upstream = ["src/task.c: wake_expired_tasks()", "src/check.c", "src/clock.c: compute_poll_timeout()"]

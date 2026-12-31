@@ -1,0 +1,18 @@
+title = "Memory of large Lua heaps, and small differences left"
+status = "ready"
+priority = 12
+depends_on = ["lua-long-work"]
+touches = ["crates/hap-lua/", "crates/hap-sample/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/log/needs.rs", "crates/hap-proxy/src/stream/context.rs"]
+subsystems = []
+upstream = ["src/vars.c: vars_dump()", "src/session.c:582", "src/log.c:1114"]
+vtc = []
+details = """
+Left by lua-long-work, whose collector works in steps from 4 MiB on (gc.rs; stress it as its skill section says before handing in).
+1. Memory: after repeated `stktable:dump()` of 500k entries RSS levels off at 783 MB (576 before the steps, 351 in C); on a script which keeps a million small tables and makes garbage the peak is 404 to 427 MB (353 before, 261 in C). First split it: bytes per small table, string, closure and thread against C (`Table`, `Value`, arenas with their marks and free lists, `Arc` of strings), what a cycle lets the heap grow by (`WORK`/`STEP`, the threshold after a sweep), what glibc keeps. Then take the largest part. A state at rest and one per thread (`lua-load-per-thread`) count more than the extreme: measure `nbthread 8` with an empty and with a usual script, C and ours.
+   Pauses stay as they are: p99 of light requests beside that script 7.6 ms, longest 15 (C 118 and 157).
+2. `collectgarbage("setpause")`, `setstepmul`, `incremental`, `generational` return the defaults instead of what was last set.
+3. `dump_all_vars`: the order follows a `HashMap` with random keys and changes from run to run; C's is stable (vars.c: by hash, in its cebtree). The same for every other list of variables a CLI command, trace or fetch prints.
+4. `fs_debug_str(24)`: `conn.flg` lacks `CO_FL_XPRT_TRACKED` (0x80000000), set where the frontend's log format needs the transport (session.c:582, log.c:1114).
+5. `dst_conn` 2 against 1 and `txn_id32` in `fetch_calls.py`: is it when a connection is counted out? Seeds 135790 and 369258.
+Limits as in lua-calls: no row of speed.py more than 2% above what it was in instructions, no `unsafe`.
+"""

@@ -211,3 +211,5 @@ An idle connection is 1.6 to 1.7 kB (C 1.3) with 500, 2000 and 8000 of them; the
 31 December, `lua-args-last` (instructions a call, C, before, after): `c:add` 2083, 3866, 3348; `req_hdr` 2588, 4675, 4137; `get_var` 1579, 2632, 2452; add and delete a header 5403, 6902, 6172. About 400 of each are the interpreter's own call, twice liblua's.
 
 31 December, `smart-accept`: `bind` lines of HTTP frontends no longer acknowledge each packet at once, and a request whose body is still to come has it acknowledged at once. A client with Nagle's algorithm which writes head and body apart waited 44 ms for each request behind our proxy and waits 0.1 ms now, as with C.
+
+31 December, `lua-long-work`: heaps of Lua above 4 MiB are collected in steps. Light requests beside a script which keeps a million tables and makes garbage, one thread: p99 80 ms before, 7.6 now, 118 in C; the longest 102, 15 and 157. The price is memory: 783 MB instead of 576 after repeated dumps of 500k entries (C 351), see `lua-memory`.
