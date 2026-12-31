@@ -714,6 +714,7 @@ impl Conn {
     }
 
     /// Makes room for `length` bytes about to be added to the output.
+    #[inline]
     fn reserve(&mut self, length: usize) {
         // Room at once for what several streams are about to say, instead of growing by doubling. Not past what
         // an idle connection keeps. A large output is one which was written before (see [`retire`]):

@@ -267,6 +267,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     }
 
     /// Notes what a read of at most `room` bytes has brought, `rest` having waited.
+    #[inline]
     fn note_read(
         &mut self,
         read: io::Result<usize>,
