@@ -1587,3 +1587,9 @@ the unchanged one.
 `scripts/first_retry.py HAPROXY` says which uploads go again under `retry-on`, which must not change with it (what is read
 on while connecting comes behind the choice to keep a copy). `scripts/down_sends.py HAPROXY` gives the sends of chunked
 responses: what is left of a chunk which came with the head goes by itself.
+
+## An integration test of `crates/haproxy` which fails now and then
+
+`scripts/repeat_bin.py 400 12 <test binary>` runs it many times side by side. Such a test takes its addresses and limits
+from `tests/common`. A client which is reset although its proxy logged nothing reached a listening socket of the test
+itself, which a child of another test's `spawn` held until its `exec()`: `common` holds one lock over both.

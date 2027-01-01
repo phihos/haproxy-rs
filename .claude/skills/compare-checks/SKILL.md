@@ -80,6 +80,16 @@ service (`agent_server.py`). `scripts/beside.py` gives the latency of requests b
 did nothing: with 100 servers every 100 ms the reference has one batch an interval, ours three, plus about a dozen
 empty returns a second where tokio's wheel hands a timer down a level.
 
+While a thread serves clients, its checks start one at a time and it looks at its sockets after every 16
+(`checks/pace.rs`): with tokio alone, a request which arrives while a batch is queued waits for all of it (p99 2 to
+4 ms beside 1000 servers at 100 ms, 0.3 to 0.5 ms paced, C 2 ms; 8 to 64 starts a look differ little). Pacing
+without clients was tried and left out: the ends of a batch spread over its length, so do the next due times, and an
+idle thread wakes 2 to 3 times as often, for the same CPU.
+
+Any `strace` of a busy proxy (`wake.py`'s `epoll_wait` column, `waits.py`) makes a `connect` some ten times slower
+and so changes the batches which it counts: judge a change of scheduling by the CPU and context switches which
+`wake.py` reads from `/proc`, and by `beside.py`.
+
 ## How C reads a check's connection, and how it ends
 
 One `recv` where it comes back short; an end which the poller has reported by then is taken without another
