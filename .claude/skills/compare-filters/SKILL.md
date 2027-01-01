@@ -242,6 +242,21 @@ with `flags = filter.FLT_CFG_FL_HTX`, and `http-request return` calls no payload
 Callgrind counts a `rep stosb` per byte, so a large `memset` in its figures is no time: take CPU times too.
 
 
+## What a large body costs
+
+`cost.py` with `SIZE=1048576` gives instructions, which are a small part of it: take CPU, system calls and wake-ups from
+`saturate.py` of compare-http-exchanges (`SIZE=1048576 N=3000 CONNS=1,8 PERF=1 FILTERS="filter x ...;;http-response ..."`),
+and see with `RECORD=DIR` where the CPU goes (`perf report -F period,dso,sym -s dso,sym`, per request, filtered beside
+unfiltered). What the small requests beside it wait, `h1mixed.py` with the same `FILTERS=` (`HZ=gzip` for compression).
+
+A turn of the others costs an `epoll_wait`. The reads take their own (`Reader::fill`), so a loop needs one of its own only
+where it can go on without reading: ask `Chain::idle_behind_write` before a turn for what a write has made room for.
+
+`download_sums.py BINARY` checks 1 MB responses through each built-in filter by their checksums.
+
+`h2_filters` of `cases.sh` goes by the clock: `compressed-pieces`, `tunnel-data`, `lua-two` and `lua-wait` differ in one run
+and not in the next, in builds alike.
+
 ## A body which turns out bad
 
 - Which read of C meets a fault decides what happens to it. Send head, chunk and fault in one write and vary the chunk
