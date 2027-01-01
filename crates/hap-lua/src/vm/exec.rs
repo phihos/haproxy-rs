@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use super::call::{Action, Step, Stepped};
 use super::ops::{self, Source};
-use super::thread::{Frame, FrameKind, HEADROOM, LuaFrame, Then, ThreadState};
+use super::thread::{Frame, FrameKind, HEADROOM, HostFrame, LuaFrame, Then, ThreadState};
 use super::{Event, Hook, HostFn, Lua, Resume, hooks};
+use crate::api::Host;
 use crate::bytecode::{ArithOp, Op, Proto, Rk};
 use crate::error::LuaError;
 use crate::heap::{Function, Upvalue};
 use crate::number::float_to_int;
 use crate::table::Table;
-use crate::value::{TableRef, UpvalRef, Value, copy_slot};
+use crate::value::{FuncRef, TableRef, UpvalRef, Value, copy_slot};
 
 /// The prototypes a run of the loop has at hand. Calls go back and forth
 /// between a few functions, and counting the holders of one at each of them
@@ -546,13 +547,25 @@ impl Lua {
         func: usize,
         then: Then,
         c_call: bool,
+        host: &mut Option<&mut dyn Host>,
     ) -> Result<Option<Step>, LuaError> {
-        if !c_call && self.call_leaf(func, then) {
-            return Ok(None);
+        if !c_call {
+            if self.call_leaf(func, then) {
+                return Ok(None);
+            }
+            if let Then::Results { wanted } = then
+                && let Some((function, f)) = self.plain_host(func)
+            {
+                return self.call_host(func, wanted, function, &f, host);
+            }
         }
         let depth = self.thread.frames.len();
         let returned = match self.call_at(func, then, c_call)? {
             Step::Act(Action::Return(n)) => n,
+            Step::Act(action) => match self.answer(action, host)? {
+                Action::Return(n) => n,
+                other => return Ok(Some(Step::Act(other))),
+            },
             other => return Ok(Some(other)),
         };
         self.heap.check_limit();
@@ -563,6 +576,113 @@ impl Lua {
             }
             other => Some(other),
         })
+    }
+
+    /// The host function in slot `func`, if calling it from an instruction needs nothing that
+    /// [`Lua::call_frame`] does besides making its frame: no hook wants to be told and nothing has to grow.
+    #[inline]
+    fn plain_host(&self, func: usize) -> Option<(FuncRef, HostFn)> {
+        let thread = &self.thread;
+        if thread.script.is_some()
+            || thread.frames.len() >= thread.frame_room
+            || thread.top + HEADROOM > thread.stack.len()
+        {
+            return None;
+        }
+        let Value::Function(function) = thread.stack[func] else {
+            return None;
+        };
+        match self.function(function) {
+            Some(Function::Host { f, .. }) => Some((function, f.clone())),
+            _ => None,
+        }
+    }
+
+    /// [`Lua::call_and_go_on`] for such a function: what [`Lua::call_frame`] and [`Lua::finish`] do, and
+    /// nothing else.
+    #[inline]
+    fn call_host(
+        &mut self,
+        func: usize,
+        wanted: Option<usize>,
+        function: FuncRef,
+        f: &HostFn,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Result<Option<Step>, LuaError> {
+        // Such a frame counts for nothing that `push_frame` keeps.
+        self.thread.frames.push(Frame {
+            kind: FrameKind::Host(HostFrame {
+                function,
+                base: func + 1,
+                continuation: None,
+                protect: None,
+            }),
+            ret: func,
+            then: Then::Results { wanted },
+            tail: false,
+            c_call: false,
+            no_yield: false,
+        });
+        let depth = self.thread.frames.len();
+        let n = match f.call(self)? {
+            Action::Return(n) => n,
+            action => match self.answer(action, host)? {
+                Action::Return(n) => n,
+                other => return Ok(Some(Step::Act(other))),
+            },
+        };
+        self.heap.check_limit();
+        // A script's hook which the function has set is told of the return, and whatever else it has done
+        // to the frames is looked at the general way.
+        if self.thread.script.is_none() && self.thread.frames.len() == depth {
+            let n = n.min(self.thread.top);
+            self.returned();
+            let first = self.thread.top - n;
+            if let [.., caller, _] = self.thread.frames.as_slice()
+                && let FrameKind::Lua(caller) = &caller.kind
+            {
+                let (top, count) = (caller.top, wanted.unwrap_or(n));
+                self.thread.frames.pop();
+                match n {
+                    1 => copy_slot(&mut self.thread.stack, first, func),
+                    _ => self.thread.stack.copy_within(first..first + n, func),
+                }
+                if count > n {
+                    self.reserve_stack(func + count)?;
+                    self.thread.stack[func + n..func + count].fill(Value::Nil);
+                }
+                self.thread.top = if wanted.is_some() { top } else { func + count };
+                self.pinned.clear();
+                return Ok(None);
+            }
+        }
+        let depth = depth - 1;
+        Ok(match self.finish(n)? {
+            Step::Run if self.thread.frames.len() == depth => {
+                self.pinned.clear();
+                None
+            }
+            other => Some(other),
+        })
+    }
+
+    /// What a function which needs the host's data does with it, without a trip over the run loop, which
+    /// would leave the instruction loop and come back for each call.
+    #[inline]
+    fn answer(
+        &mut self,
+        action: Action,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Result<Action, LuaError> {
+        let Some(host) = host.as_deref_mut() else {
+            return Ok(action);
+        };
+        match action {
+            Action::Hosted(call) => call(self, host),
+            Action::Keyword(call) => call.run(self, host),
+            Action::Host(call) => call(self, host),
+            other => Ok(other),
+        }
     }
 
     /// Calls the function in slot `func` without a frame, if it has a [`Leaf`](super::Leaf) which takes these
@@ -658,7 +778,11 @@ impl Lua {
     }
 
     /// Runs instructions of the top frame until something else has to happen.
-    pub(super) fn execute(&mut self, protos: &mut Protos) -> Stepped {
+    pub(super) fn execute(
+        &mut self,
+        protos: &mut Protos,
+        mut host: Option<&mut dyn Host>,
+    ) -> Stepped {
         // Calls of Lua functions and returns to them go round here: leaving for
         // `run` and coming back costs more than the call itself.
         'frame: loop {
@@ -982,7 +1106,7 @@ impl Lua {
                             continue 'frame;
                         }
                         let then = Then::Results { wanted };
-                        match self.call_and_go_on(reg(a), then, false)? {
+                        match self.call_and_go_on(reg(a), then, false, &mut host)? {
                             None => {}
                             Some(Step::Run) => {
                                 self.heap.check_limit();
@@ -1065,7 +1189,7 @@ impl Lua {
                         let then = Then::Results {
                             wanted: Some(c as usize),
                         };
-                        match self.call_and_go_on(at, then, true)? {
+                        match self.call_and_go_on(at, then, true, &mut host)? {
                             None => {}
                             Some(Step::Run) => {
                                 self.heap.check_limit();

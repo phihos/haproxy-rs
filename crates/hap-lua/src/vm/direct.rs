@@ -45,7 +45,7 @@ impl Lua {
         let at = self.thread.frames.len() - 1;
         self.heap.check_limit();
         self.directs += 1;
-        let step = self.execute(protos);
+        let step = self.execute(protos, None);
         self.directs -= 1;
         if let Ok(Step::Back) = step {
             // As before a continuation runs.

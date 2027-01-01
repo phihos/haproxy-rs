@@ -762,6 +762,7 @@ impl Lua {
             return;
         }
         heap.cycle = Cycle::default();
+        heap.cut();
         // What stays, and what was allocated while the sweep went on.
         heap.total = (at.live + heap.total)
             .saturating_sub(at.base)

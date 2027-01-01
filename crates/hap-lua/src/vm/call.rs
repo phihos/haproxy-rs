@@ -344,7 +344,7 @@ impl Lua {
             self.heap.check_limit();
             step = match step {
                 // No function which `call_direct` runs is left to the loop.
-                Ok(Step::Run | Step::Back) => self.execute(&mut protos),
+                Ok(Step::Run | Step::Back) => self.execute(&mut protos, Some(&mut *host)),
                 Ok(Step::Act(Action::Host(call))) => call(self, host).map(Step::Act),
                 Ok(Step::Act(Action::Hosted(call))) => call(self, host).map(Step::Act),
                 Ok(Step::Act(Action::Keyword(call))) => call.run(self, host).map(Step::Act),

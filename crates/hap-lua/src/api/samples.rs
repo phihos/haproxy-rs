@@ -79,15 +79,19 @@ pub(super) fn push_arg(lua: &mut Lua, arg: &Arg) -> Result<Value, LuaError> {
 
 /// The values from position `first` on, as arguments (`hlua_lua2arg`).
 fn given(lua: &Lua, first: usize) -> Vec<Arg> {
-    (first..=lua.top())
-        .take(MAX_ARGS)
-        .map(|at| match lua.arg(at) {
+    let count = (lua.top() + 1).saturating_sub(first).min(MAX_ARGS);
+    // One allocation of the right size: collecting an iterator which does not
+    // say its length costs more than most converters.
+    let mut args = Vec::with_capacity(count);
+    for at in first..first + count {
+        args.push(match lua.arg(at) {
             Value::Int(i) => Arg::Sint(i),
             Value::Float(f) => Arg::Sint(crate::number::float_to_int(f).unwrap_or(0)),
             value @ Value::Str(_) => Arg::Str(lua.bytes(value).unwrap_or_default().to_vec()),
             _ => Arg::Sint(0),
-        })
-        .collect()
+        });
+    }
+    args
 }
 
 /// What argument 1 has to be, and what it says.
