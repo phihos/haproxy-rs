@@ -1,0 +1,11 @@
+title = "Window updates which stay behind on a connection to an HTTP/2 server"
+status = "ready"
+priority = 1
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/backend/task.rs", "crates/haproxy/tests/h2_server_bulk.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_io_cb(), h2_send()"]
+vtc = []
+details = """
+Found by stream-records, 1 January: 20 clients with 1 MB each from an HTTP/2 server with `http-reuse always` lost up to 918 of 1000 requests to `timeout server` since bulk-turns-rest; before it none.
+"""
