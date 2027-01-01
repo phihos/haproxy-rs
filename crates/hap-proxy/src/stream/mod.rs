@@ -860,6 +860,9 @@ impl<'a> Stream<'a> {
                 use crate::stream::client::Request as _;
                 client.split().0.complete()
             };
+            if matches!(outcome, Outcome::Close) && request_complete {
+                read_behind_body(&mut client.split().0).await;
+            }
             ends::conclude(&mut me, request_complete, closes);
             if !me.unlogged {
                 log::stream_ended(&mut me);
@@ -889,6 +892,20 @@ impl<'a> Stream<'a> {
             })
             .await
         }
+    }
+}
+
+/// C's multiplexer reads the connection again once it has taken the end of a body, whether or
+/// not the connection is to be kept: what a client has sent behind it then does not turn the
+/// close into a reset. One look, without waiting.
+async fn read_behind_body(request: &mut impl crate::stream::client::Request) {
+    if request.body_size() == 0 {
+        return;
+    }
+    tokio::select! {
+        biased;
+        () = request.gone(None) => {}
+        () = std::future::ready(()) => {}
     }
 }
 
