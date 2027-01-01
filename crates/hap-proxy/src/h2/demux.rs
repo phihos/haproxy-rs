@@ -122,6 +122,8 @@ pub struct Demux {
     /// How much of the frame and of its stream there was when it was last
     /// counted.
     counted: Option<(usize, usize)>,
+    /// Which run this is: what one brought has not been taken by anybody.
+    runs: u64,
 }
 
 enum Step {
@@ -166,6 +168,7 @@ impl Demux {
             return;
         }
         self.held_up = false;
+        self.runs += 1;
         conn.untold = None;
         // C: h2_process runs the demultiplexer only with something to take.
         let looks = !self.buffer.is_empty();
@@ -624,7 +627,7 @@ impl Demux {
             }
             frame_type::HEADERS => self.headers(conn, parsing, at, current, events),
             frame_type::DATA => {
-                let step = self.data(conn, at, current);
+                let step = self.data(conn, parsing, at, current);
                 if conn.traced() {
                     conn.trace(&h2t::OUT_TRANSFER, Some(sid));
                     conn.trace(&h2t::OUT_DATA, Some(sid));
@@ -830,7 +833,13 @@ impl Demux {
         Ok(())
     }
 
-    fn data(&mut self, conn: &mut Conn, at: &mut usize, current: Current) -> Step {
+    fn data(
+        &mut self,
+        conn: &mut Conn,
+        parsing: &Parsing,
+        at: &mut usize,
+        current: Current,
+    ) -> Step {
         let back = conn.config.back;
         let sid = current.sid;
         let length = current.left - current.pad.min(current.left);
@@ -904,6 +913,7 @@ impl Demux {
             stream.body_len = stream.body_len.saturating_sub(length as u64);
             if length != 0 {
                 stream.rx.length += length;
+                stream.data_read = self.runs;
                 conn.held += length;
                 // Small pieces are joined, so that what is held costs what it
                 // is long.
@@ -922,6 +932,17 @@ impl Demux {
             });
             // A response cut short never ends its message.
             if !(back && short) {
+                if !back
+                    && length == 0
+                    && !short
+                    && let Some(s) = conn.streams.get_mut(&sid)
+                {
+                    // C moves what has arrived into the request's buffer
+                    // whenever the stream has had a turn.
+                    let room = parsing.capacity.saturating_sub(parsing.max_rewrite);
+                    let taken = s.rx.data.is_empty() || s.data_read != self.runs;
+                    s.bare_end = s.started && !s.flags.tunnel && taken && s.rx.length < room;
+                }
                 conn.end_received(sid);
             }
             if short {
@@ -1317,6 +1338,8 @@ impl Demux {
             unparsed: false,
             overtaken: false,
             left_over: false,
+            bare_end: false,
+            data_read: 0,
             gone: false,
             errored: false,
             malformed,

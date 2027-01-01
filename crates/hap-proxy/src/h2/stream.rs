@@ -417,10 +417,6 @@ impl H2Request<'_> {
 }
 
 impl Request for H2Request<'_> {
-    fn counts_bare_end(&self) -> bool {
-        true
-    }
-
     async fn receive(
         &mut self,
         message: &mut Message,
@@ -575,8 +571,12 @@ impl Request for H2Request<'_> {
     fn early(&self) -> usize {
         let conn = self.link.borrow();
         match conn.streams.get(&self.sid) {
-            Some(stream) if *self.complete && !*self.tunnel => {
-                stream.rx.data.iter().map(Vec::len).sum()
+            Some(stream) if !*self.tunnel => {
+                let waiting: usize = match *self.complete {
+                    true => stream.rx.data.iter().map(Vec::len).sum(),
+                    false => 0,
+                };
+                waiting + usize::from(stream.bare_end)
             }
             _ => 0,
         }

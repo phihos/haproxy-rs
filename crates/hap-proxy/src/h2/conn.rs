@@ -314,6 +314,12 @@ pub struct H2s {
     pub gone: bool,
     /// The connection failed while the stream was still open (`SE_FL_ERROR`).
     pub errored: bool,
+    /// Its end came by itself after all the rest had been taken, which in C
+    /// adds a block of one byte to the message (`htx_set_eom`).
+    pub bare_end: bool,
+    /// The read of the connection ([`super::demux::Demux::run`]) which
+    /// brought the last of its data.
+    pub data_read: u64,
     /// A DATA frame of it has been taken, an empty one too.
     pub data_framed: bool,
     /// Its trailers could not be taken: the message is a bad one.
