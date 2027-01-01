@@ -866,7 +866,7 @@ impl ReadTurn {
         self.fresh = self.full || self.held >= size;
         // C reads one buffer for each connection between two looks for events,
         // and what more of it the frame asks for: a small exchange waits that often
-        // behind all of them, so beside such ones a turn is two reads here.
+        // behind all of them, so beside such ones a turn ends here behind two buffers.
         if self.held > 2 * size && crate::h1::small_ones_wait() {
             self.extra = 0;
         }
