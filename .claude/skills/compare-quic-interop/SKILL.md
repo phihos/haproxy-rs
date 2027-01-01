@@ -264,6 +264,8 @@ with `CLIENT=`, of the reference, and keeps `show quic full` and the logs of bot
   `code: 1` is the sender's own limit; `code: 0` and `256` are the ordinary ends of `REUSE=never` and of a purge.
 - To learn what share of the failures hangs on one rule of the transport, switch the rule off in a scratch build and
   run all seeds, before reading much code. Never commit that build.
+- The sender keeps both parts of a cut at 8 bytes or more (`Frame::part`). The recorded cases of the streams
+  (`tests/replay.rs`) turn that off (`cuts_anywhere`), as they do `released.off`.
 - `quic_transp_err_internal_error` under this load is the sender giving up after
   `tune.quic.*.cc.max-frame-loss` losses of one frame, in both programs. A C backend does not show
   `quic_ncbuf_gap_limit`: its figure is kept with the proxy's frontend counters.
