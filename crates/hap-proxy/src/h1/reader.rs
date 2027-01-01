@@ -207,8 +207,8 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn hand_out(&mut self, n: usize) -> Vec<u8> {
         let mut out = std::mem::take(&mut self.buffer);
         if n < out.len() {
-            self.buffer = spare::take(spare::Use::Read);
-            self.buffer.extend_from_slice(&out[n..]);
+            // No larger than it is: who takes `out` may keep it for long.
+            self.buffer = out[n..].to_vec();
             out.truncate(n);
             self.taken += n;
         } else {

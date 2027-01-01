@@ -12,7 +12,7 @@ mod tests;
 
 pub use encode::{Exchange, Modes, Passage, Want, WriteError, Writer};
 pub use front::{Front, Refused, Sockets};
-pub(crate) use front::{streams_events, unread};
+pub(crate) use front::{hand_out, streams_events, unread};
 pub(crate) use h1s::H1s;
 pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};

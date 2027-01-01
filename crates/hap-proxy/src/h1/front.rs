@@ -329,6 +329,48 @@ where
     Some(left.saturating_sub(reader.buffer.len() as u64)).filter(|&left| left != 0)
 }
 
+/// Of a read's buffer, this much has to be body for the buffer to go into the message: a smaller
+/// piece is copied, so that what waits holds no more room than it needs.
+fn fills_its_buffer(n: usize, buffer: &Vec<u8>) -> bool {
+    n >= buffer.capacity() - buffer.capacity() / 4 && n >= 4096
+}
+
+/// Puts into `message`, which is empty, what [`Parser::parse`] would: body which has been read,
+/// without looking at it and without copying it. `None` where that has more to do than move bytes,
+/// or where little is there. C: h1_parse_msg_data, which swaps the buffers
+pub(crate) fn hand_out<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut Reader<R>,
+    parser: &mut Parser,
+    message: &mut Message,
+    limit: usize,
+) -> Option<usize> {
+    if !message.is_empty() || message.eom() {
+        return None;
+    }
+    let left = parser.body_left()?;
+    let flags = parser.flags();
+    let n = usize::try_from(left)
+        .map_or(reader.buffer.len(), |left| left.min(reader.buffer.len()))
+        .min(limit.saturating_sub(BLOCK_OVERHEAD))
+        .min(message.free_data());
+    // What follows a chunk's data is framing, which the parser reads in the same call.
+    let whole = if flags.has(MsgFlags::CHNK) {
+        n == reader.buffer.len()
+    } else {
+        flags.has(MsgFlags::CLEN)
+    };
+    if !whole || !fills_its_buffer(n, &reader.buffer) {
+        return None;
+    }
+    let pushed = message.push_owned(reader.hand_out(n), false);
+    debug_assert!(pushed.is_ok(), "there is room");
+    parser.pass_body(n as u64);
+    if parser.is_done() {
+        message.set_eom();
+    }
+    Some(n)
+}
+
 /// Server-sent events are passed on as they come
 /// (`http_process_res_common`).
 pub(crate) fn streams_events(message: &Message) -> bool {
@@ -408,18 +450,20 @@ impl H1Request<'_> {
             return Ok(false);
         }
         let had = (message.used(), message.eom());
+        // What is left of the room the message may fill.
+        let limit = match self.room {
+            Some(room) => room + BLOCK_OVERHEAD,
+            None => (self.limit + message.grown())
+                .saturating_sub(message.used() + self.held.unwrap_or(0)),
+        };
+        if self.reader.trace.is_none()
+            && hand_out(self.reader, self.parser, message, limit).is_some()
+        {
+            return Ok(true);
+        }
         let parsed = self
             .parser
-            // What is left of the room the message may fill.
-            .parse(
-                &mut self.reader.buffer,
-                message,
-                match self.room {
-                    Some(room) => room + BLOCK_OVERHEAD,
-                    None => (self.limit + message.grown())
-                        .saturating_sub(message.used() + self.held.unwrap_or(0)),
-                },
-            )
+            .parse(&mut self.reader.buffer, message, limit)
             .map_err(|error| {
                 // A body which is read again is refused again, and is
                 // recorded once.
@@ -1129,6 +1173,56 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     use super::*;
+
+    /// A body which has been read goes into the message in the buffer it was read into, and what
+    /// comes of it is what the parser would have made.
+    #[test]
+    fn a_read_of_body_goes_into_the_message_as_it_is() {
+        // A length takes part of a read, and the rest stays; a chunk only all of one, as what
+        // may follow its data is for the parser.
+        for (head, limit, n) in [
+            (
+                &b"HTTP/1.1 200 OK\r\ncontent-length: 20000\r\n\r\n"[..],
+                15368,
+                15360,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4e84\r\nhead of the chunk: a hundred bytes of it, which the parser takes with the size line, as it must here..",
+                16108,
+                16000,
+            ),
+        ] {
+            let mut parser = Parser::response(Options::default(), hap_http::method::Method::Get, None);
+            let mut message = Message::new(16384);
+            let mut reader = Reader::new(tokio::io::empty(), 16384);
+            reader.buffer.extend_from_slice(head);
+            let parsed = parser.parse(&mut reader.buffer, &mut message, 16000).unwrap();
+            reader.consume(parsed.consumed);
+            let body: Vec<u8> = (0..16000u32).map(|at| at as u8).collect();
+            let mut message = Message::new(16384);
+            reader.buffer = Vec::with_capacity(16400);
+            reader.buffer.extend_from_slice(&body);
+            let read = reader.buffer.as_ptr();
+            let taken = hand_out(&mut reader, &mut parser, &mut message, limit);
+            assert_eq!(taken, Some(n), "{head:?}");
+            assert_eq!(reader.buffer, body[n..]);
+            let data: Vec<_> = message.blocks().collect();
+            let [hap_http::message::Block::Data(data)] = &data[..] else {
+                panic!("{data:?}");
+            };
+            assert_eq!(data.as_ptr(), read);
+            assert_eq!(data[..], body[..n]);
+            let left = if head.ends_with(b"here..") { 20100 - 102 } else { 20000 };
+            assert_eq!(parser.body_left(), Some((left - n) as u64));
+            // Too little for its buffer: the parser copies it.
+            reader.buffer.truncate(100);
+            let mut message = Message::new(16384);
+            assert_eq!(
+                hand_out(&mut reader, &mut parser, &mut message, limit),
+                None
+            );
+        }
+    }
 
     #[test]
     fn finds_the_last_chunk() {
