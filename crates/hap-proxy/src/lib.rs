@@ -461,6 +461,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         cli_jobs: Mutex::default(),
         purge: Notify::new(),
         new_checks: Mutex::default(),
+        checks_from: tokio::time::Instant::now(),
         check_added: Notify::new(),
         removed_servers: AtomicU32::new(0),
         next_backend: AtomicU32::new(2),

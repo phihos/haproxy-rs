@@ -286,6 +286,10 @@ pub struct Shared {
     pub runtime: Mutex<Option<Box<hap_config::dynamic::Runtime>>>,
     /// The uninterruptible commands under way, each told when it is killed.
     pub cli_jobs: Mutex<Vec<Arc<Notify>>>,
+    /// When the configuration was done with, from which the first checks are
+    /// timed (`now_ms` in C's `start_checks()`). What takes the start longer
+    /// after that, such as a `register_init`, delays none of them.
+    pub(crate) checks_from: tokio::time::Instant,
     /// The servers added at run time whose check tasks are to be started.
     pub new_checks: Mutex<Vec<(usize, usize)>>,
     pub check_added: Notify,

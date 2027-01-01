@@ -631,7 +631,7 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         .filter(|&i| i >= 1000)
         .min()
         .unwrap_or(0);
-    let now = Instant::now();
+    let from = shared.checks_from;
     let threads = u64::from(shared.threads.max(1));
     for (position, &(server, kind)) in servers.iter().enumerate() {
         let position = position as u64;
@@ -646,7 +646,7 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         if most != 0 {
             wait = wait.min(most);
         }
-        let first = now + Duration::from_millis(wait * position / count.max(1));
+        let first = from + Duration::from_millis(wait * position / count.max(1));
         let limit = running.clone();
         let task = task(shared.clone(), server, kind, thread, first, limit, false);
         spawn_local(task);
