@@ -1460,6 +1460,12 @@ saving of instructions counts more than once, and a gap in CPU time is larger th
 `CARGO_INCREMENTAL=1` rebuilds in 4 minutes instead of 13 on a loaded machine and executes some 4% more instructions than one
 without: count both sides with the same kind.
 
+What was looked at and is no cause of system time (item hit-time): C's `sendmsg` of one piece with `MSG_DONTWAIT` and our
+`sendto` on a nonblocking socket take the same bytes, make the same segments (`TCP_INFO` of the client, 1 of each per
+request) and set the same options. A hit's own work which only a filter costs: `icount.py sum OUT N calls
+'filters::'`, about 4.5k instructions for the cache's chain of one filter (C 1k): some six allocations and their frees, and a
+dozen callbacks of some 200 each. `h1mixed.py` takes `SMALL=return` for small requests which the proxy answers itself.
+
 Leave `TMPDIR` alone for VTC runs (`vtc.py`): below a long path, as the scratchpad's, every test fails with `'stats socket' :
 socket path ... too long`.
 
