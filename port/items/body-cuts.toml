@@ -1,22 +1,21 @@
-title = "Bodies cut and held as C does: ask for room, read that much, commit"
-status = "done"
-priority = 3
-depends_on = ["slow-reader-memory", "request-cost-last"]
-touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/transfer/"]
+title = "Where a body is cut: what C keeps free in a buffer, and windows of HTTP/2"
+status = "ready"
+priority = 11
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h2/"]
 subsystems = []
-upstream = ["src/mux_h2.c: h2s_make_data() 7739, h2_snd_buf() 8533, h2_nego_ff() 8755, h2_done_ff() 8902", "src/mux_h1.c: h1_fastfwd() 5739", "src/mux_fcgi.c 2193"]
+upstream = ["src/mux_h2.c", "src/http_ana.c", "include/haproxy/htx.h"]
 vtc = []
 details = """
-C has the producer write into the output buffer of the other side's multiplexer, at most window, frame size and room there. Ours reads ahead, holds it, and cuts it anew: more memory with slow readers, more frames, and cuts a peer can see. Performance is a requirement (rule 5 of docs/ARCHITECTURE.md).
-1. DATA frames, every time (h2frames.py cases_h2_random.py of compare-http-exchanges): SEED=25465000 N=16 case r010, 30,000 bytes: C 14876+14124, ours 4497+16328+8175; SEED=91133000 N=24 case r022: C 16375+7686+5939, ours 16328+4144+9528. `%B` with a closed window 76536 against 81632 (h2/stream.rs send_data, h2/conn.rs, h2/backend/handle.rs send_body, stream/transfer/response.rs, h1/reader.rs).
-   Towards servers: C sends DATA of up to 16375 bytes, ours gets pieces of 15312 from the client side and cuts them to fit (upload-stall, upload-stall-head, upload-big of cases_h2b.py).
-2. FastCGI records 16130+4886 in C, 15137+5879 in ours: fcgi/handle.rs. Always 1016 less (random_cases.py seed 51828000 cases 12, 21: 16177 and 15161), so ours seems to leave maxrewrite free where C does not. Seed 40274000 cases 5 and 9: 15982+18 and 15726+274 in C, 16000 in one record in ours: C fills what the buffer has left behind the parameters.
-3. Slow readers, 3000 of them (`PROXY=1 haterm_memory.py <binary> h1|h2`): C 90 and 127 MB, ours 124 to 131 and 278 to 283 after slow-reader-memory. Answers behind a closed window (40 connections of 100 streams): 78 MB and 201 with 1 kB, 184 and 257 MB with 100 kB.
-   An active connection whose server does not answer: 14.4 kB against 5.0 (`idle_memory.py BIN active`). The future of a request has 8.8 kB: the stream 1.7, `forward` 5.6, in it `send_request` and `receive_response` 1.8 each and 1.5 of locals (stream/transfer/request.rs, response.rs); 1.7 kB are left from accepting, 1 kB is the listener's task. HTTP/3 and the HTTP client hold the stream twice still: use `Stream::run_made`.
-4. What a server sees of the back pressure: how many bytes it can send before it blocks.
-5. CPU of HTTP/2, 1.44 times C's instructions: `BTreeMap<u32, H2s>` moves entries (400 a request), the future of a stream is copied.
-CPU per request and per MB must not rise (icount.py, bulk.py). One direction at a time, each its own commit. Before handing in sample_runtime.py with http1-exchange, http2, http3, fastcgi, spoe, filters.
-Finish this area: no further item is planned for it.
-compare-fastcgi random_cases.py 27686000 case 18 (`option get-values`): a body in one STDIN record of 16000 bytes in C, 11 + 15989 in ours.
-A filtered POST of 60,000 bytes takes 0.19 to 0.23 ms at p50, C 0.10 to 0.11 (2,000 bytes: 0.06 and 0.05): find how many reads, looks of the filters and writes each side makes for it (strace of both), and make as few as C.
+Split from overtaken-rest, 1 January. Run each case on the main of the day first and drop what is gone.
+d. cases_waitbody.py, 9 of 70, C with itself none: least-large-{60000,70000,200000}, res-least-large-{60000,70000} (req.body_len 47877 or 47891 against 47964 or 47974), res-gz-{plain,least,nofail,zero}-70000 (gzip output cut elsewhere).
+g. Bad chunk without fast-forwarding: portions of 15368 against 15277 bytes (maxrewrite); a request chunk of 16000 bytes with the bad size behind it: C sends the server nothing, ours 16006.
+o. timeline.py seed 65071 case 4 (okchunk, option nolinger) differed once: repeat it first. sample_runtime.py seed 65071, http2 r001 and r023, every time.
+p. The size of decompressed chunks towards HTTP/2 servers was not compared.
+q. 70707070 r352, new with C's read sizes: ours opens a connection to the server and sends nothing, C opens none. The first read ends inside a frame's header; C's tasklet reads again before the stream runs (mux_h2.c 5481-5506), ours runs the stream first (h2/mod.rs `ReadTurn::looked_at`). Mind the fairness of large uploads.
+r. 62000001: r159 (C ends the stream with its last DATA, ours with an empty one behind it), r234 (the client shuts with window 0: ours resets streams 1 and 5, C sends their data), r327 (DATA 7990 against 359 and 7631), r418. 70707070 r400: the first chunk to the server is 0x3F7C, 0x3B84 in C, which keeps the room for rewriting (stream/); r070, r479. 91711000 r101 (14547,3367,6043,6043 against 14547,6043,9410), r150 (one DATA of 990 more, flow-blocked and shut).
+s. cases_h2_gone.py, 6 of 104: `bytes_in` 16304, C 16383. cases_h2_services.py `large`: the second DATA 1016, C 1024; `unread-body` one GOAWAY fewer in some runs. The statistics page: 51 DATA frames against 53, and an empty DATA at the end of the CSV.
+q. An upload of an HTTP/2 client with a long path and other streams beside it (cases_h2_random.py, SEED=60417000 N=24, case r007, on every run): the first chunk the server gets is 0x3ABE bytes from C and 0x3EB6 from ours, 1016 fewer. What does C keep free there which ours does not (the head in the buffer, `tune.maxrewrite`)?
+r. An HTTP/2 client uploads in one stream while others run (cases_h2_random.py, SEED=78842000 N=2, case r001, on every run, in builds of days ago too): ours sends the client `WINDOW_UPDATE` 0x4000 on stream 5 and then the one of 0x1540c8, C the second alone. When does C tell of the window of a stream, and what makes ours tell of it twice?
+From h2-last-reset: a response delimited by the close: C puts END_STREAM on its last DATA (`h2s_make_data`), ours sends an empty one behind it: seeds 771001 r056 and 771004 r041 of cases_h2_random.py; both have read the end before they write (stream/transfer/response.rs). The same as r159 above? Chunks to an HTTP/1 server 3ABD,513,E50 in C, 3EB5,11B,E50 in ours (771005 r047), the same as the 1016 bytes above.
 """

@@ -1,0 +1,16 @@
+title = "Requests with a body which a service answers, and the order of answers on one connection"
+status = "ready"
+priority = 11
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/stats-html.c", "src/haterm.c", "src/mux_h2.c"]
+vtc = []
+details = """
+Split from overtaken-rest, 1 January. Run each case on the main of the day first and drop what is gone.
+f. A stats POST over HTTP/2 with `option http-buffer-request` and DATA ending short of content-length: C `400 LR`, ours `303 LR` (cases_timeline_h2_random.py SEED=2 N=100, case 28; stream/service.rs near 600).
+h. close_unread.py: the TLS cases after `post/big tls 20000 with` were not compared.
+t. A service which answers before the body has come: `stats` page, `GET` HTTP/1.1 with content-length and `Connection: keep-alive`, `http-request set-timeout client 700ms`, the body 0.5 s after the head. Both log `LR--` with 500 ms; C then serves the next request of the connection, ours closes it at once (the body, or its rest, not taken as read?). Every run: timeline.py, seed 40417000 case 12 of cases_timeline_random.py as sample_runtime.py calls it (`--seed 40417 --cases 16 --areas http1-exchange`). Try the other services, chunked bodies, bodies in parts and no set-timeout too.
+- Stats POST which stops (88202 case 41): C waits for the end of the body (stats-html.c 1665 to 1698), ours answers at once (`stream/service.rs`).
+From the full measurement of 1 January, 06:10 (`OURS= SEED=83541100 N=8 JOBS=4 h2frames.py cases_haterm_h2_random.py`, case 4, every run, older builds too): haterm over HTTP/2, streams 3 (`Expect: 100-continue`) and 5 arrive together; C answers 5 before the 200 of 3, ours 3 before 5.
+"""

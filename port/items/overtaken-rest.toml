@@ -1,5 +1,6 @@
 title = "Pieces of bodies: where chunks and DATA frames are cut, what is counted, services which answer early"
-status = "ready"
+status = "superseded"
+note = "body-cuts connect-ends service-bodies"
 priority = 11
 depends_on = ["overtaken-requests", "h2-frames"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h2/"]

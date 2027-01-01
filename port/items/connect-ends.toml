@@ -1,0 +1,22 @@
+title = "Ends of CONNECT, and a client which leaves right behind its request"
+status = "ready"
+priority = 11
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/client.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/stream.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c", "src/mux_h1.c", "src/http_ana.c", "src/stream.c"]
+vtc = []
+details = """
+Split from overtaken-rest, 1 January. Run each case on the main of the day first and drop what is gone.
+From h2-client-ends, 1 January (`timeline.py cases_timeline_h2_random.py`, seeds 88202 and 90517; each needs stream/):
+- CONNECT without END_STREAM, client silent in queue or connect (88202 case 54): C `503 cC`, ours `503 sC` (mux_h2.c 2305, 8502 to 8506). `h2/stream.rs` `gone_or_idle` takes CONNECT as whole; changing only that aborts it in `stream/transfer/connect.rs` (`idle.get()`, `connect_failed`).
+- A refused CONNECT ends the server's connection by a reset, C by a FIN (88202 cases 13 and 47, 90517 case 3; http_ana.c 4695, 4743, 4808): `stream/transfer/forward.rs` near 545, `let reset` lacks CONNECT.
+- CONNECT with HEADERS, DATA and trailers in one write: C `400 CD`, ours `400 CH` (stream.c 2057).
+- 90517 case 29: CONNECT with `http-buffer-request`: C `502 SH` at once, ours `504 sH`. Cases 9 and 55 not looked into.
+- HTTP/2: a close right behind the request: C sees it before it connects (`-1 CR`), ours sometimes connects first (`400 CH`).
+- HTTP/1: C stops reading at a full buffer and does not see the close behind it (mux_h1.c 582, 4413 to 4449, `H1C_F_IN_FULL`); ours `h1/front.rs` `gone()`, `gone_or_idle()`, `stream/transfer/connect.rs` 505 to 530. `overtaken_h1.py`: 63 of 336.
+- `h2tls.py h2close:/silent`: C `{fB,m8m5,...}`, ours `{f3,m8m6,...}`.
+- The comment in `stream/client.rs` which says that HTTP/2 counts a bare end is out of date.
+From a sample of 29 December: `timeouts.py` seed 71556000 case r003 differs in four of five runs, on builds before and after cold-code: a request given up at 4 s (`400 0/0/0/-1/4001 cH--`), the client has 291 bytes from C, 278 from ours.
+`timeouts.py` seed 88123000 case r002, every time, is of the same kind: a response cut by `timeout server` at 8.3 s, the client has 77 bytes from C, 79 from ours. Start with it, it is short.
+"""
