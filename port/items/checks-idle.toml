@@ -1,5 +1,5 @@
 title = "CPU of health checks on several threads"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["checks-batches"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/"]
