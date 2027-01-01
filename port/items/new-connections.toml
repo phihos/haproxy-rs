@@ -12,4 +12,5 @@ Left by accept-rest, 1 January (compare-http-exchanges).
 2. Instructions of a connection which is answered and closed (`icount.py retclose`): 26.5k in C, 34.6k in ours, about 25 allocations: `session::http1` 4, `listener::start` 3, `errors::Sources::reply` 3; `VecDeque<Slot>` in hap-http's message/store.rs grows three times.
 3. `[2/1]` in the log at one thread (`reconnect.py`, 2000 rounds, C and ours): HTTP/1 50 and 56%, kept 74 and 77, HTTP/2 62 and 73; runs differ by 10 points.
 4. The pinned `return` p99 at saturation was measured at a load of 18 only, which says nothing: once more on a quiet machine with `thread_waits.py`.
+5. Shipped build of accept-rest, 1 January, load 6 to 13, CPU us a connection, C / base / twin / new: plain 15.7 / 16.8 / 16.8 / 16.6 with one thread and 26.9 / 23.1 / 21.1 / 18.9 with four; five requests 54.6 / 63.1 / 63.0 / 63.3 and 56.4 / 59.4 / 56.8 / 58.3; HTTP/2 with one request 29.8 / 30.9 / 31.0 / 32.0 and 30.0 / 32.9 / 32.7 / 34.7. So HTTP/2 lost about 1 us: what is left of the late registration there? And short kept connections at one thread are the largest gap.
 """
