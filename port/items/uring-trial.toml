@@ -1,5 +1,6 @@
 title = "Trial: sends of the proxy through io_uring with tokio beneath"
-status = "ready"
+status = "superseded"
+note = "send-order"
 priority = 5
 depends_on = ["request-thin", "h1-bulk"]
 touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/"]
