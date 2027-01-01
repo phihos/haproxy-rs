@@ -241,3 +241,17 @@ A check which looks cheap may not filter at all, in both binaries: a Lua filter 
 with `flags = filter.FLT_CFG_FL_HTX`, and `http-request return` calls no payload callback (put a backend behind it).
 Callgrind counts a `rep stosb` per byte, so a large `memset` in its figures is no time: take CPU times too.
 
+
+## A body which turns out bad
+
+- Which read of C meets a fault decides what happens to it. Send head, chunk and fault in one write and vary the chunk
+  around one read of a buffer (15200 to 16400 bytes): below it the fault is met before the analysers (`PR`), within the
+  second read before the server is used, beyond it behind the head. Send the fault in a write of its own as well, and
+  the request on a connection which has served one (`http-reuse always`).
+- C differs from itself at the edges (server `-` or some 15 kB, `PC` or `PH`): run it twice in the same call.
+- `filter trace` without `quiet` prints each payload call with its length. Calls with `len=0` follow the wakes and
+  say nothing here.
+- A FastCGI request which is not there whole ends as a bad request whether its body is one or not: compare the same
+  sizes with a good end too.
+- A scripted server for `proto h2` which only counts does not answer: it cannot serve the request which makes a
+  connection a kept one.
