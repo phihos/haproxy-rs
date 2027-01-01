@@ -2,7 +2,7 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
 (`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
 with SIZE bytes, default 100)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
@@ -84,6 +84,9 @@ def configure(d, mode, fe, be):
         bk = "backend be\n  http-request cache-use c\n  http-response cache-store c\n  server s1 127.0.0.1:%d\ncache c\n  total-max-size 4\n  max-age 600\n" % be
     if mode == "stats":
         fr, bk = fr.replace("  default_backend be\n", "  stats enable\n  stats uri /\n"), ""
+    if mode == "queue":
+        # Give CONNS more than the 8: the others wait in the server's queue.
+        bk = bk.rstrip(" \n") + " maxconn 8\n"
     if mode == "fcgi":
         bk = "backend be\n  use-fcgi-app app\n  server s1 127.0.0.1:%d proto fcgi\nfcgi-app app\n  docroot /srv/www\n" % be
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)

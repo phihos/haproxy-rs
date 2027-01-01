@@ -209,13 +209,11 @@ impl Ticket {
         let end = match grant {
             Some(Grant::Slot { server, passed: n }) => {
                 passed = n;
-                // Owned before anything is awaited: a wait which is dropped
-                // passes it on.
                 let slot = self.slot(server);
                 // A slot and the client's end which come together end the
-                // stream: C looks at the client when the grant has woken it.
+                // stream: C looks at the client when the grant has woken it,
+                // at what the driver has heard of it by then.
                 let left = if woken {
-                    tokio::task::yield_now().await;
                     tokio::select! {
                         biased;
                         idle = abort => Some(if idle { End::Idle } else { End::Gone }),
@@ -677,15 +675,16 @@ impl Stream<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Waker};
+    use std::task::{Context, Poll, Waker};
 
     use super::*;
     use crate::tests::{Proxying, free_port};
 
-    /// A wait which is dropped between the grant and the look at the client,
-    /// as a stream which is ended then is, passes the slot on.
+    /// A wait which is dropped once the slot is given and before it has seen
+    /// it, as a stream which is ended then is, passes the slot on. A client
+    /// which has left by then ends the wait, which passes it on too.
     #[test]
-    fn a_wait_dropped_once_granted_passes_the_slot_on() {
+    fn a_granted_slot_is_passed_on_by_a_wait_which_ends() {
         let proxying = Proxying::start(&format!(
             "defaults\n mode http\n timeout client 5s\n timeout server 5s\n timeout connect 5s\n\
              listen li\n bind 127.0.0.1:{}\n server s1 127.0.0.1:1 maxconn 1\n",
@@ -711,17 +710,22 @@ mod tests {
         state.balancer.take(0);
         let held = Slot::new(shared, 0, 0, (0, 0), &kill);
         let first = join();
-        let mut second = join();
+        let second = join();
+        let mut third = join();
         drop(held);
+        drop(first);
+        assert!(third.granted.try_recv().is_err());
         {
-            let abort = std::pin::pin!(std::future::pending::<bool>());
-            let mut wait = std::pin::pin!(first.wait(None, abort));
+            let abort = std::pin::pin!(std::future::ready(false));
+            let mut wait = std::pin::pin!(second.wait(None, abort));
             let mut context = Context::from_waker(Waker::noop());
-            assert!(wait.as_mut().poll(&mut context).is_pending());
-            assert!(second.granted.try_recv().is_err());
+            let Poll::Ready(waited) = wait.as_mut().poll(&mut context) else {
+                panic!("the slot is there");
+            };
+            assert!(matches!(waited.end, End::Gone));
         }
         assert!(matches!(
-            second.granted.try_recv(),
+            third.granted.try_recv(),
             Ok(Grant::Slot { server: 0, .. })
         ));
         assert_eq!(state.balancer.served(0), 1);

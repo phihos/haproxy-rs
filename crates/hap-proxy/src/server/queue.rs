@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock};
 
 use hap_config::proxy::Server;
 use hap_core::slots::Slots;
+use smallvec::SmallVec;
 use tokio::sync::oneshot;
 
 use crate::runtime::counters::Clock;
@@ -469,7 +470,7 @@ impl Queues {
     /// [`Queues::process`] at `now` milliseconds.
     fn process_at(&mut self, load: &Load, server: usize, group: usize, any: bool, now: i64) -> u32 {
         let groups = self.groups.len();
-        let mut empty = vec![false; groups];
+        let mut empty: SmallVec<[bool; 16]> = SmallVec::from_elem(false, groups);
         let mut left = groups;
         let mut served = 0;
         while left != 0 && load.has_slot(server) {
