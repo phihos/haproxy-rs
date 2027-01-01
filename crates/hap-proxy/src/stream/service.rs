@@ -492,10 +492,27 @@ pub(super) async fn run<C: Client>(
     // Whether C hands the body of what the service says to the client's multiplexer without the stream,
     // once the first buffer has gone (`sc_is_fastfwd_supported`).
     let global = &shared.global;
+    let takes = {
+        let (_, response) = client.split();
+        if response.over_quic() {
+            global.tune.quic_zero_copy_send
+        } else if response.multiplexed() {
+            global.tune.h2_zero_copy_send
+        } else {
+            global.tune.h1_zero_copy_send
+        }
+    };
     let fast_forwards = service.forwards()
         && global.tune.zero_copy_forwarding
         && global.tune.applet_zero_copy
-        && global.tune.h1_zero_copy_send;
+        && takes;
+    // C hands on what its applet writes the third time and later without the stream: the first
+    // attempt finds the second's output still there. Behind a body which ended so, the end of the
+    // response comes by itself, takes a block of one byte of the message and is counted (C:
+    // htx_set_eom). Where the stream could not take all of the first output, C's applet has run
+    // twice by the time any of it leaves.
+    let mut runs = 0u32;
+    let mut bare_end = false;
     // How much goes past the stream at a time: what C's buffer of the client's side takes. A larger
     // one than a stored piece is filled through the stream.
     let passes = (fast_forwards && bufsize <= LARGEST_PASSED).then_some(bufsize);
@@ -569,6 +586,7 @@ pub(super) async fn run<C: Client>(
                     break Some(End::Broken);
                 }
                 step = Some(Step::Wait(None));
+                runs += 1;
                 true
             } else {
                 // C wakes an applet once all of what it wrote has left its buffer.
@@ -589,6 +607,15 @@ pub(super) async fn run<C: Client>(
                     }
                     if now == Step::Done {
                         out.ended = true;
+                        bare_end = fast_forwards
+                            && global.tune.fast_forward
+                            && runs >= 2
+                            && !filters
+                                .as_ref()
+                                .is_some_and(|f| f.filters_data(Direction::Response))
+                            && !io.response.blocks().any(|block| {
+                                matches!(block, Block::Trailer(_) | Block::EndOfTrailers)
+                            });
                         io.response.set_eom();
                         // Those of C's own applets.
                         if service.name().starts_with(b"<") {
@@ -596,6 +623,7 @@ pub(super) async fn run<C: Client>(
                             crate::trace::applet::ended(shared, service.name(), true, how);
                         }
                     }
+                    runs += u32::from(now != Step::Yield);
                     step = Some(now);
                 }
                 let early = !io.input_ended && !request.complete();
@@ -623,6 +651,9 @@ pub(super) async fn run<C: Client>(
                     Err(end) => break Some(end),
                 }
             };
+            if runs == 1 && !out.ended && !io.response.is_empty() {
+                runs += 1;
+            }
             // One look at the clock for all that follows.
             let now = Instant::now();
             if delivered {
@@ -755,6 +786,10 @@ pub(super) async fn run<C: Client>(
     };
     if service.forwards() && !client.split().1.multiplexed() {
         stream.count_applet_forwarding();
+    }
+    if bare_end && end.is_none() {
+        stream.record.bytes_out += 1;
+        stream.sent.res_out += 1;
     }
     drop(service);
     match end {
