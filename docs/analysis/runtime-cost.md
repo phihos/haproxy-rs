@@ -372,3 +372,8 @@ machine, with a frame made and left directly. CPU us a call, C / before / after:
 0.109 / 0.178 / 0.127, the path 0.115 / 0.181 / 0.132, a variable 0.111 / 0.217 / 0.155, adding and deleting a header 0.331 /
 0.444 / 0.321. Cutting the arenas back after a peak (89 to 35 MB after a million tables, liblua 106) was not taken: the full
 collection took 36 ms instead of 16 to 20, in which the thread answers nobody.
+
+**quic-servers-loss, 1 January 2027.** Transfers over HTTP/3 with 5 to 20% of the packets lost, reordered and abandoned
+(`stall_seeds.py` of compare-quic-interop, 32 seeds, 12 s each): the sender now keeps both parts of a cut frame at 8 bytes or
+more, and a part which is sent again counts its losses anew. Failed transfers, ours on both ends: 174 of 5592 before, 80 of 5912
+after, 59 of them in one seed by the script's own time limit on a loaded machine. Without loss none failed before or after.
