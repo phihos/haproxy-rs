@@ -1,0 +1,17 @@
+title = "First piece of an upload, stalled transfers, and who marks small requests"
+status = "ready"
+priority = 7
+depends_on = ["h1-bulk-rest"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/h1/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_recv()"]
+vtc = []
+details = """
+Left by h1-bulk-rest, 1 January (compare-http-exchanges).
+1. Small requests beside bulk wait 20 to 36% longer than in C at the median (`h1mixed.py`: 909 against 669 us beside downloads, 840 against 703 beside uploads, one thread). Two reads a turn are too long and one too dear, so what makes a turn dear? If a turn costs less, take one. Or let the small ones pass: inside, the order may be ours. Also measure HTTP/2 on either side, TLS and `mode tcp` bulk, which share the reader, and with a shipped build.
+2. First piece of an upload of 16000 bytes: C reads 15360 and 696 and sends 16056 at once, ours 15273 and 783; chunked C 16074, ours 15271, 796 and 7; of 40000 bytes C 16289, ours 15273. C reads on into its buffer before the first send (`h1_recv` near 4388 to 4440); ours sends at once what the first read left (`request.rs` `send_request`, `replay.rs` `write_head`). One read which does not wait into `stream.request` before the head is written; check against replay on retries.
+3. Chunked download of 16000 bytes: C sends 15294, 778 and 7, ours 15294 and 785.
+4. 1 MB from a slow origin: ours repeats 13312 after five of 16384, C's sends stay full.
+5. Stalled transfers, kB each of 300 (`stall_memory.py`, one proxy for each kind): download unread, download paused, upload paused, upload unread: C 21.0, 8.2, 6.9, 21.0; ours 23.8, 19.0, 17.4, 37.9.
+6. Clear-text downloads: user time fell with the copy, system time rose as much. Why?
+"""

@@ -23,4 +23,14 @@ t. A service which answers before the body has come: `stats` page, `GET` HTTP/1.
 q. An upload of an HTTP/2 client with a long path and other streams beside it (cases_h2_random.py, SEED=60417000 N=24, case r007, on every run): the first chunk the server gets is 0x3ABE bytes from C and 0x3EB6 from ours, 1016 fewer. What does C keep free there which ours does not (the head in the buffer, `tune.maxrewrite`)?
 r. An HTTP/2 client uploads in one stream while others run (cases_h2_random.py, SEED=78842000 N=2, case r001, on every run, in builds of days ago too): ours sends the client `WINDOW_UPDATE` 0x4000 on stream 5 and then the one of 0x1540c8, C the second alone. When does C tell of the window of a stream, and what makes ours tell of it twice?
 From h2-last-reset: a response delimited by the close: C puts END_STREAM on its last DATA (`h2s_make_data`), ours sends an empty one behind it: seeds 771001 r056 and 771004 r041 of cases_h2_random.py; both have read the end before they write (stream/transfer/response.rs). The same as r159 above? Chunks to an HTTP/1 server 3ABD,513,E50 in C, 3EB5,11B,E50 in ours (771005 r047), the same as the 1016 bytes above.
+From h2-client-ends, 1 January (`timeline.py cases_timeline_h2_random.py`, seeds 88202 and 90517; each needs stream/):
+- CONNECT without END_STREAM, client silent in queue or connect (88202 case 54): C `503 cC`, ours `503 sC` (mux_h2.c 2305, 8502 to 8506). `h2/stream.rs` `gone_or_idle` takes CONNECT as whole; changing only that aborts it in `stream/transfer/connect.rs` (`idle.get()`, `connect_failed`).
+- A refused CONNECT ends the server's connection by a reset, C by a FIN (88202 cases 13 and 47, 90517 case 3; http_ana.c 4695, 4743, 4808): `stream/transfer/forward.rs` near 545, `let reset` lacks CONNECT.
+- CONNECT with HEADERS, DATA and trailers in one write: C `400 CD`, ours `400 CH` (stream.c 2057).
+- Stats POST which stops (88202 case 41): C waits for the end of the body (stats-html.c 1665 to 1698), ours answers at once (`stream/service.rs`).
+- 90517 case 29: CONNECT with `http-buffer-request`: C `502 SH` at once, ours `504 sH`. Cases 9 and 55 not looked into.
+- HTTP/2: a close right behind the request: C sees it before it connects (`-1 CR`), ours sometimes connects first (`400 CH`).
+- HTTP/1: C stops reading at a full buffer and does not see the close behind it (mux_h1.c 582, 4413 to 4449, `H1C_F_IN_FULL`); ours `h1/front.rs` `gone()`, `gone_or_idle()`, `stream/transfer/connect.rs` 505 to 530. `overtaken_h1.py`: 63 of 336.
+- `h2tls.py h2close:/silent`: C `{fB,m8m5,...}`, ours `{f3,m8m6,...}`.
+- The comment in `stream/client.rs` which says that HTTP/2 counts a bare end is out of date.
 """

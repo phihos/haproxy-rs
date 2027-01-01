@@ -1,7 +1,7 @@
 title = "Why a cache hit takes more time than its instructions explain"
 status = "ready"
 priority = 8
-depends_on = ["hit-cost"]
+depends_on = ["hit-cost", "h1-bulk-rest"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/session/"]
 subsystems = []
 upstream = ["src/cache.c: http_cache_io_handler()"]
@@ -12,4 +12,5 @@ Left by hit-cost, 1 January (`SCENARIO=cache saturate.py`, `icount.py BINARY cac
 2. The chain of filters of a stream (`filters/chain.rs`): 4k instructions a hit, 1k in C: making, attaching, ordering, calling, dropping.
 3. Stats page at four threads: 30.5 us in C, 36.0 in ours, with fewer instructions than C. `services/stats/html/mod.rs` asks `getpid` at each page; C keeps the pid (ours would have to read it after the fork).
 4. The order of the headers a Lua service adds differs between C and ours (found beside; sorted in the comparison). Is C's order fixed by anything a user can rely on?
+5. Own answers (hits, `return`, stats) do not say that they are small, so beside bulk transfers they still wait for turns of four reads: `h1::exchange_passed(bytes)` once such an answer is done, and `h1mixed.py` with `http-request return` before and after.
 """
