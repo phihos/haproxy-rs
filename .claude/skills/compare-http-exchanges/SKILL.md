@@ -110,6 +110,14 @@ request which came at once, late, split or on a kept connection (`FD_POLL_IN`), 
 (`ACTIVE_W` of a blocked write, `READY_R` of a full read), which hap-net notes per descriptor. Whether a
 server's first answer had to be waited for is a race with a fast server: C reads it only when its poller says so.
 
+An accepted socket is registered with the runtime when it first has to wait (`hap-net/src/fd.rs`). Two things
+follow from it, and both need a look when the place of a first wait moves. A connection which stays has to be
+registered before its response is written (`register()` as the head is read), or the client which closes and comes
+back is accepted before the end of the old one is seen: `reconnect.py` then says `[2/2]` for most of one thread.
+And a read which does not wait (`left_already`) registers for nothing on a connection nobody has waited on; ask
+`is_unwaited()` first. Who waits at a limit is woken after everything of the ended connection is let go
+(`Slot::end`), else `maxconn 1` shows `src_conn_cur` 2.
+
 `scripts/perfcount.sh BINARY THREADS` counts system calls, context switches and CPU per new connection with
 tracepoints. Do not count this with `strace`: it slows the threads until no two are woken for one connection, and
 both the failed `accept4`s and the sleeps vanish. `perf record -e cpu-clock` (the binary is under
