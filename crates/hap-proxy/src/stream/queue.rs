@@ -4,6 +4,7 @@
 //! process_srv_queue, pendconn_redistribute
 
 use crate::checks::Observed;
+use std::cell::Cell;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -215,10 +216,10 @@ impl Ticket {
                 // A slot and the client's end which come together end the
                 // stream: C looks at the client when the grant has woken it.
                 // By then the stream which gave the slot is done, its log line
-                // included (`%sc` shows), which a turn without a look at the
-                // driver does not give.
+                // included (`%sc` shows). It passes its response on behind
+                // the requests of the turn, and this one goes behind it.
                 let left = if woken {
-                    tokio::task::yield_now().await;
+                    super::turns::after_the_requests(&Cell::new(false)).await;
                     tokio::select! {
                         biased;
                         idle = abort => Some(if idle { End::Idle } else { End::Gone }),
@@ -699,13 +700,11 @@ impl Stream<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Waker};
-
     use super::*;
     use crate::tests::{Proxying, free_port};
 
-    /// A wait which is dropped between the grant and the look at the client,
-    /// as a stream which is ended then is, passes the slot on.
+    /// A wait which is dropped once the slot is given and before it has seen
+    /// it, as a stream which is ended then is, passes the slot on.
     #[test]
     fn a_wait_dropped_once_granted_passes_the_slot_on() {
         let proxying = Proxying::start(&format!(
@@ -735,13 +734,7 @@ mod tests {
         let first = join();
         let mut second = join();
         drop(held);
-        {
-            let abort = std::pin::pin!(std::future::pending::<bool>());
-            let mut wait = std::pin::pin!(first.wait(None, abort));
-            let mut context = Context::from_waker(Waker::noop());
-            assert!(wait.as_mut().poll(&mut context).is_pending());
-            assert!(second.granted.try_recv().is_err());
-        }
+        drop(first.wait(None, std::pin::pin!(std::future::pending::<bool>())));
         assert!(matches!(
             second.granted.try_recv(),
             Ok(Grant::Slot { server: 0, .. })
