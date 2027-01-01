@@ -5,6 +5,7 @@
 //! as a whole, so what stands in one of them must not be moved to another.
 
 use std::io::Write as _;
+use std::sync::OnceLock;
 
 use hap_config::proxy::stats::{Show, StatsPage};
 use hap_config::proxy::{Caps, Proxy};
@@ -169,11 +170,17 @@ impl<'a> Link<'a> {
     }
 }
 
+/// The process's own id, asked for once as C does. No page is made before the last fork.
+fn pid() -> u32 {
+    static PID: OnceLock<u32> = OnceLock::new();
+    *PID.get_or_init(std::process::id)
+}
+
 /// The part about the process, the display options and the message about
 /// what a form did.
 pub(super) fn info(out: &mut Chunk, shared: &Shared, page: &StatsPage, view: &View) {
     let show = page.show;
-    let pid = std::process::id().to_string();
+    let pid = pid().to_string();
     let up = shared.started.elapsed().as_secs();
     let totals = *shared.totals.lock();
     let process = &shared.process;

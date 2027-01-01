@@ -454,7 +454,7 @@ impl Chain {
                     }
                     _ if !http => None,
                     FilterConfig::Fcgi(config) => Some(crate::fcgi::attach_filter(config)),
-                    FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
+                    FilterConfig::Cache(name) => cache::filter(&shared.caches, at, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
                     }
@@ -1226,6 +1226,7 @@ impl Chain {
     /// The cache filter which the rules of `proxy` store with.
     pub fn with_cache(
         &self,
+        shared: &Shared,
         proxy: &[u8],
         cache: &Arc<hap_cache::Cache>,
         f: impl FnOnce(&mut cache::CacheFilter),
@@ -1234,7 +1235,7 @@ impl Chain {
         for filter in &filters {
             let mut filter = filter.borrow_mut();
             if let Some(found) = filter.as_cache()
-                && found.is(proxy, cache)
+                && found.is(proxy, cache, |at| &shared.proxies[at].name)
             {
                 return f(found);
             }

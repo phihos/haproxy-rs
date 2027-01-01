@@ -77,12 +77,12 @@ fn now() -> u32 {
     epoch_seconds() as u32
 }
 
-/// The filter of a proxy which declares the cache `name`, if there is one.
-pub(super) fn filter(caches: &Caches, owner: &[u8], name: &[u8]) -> Option<Box<dyn Filter>> {
+/// The filter of the proxy `owner`, which declares the cache `name`, if there is one.
+pub(super) fn filter(caches: &Caches, owner: usize, name: &[u8]) -> Option<Box<dyn Filter>> {
     let entry = caches.find(name)?;
     Some(Box::new(CacheFilter {
         cache: entry.cache.clone(),
-        owner: owner.to_vec(),
+        owner,
         disabled: false,
         writer: None,
     }))
@@ -92,8 +92,8 @@ pub(super) fn filter(caches: &Caches, owner: &[u8], name: &[u8]) -> Option<Box<d
 /// a rule has begun to store it.
 pub(crate) struct CacheFilter {
     cache: Arc<Cache>,
-    /// The proxy which declares it.
-    owner: Vec<u8>,
+    /// The place of the proxy which declares it.
+    owner: usize,
     /// The response is being compressed by a filter before this one.
     disabled: bool,
     /// The response being stored; dropped unless the whole of it comes.
@@ -174,9 +174,15 @@ impl Filter for CacheFilter {
 }
 
 impl CacheFilter {
-    /// Whether this is the instance for the rules of `proxy` and `cache`.
-    pub(super) fn is(&self, proxy: &[u8], cache: &Arc<Cache>) -> bool {
-        self.owner == proxy && Arc::ptr_eq(&self.cache, cache)
+    /// Whether this is the instance for the rules of `proxy` and `cache`, `name_of` telling the name of
+    /// the proxy at a place.
+    pub(super) fn is<'a>(
+        &self,
+        proxy: &[u8],
+        cache: &Arc<Cache>,
+        name_of: impl Fn(usize) -> &'a [u8],
+    ) -> bool {
+        Arc::ptr_eq(&self.cache, cache) && name_of(self.owner) == proxy
     }
 
     pub(super) fn disabled(&self) -> bool {
@@ -379,7 +385,7 @@ pub(crate) fn store_rule(stream: &mut Stream<'_>, proxy: &[u8], name: &[u8]) {
     let filters = stream.filters.clone();
     let mut disabled = false;
     if let Some(chain) = &filters {
-        chain.with_cache(proxy, cache, |filter| disabled = filter.disabled());
+        chain.with_cache(shared, proxy, cache, |filter| disabled = filter.disabled());
     }
     if disabled {
         return;
@@ -459,7 +465,7 @@ pub(crate) fn store_rule(stream: &mut Stream<'_>, proxy: &[u8], name: &[u8]) {
     // A response cut short by a rule is complete in form only.
     let cut = stream.server_cut;
     if let Some(chain) = filters.filter(|_| !cut) {
-        chain.with_cache(proxy, cache, |filter| filter.store(writer));
+        chain.with_cache(shared, proxy, cache, |filter| filter.store(writer));
     }
 }
 
