@@ -1,5 +1,5 @@
 title = "What our HTTP/3 client has in flight when a stream ends early"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["quic-stalls"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
