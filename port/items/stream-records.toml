@@ -1,0 +1,15 @@
+title = "What a stream costs for each piece of an answer"
+status = "ready"
+priority = 8
+depends_on = ["bulk-turns-rest", "fcgi-many"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/stream.c: process_stream()", "src/stconn.c: sc_conn_recv(), sc_conn_send()", "src/http_ana.c: http_response_forward_body()"]
+vtc = []
+details = """
+Found by fcgi-many, 1 January: 400 requests of 100 kB at once over multiplexed FastCGI connections, CPU us a request by part (`perf record` of shipped builds), ours and C: kernel 72.6 and 70.2, stream and session 27.1 and 8.7, mux 10.6 and 6.6, copies 9.1 and 4.3, allocator 8.8 and 5.4, scheduler and transport 7.5 and 2.1, HTTP parsing 5.6 and 4.2. With 40 requests, not multiplexed, stream and session 13.3 and 7.0. In all 126.8 and 93.8, requests 7540 and 9850 a second.
+The largest part is the two `receive_response` closures of `stream/transfer/response.rs`, then `run_prepared` and `session::requests`. A stream is woken once for a record of 8 kB, 15 times an answer, as in C: so it is what one wake-up costs.
+1. Count the instructions of one wake-up which brings a piece of a body, beside C (`icount.py` with a multiplexed load), and name the largest terms.
+2. HTTP/2 servers take the same path (`Source::H2`): show that it gains as well. HTTP/1 servers showed no gap and must not lose.
+3. Then the smallest change, timed with base, twin and C in ten alternating rounds.
+"""
