@@ -174,6 +174,8 @@ pub struct Conn {
     record: Option<demux::Record>,
     /// The demultiplexer waits for a stream to make room.
     held_up: bool,
+    /// A stream has `refill` set, or had when it left.
+    refilling: bool,
     /// The requests of a stopping proxy have been given up.
     aborted: bool,
     /// What waits to be written was queued for a stream which has gone.
@@ -235,6 +237,7 @@ impl Conn {
             failed_write: false,
             record: None,
             held_up: false,
+            refilling: false,
             aborted: false,
             left_over: false,
             wake: Arc::default(),
@@ -363,12 +366,17 @@ impl Conn {
         self.out.is_empty() && self.writing == 0 && self.unread == 0 && !self.held_up
     }
 
+    /// Both are asked at every turn of the connection's task, so the streams,
+    /// of which there may be many, are only walked when one of them waits.
     fn wants_refill(&self) -> bool {
-        self.streams.values().any(|s| s.refill)
+        self.refilling && self.streams.values().any(|s| s.refill)
     }
 
     /// Tells the streams which wait for their buffers to be filled up again.
     fn refilled(&mut self) {
+        if !std::mem::take(&mut self.refilling) {
+            return;
+        }
         for stream in self.streams.values_mut() {
             if std::mem::take(&mut stream.refill) {
                 stream.news = true;

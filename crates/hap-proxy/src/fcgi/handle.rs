@@ -580,6 +580,7 @@ impl Handle {
                 // read, before the stream looks at it the next time.
                 if held_up && !stream.parser.is_done() {
                     stream.refill = true;
+                    conn.refilling = true;
                     stream.news = false;
                 }
             }
