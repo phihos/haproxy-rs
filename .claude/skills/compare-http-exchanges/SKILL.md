@@ -106,8 +106,9 @@ and `gdb -batch -x x.gdb BINARY`. A `BINARY` which is a shell script around `str
 script's `kill` comes: look with `pgrep -af` afterwards.
 
 `scripts/fdstate.py BINARY` gives what `show sess all` and `show fd` say of each connection's descriptor after a
-request which came at once, late, split or on a kept connection (`FD_POLL_IN`). Ours knows only that bit; a
-blocked write (`0x11`, `0x22` in the low byte) is not noted.
+request which came at once, late, split or on a kept connection (`FD_POLL_IN`), and of transfers nobody reads
+(`ACTIVE_W` of a blocked write, `READY_R` of a full read), which hap-net notes per descriptor. Whether a
+server's first answer had to be waited for is a race with a fast server: C reads it only when its poller says so.
 
 `scripts/perfcount.sh BINARY THREADS` counts system calls, context switches and CPU per new connection with
 tracepoints. Do not count this with `strace`: it slows the threads until no two are woken for one connection, and
@@ -133,7 +134,14 @@ order shows in `%sc` of the one which gave a slot: one server with `maxconn 1` w
 and `log-format "%sc %bq %sq %ST"` beside C.
 
 `scripts/newconn.py ROUNDS NAME=BINARY...` (under `quiet.sh`) gives new connections a second, CPU per connection and
-the p50 and p99 of a light client beside them, in the clear and with TLS.
+the p50 and p99 of a light client beside them, in the clear and with TLS; `KINDS=keep,h2,h2keep` adds connections of
+a few requests and HTTP/2 (`conns.rs`). TLS with and without resumption, one connection at a time:
+`compare-tls-handshakes/scripts/hscost.py C ship twin ec-X25519`.
+
+Where a new connection's cost lies: `strace -f` of four connections made one after another, ours beside C, shows the
+calls in order (counts of `perfcount.sh` hide which is extra; `grep -v SIG` would drop every `send`). In January 2027
+that showed an `epoll_ctl` pair and a turn of the poller which C does not make. Who makes the poller ask: `gdb -batch`
+with `catch syscall epoll_ctl`, `bt 30` on a debug build.
 
 ## Timers
 
