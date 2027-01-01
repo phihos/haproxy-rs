@@ -542,6 +542,7 @@ impl Lua {
     /// which returns at once is finished here, and `None` says to go on with
     /// the caller: leaving the loop and coming back costs more than most of
     /// them.
+    #[inline]
     fn call_and_go_on(
         &mut self,
         func: usize,
@@ -562,10 +563,6 @@ impl Lua {
         let depth = self.thread.frames.len();
         let returned = match self.call_at(func, then, c_call)? {
             Step::Act(Action::Return(n)) => n,
-            Step::Act(action) => match self.answer(action, host)? {
-                Action::Return(n) => n,
-                other => return Ok(Some(Step::Act(other))),
-            },
             other => return Ok(Some(other)),
         };
         self.heap.check_limit();
@@ -600,7 +597,7 @@ impl Lua {
 
     /// [`Lua::call_and_go_on`] for such a function: what [`Lua::call_frame`] and [`Lua::finish`] do, and
     /// nothing else.
-    #[inline]
+    #[inline(never)]
     fn call_host(
         &mut self,
         func: usize,
