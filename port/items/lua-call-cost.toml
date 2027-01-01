@@ -1,0 +1,14 @@
+title = "What one call costs in the Lua interpreter, and memory it keeps after a peak"
+status = "ready"
+priority = 11
+depends_on = ["lua-args-last", "lua-memory"]
+touches = ["crates/hap-lua/"]
+subsystems = []
+upstream = ["liblua5.4: ldo.c luaD_precall(), luaD_poscall(), lvm.c OP_CALL, OP_RETURN, lgc.c, lmem.c"]
+vtc = []
+details = """
+Left by lua-args-last and lua-memory, 31 December (docs/analysis/runtime-cost.md).
+1. A call of a host function costs about 400 instructions in the interpreter itself, twice what liblua needs: `c:add` 3348 (2083 in C), `req_hdr` 4137 (2588), `get_var` 2452 (1579). Name the parts with their counts first (`host_calls.py`, callgrind): the frame, the arguments, the results, the borrow of the state. Calls of Lua functions by Lua functions beside it (`speed.py`).
+2. Memory which grew in a peak is not given back: how much stays after a million small tables are dropped and collected, beside liblua, and can whole blocks be released at the end of a full collection without a pause of its own?
+No figure of `speed.py` may get worse by more than its twin's spread; show the table of all of them before and after. The order of finalizers, the steps of the collector which a script can see (`collectgarbage`) and the limit `tune.lua.maxmem` stay as they are.
+"""
