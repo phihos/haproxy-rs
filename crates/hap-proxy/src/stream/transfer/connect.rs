@@ -37,6 +37,7 @@ use std::time::Duration;
 
 use super::connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
 use super::reply::{Local, answer, refuse};
+use super::failure::refused_unsent;
 use super::request::{arrived, max_rewrite};
 
 /// How `stream` connects to `server` of its backend, from the address
@@ -661,6 +662,15 @@ pub(super) fn connect_failed<'a, C: Client>(
     failure: server::Failure,
 ) -> Rare<'a, Connected> {
     rarely(async move {
+        // The analyser of the request's body sees its fault before the attempt's end.
+        let bad = client.split().0.found_bad();
+        if let Some(status) = bad {
+            let sent = stream.sent.res_out;
+            let outcome = refused_unsent(stream, client, status).await;
+            // The multiplexer answers such a one by itself: the stream has sent nothing.
+            (stream.status, stream.sent.res_out) = (0, sent);
+            return Connected::Ended(outcome);
+        }
         let failure = if failure == server::Failure::Aborted {
             failure
         } else {

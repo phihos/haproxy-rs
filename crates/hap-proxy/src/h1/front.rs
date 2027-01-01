@@ -464,6 +464,10 @@ impl Request for H1Request<'_> {
         true
     }
 
+    fn found_bad(&self) -> Option<u16> {
+        self.refused_body.as_ref().map(|r| r.error.status)
+    }
+
     fn keep_free(&mut self, bytes: usize) {
         let room = self.reader.message_room().saturating_sub(bytes);
         self.limit = self.limit.max(room);

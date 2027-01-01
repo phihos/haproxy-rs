@@ -57,6 +57,14 @@ pub(super) async fn outgoing_request<C: Client>(
     if may_retry {
         take_held(stream, client, filters.as_ref()).await;
     }
+    // A server which is new to the request gets nothing of one whose body has been found bad.
+    // A multiplexer of HTTP/2 has no stream to refuse yet.
+    if new_server
+        && (http1 || for_application)
+        && let Some(status) = client.split().0.found_bad()
+    {
+        return Err(RequestError::Invalid(status));
+    }
     // Only a request which is here as a whole can be sent again.
     let request = (may_retry
         && client.split().0.complete()
@@ -134,7 +142,7 @@ async fn take_held<C: Client>(stream: &mut Stream<'_>, client: &mut C, filters: 
     let mut more = None;
     {
         let (mut request, _) = client.split();
-        if request.complete() {
+        if request.complete() || request.found_bad().is_some() {
             return;
         }
         match filters {
@@ -155,6 +163,7 @@ async fn take_held<C: Client>(stream: &mut Stream<'_>, client: &mut C, filters: 
     }
     if let (Some(filters), Some(more)) = (filters, more)
         && (!more.is_empty() || more.eom())
+        && client.split().0.found_bad().is_none()
     {
         stream.record.bytes_in += log::payload(&more);
         filter_more(stream, filters, more);

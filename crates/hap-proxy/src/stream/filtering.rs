@@ -296,13 +296,17 @@ async fn look_again<C: Client>(
         request.keep_free(0);
         tokio::select! {
             biased;
-            // A fault is met again by whoever waits for the rest.
             _ = request.receive(&mut more, None) => {}
             () = std::future::ready(()) => {}
         }
         if more.used() == had {
             break;
         }
+    }
+    // The filters are not asked about a read with a fault in it (`HTX_FL_PARSING_ERROR`). What
+    // ends the stream for it is the connecting, which comes next.
+    if client.split().0.found_bad().is_some() {
+        return true;
     }
     stream.record.bytes_in += log::payload(&more);
     stream.body_sizes[0] = client.split().0.body_size();

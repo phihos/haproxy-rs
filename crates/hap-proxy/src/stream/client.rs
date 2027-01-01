@@ -58,6 +58,11 @@ pub trait Request {
         }
     }
 
+    /// The status for a body which a read has found to be no body; it is not one from then on.
+    fn found_bad(&self) -> Option<u16> {
+        None
+    }
+
     /// Whether the whole request has been given out.
     fn complete(&self) -> bool;
 
