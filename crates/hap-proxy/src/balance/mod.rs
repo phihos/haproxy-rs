@@ -423,7 +423,12 @@ impl Balancer {
             backup,
             id: server.id,
             before: 0,
-            current: u32::from(matches!(self.algorithm, Algorithm::Sticky)),
+            // `add server` computes the weight (`server_recalc_eweight`):
+            // `sticky` shows it, not the one of the start.
+            current: match self.algorithm {
+                Algorithm::Sticky => server.settings.weight.into(),
+                _ => 0,
+            },
             kept: false,
         });
         match &mut members.lookup {

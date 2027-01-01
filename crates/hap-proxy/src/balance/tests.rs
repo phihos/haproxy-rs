@@ -274,3 +274,12 @@ fn a_sticky_log_backend_sends_when_its_sum_is_nothing() {
     assert_eq!(lb.pick_log(0, None), Some(0));
     assert_eq!(of(&lb, "/"), None);
 }
+
+#[test]
+fn a_server_added_to_sticky_shows_its_own_weight() {
+    let lb = balancer(" balance sticky", &["weight 5"]);
+    assert_eq!(lb.weight(0, 5), 1);
+    let more = backend(" server a 127.0.0.1:1 weight 7");
+    lb.add(&more.servers[0]);
+    assert_eq!(lb.weight(1, 7), 7);
+}

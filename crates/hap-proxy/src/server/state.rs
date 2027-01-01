@@ -711,11 +711,11 @@ pub fn apply(
         state.balancer.reweighed(at, weight);
     } else if before.maint && !after.maint
         || before.drain && !after.drain && !after.maint
-        || before.operational != after.operational && after.operational != Operational::Stopped
+        || before.operational != after.operational && after.operational == Operational::Running
     {
         // Coming up or leaving either recomputes the weight, also of a server
-        // which may still not be chosen. Going down or into them does not:
-        // `balance sticky` then shows the one it started with.
+        // which may still not be chosen. Going down, into them or to `NOLB`
+        // does not: `balance sticky` then shows the one it started with.
         state.balancer.reweighed(at, after.weight);
     }
     let requeued = requeue(proxy, state, at, &before, &after);
