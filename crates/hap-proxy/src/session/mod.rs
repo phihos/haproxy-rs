@@ -923,7 +923,7 @@ fn complete(
     shared: Arc<Shared>,
     session: Box<Session>,
     bind: usize,
-    transport: Transport,
+    mut transport: Transport,
     (opened, handshaken): (Option<crate::quic::qmux::Opened>, bool),
 ) -> Option<Stage> {
     let negotiated = transport
@@ -1003,7 +1003,7 @@ async fn passed_on(
     ))
     .await;
     let next = next?;
-    let transport = next.client;
+    let mut transport = next.client;
     // The connection gets a mux now.
     if next.h2 || next.qmux {
         count_mux(&shared, &session, if next.h2 { 2 } else { 3 });

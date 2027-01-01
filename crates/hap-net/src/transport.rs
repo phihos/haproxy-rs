@@ -769,7 +769,10 @@ impl Transport {
     /// Asks the runtime about the socket now, for a connection which will be waited on. Its events then come in
     /// the order in which they happen: the end of a connection which a client closes is seen before the next
     /// connection of that client, which a registration made at the wait can be too late for.
-    pub fn register(&self) {
+    ///
+    /// Its first write then waits for the poller, by which time HTTP/2 has its answer to go with its settings.
+    pub fn register(&mut self) {
+        self.unwritten = false;
         // A failure shows at the wait.
         let _ = self.io.polled();
     }
