@@ -6,7 +6,7 @@ use crate::h1::spare;
 use crate::h1::{Exchange, Writer};
 use crate::log;
 use crate::stream::Stream;
-use crate::stream::client::{Client, Request};
+use crate::stream::client::{Client, Request, RequestError};
 use hap_config::proxy::connections::RetryOn;
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
@@ -42,11 +42,11 @@ pub(super) async fn outgoing_request<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     for_application: bool,
-    connected: bool,
+    (new_server, http1): (bool, bool),
     replay: &mut Option<Box<Replay>>,
-) -> (Message, u64) {
+) -> Result<(Message, u64), RequestError> {
     if let Some(replay) = replay {
-        return (replay.sent.clone(), 0);
+        return Ok((replay.sent.clone(), 0));
     }
     let shared = stream.shared;
     let filters = stream.filters.clone();
@@ -67,14 +67,15 @@ pub(super) async fn outgoing_request<C: Client>(
     // with the head: C's multiplexer reads it before the stream first sends,
     // and nothing is kept free for rules any more.
     // Behind the look above: it does not count for what can be sent again.
-    if connected
+    if new_server
+        && http1
         && client.drains()
         && filters
             .as_ref()
             .is_none_or(|f| !f.filters_data(Direction::Request))
     {
         let held = log::payload(&stream.request);
-        take_in(&mut client.split().0, &mut stream.request).await;
+        take_in(&mut client.split().0, &mut stream.request).await?;
         stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
         stream.body_sizes[0] = client.split().0.body_size();
     }
@@ -98,7 +99,11 @@ pub(super) async fn outgoing_request<C: Client>(
     // and the application is sent what the whole buffer takes.
     if for_application {
         let held = log::payload(&stream.request);
-        receive_all_arrived(client, &mut stream.request).await;
+        let received = receive_all_arrived(client, &mut stream.request).await;
+        // On a kept connection the head goes first, and a fault is met again behind it.
+        if new_server {
+            received?;
+        }
         stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
         stream.body_sizes[0] = client.split().0.body_size();
     }
@@ -118,7 +123,7 @@ pub(super) async fn outgoing_request<C: Client>(
             written: None,
         }));
     }
-    (sent, announced)
+    Ok((sent, announced))
 }
 
 /// Adds to the stream's request what has been read of its body while it waited for its server,

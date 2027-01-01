@@ -92,6 +92,9 @@ impl From<SendError> for ResponseError<'_> {
 #[derive(Debug)]
 enum UploadError {
     Client(RequestError),
+    /// The body is found bad, with this status, while the server which was waited for has
+    /// nothing of the request.
+    Refused(u16),
     /// The server took nothing for `timeout server`.
     ServerStalled,
     /// Writing to the server has failed, with its response through.

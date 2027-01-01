@@ -67,34 +67,42 @@ pub(in crate::stream) async fn drain_request(
 }
 
 /// Takes into `message` what has arrived of the request's body, without
-/// waiting, leaving `rewrite` bytes of it free. A fault in the body is met
-/// again by whoever waits for the rest.
+/// waiting, leaving `rewrite` bytes of it free. An error says that what has arrived is no body.
 pub(super) async fn receive_arrived<C: Client>(
     client: &mut C,
     message: &mut Message,
     rewrite: usize,
-) {
+) -> Result<(), RequestError> {
     let (mut request, _) = client.split();
     if request.complete() {
-        return;
+        return Ok(());
     }
     request.keep_free(rewrite);
     tokio::select! {
         biased;
-        _ = request.receive(message, None) => {}
+        received = request.receive(message, None) => if let Err(RequestError::Invalid(status)) = received {
+            return Err(RequestError::Invalid(status));
+        },
         () = std::future::ready(()) => {}
     }
+    Ok(())
 }
 
 /// Adds to `message` what has arrived of the request's body and there is room for, without
-/// waiting.
-pub(super) async fn take_in(client: &mut impl Request, message: &mut Message) {
+/// waiting. An error says that what has arrived is no body; any other end of the client is met
+/// again by whoever waits for the rest.
+pub(super) async fn take_in(
+    client: &mut impl Request,
+    message: &mut Message,
+) -> Result<(), RequestError> {
     client.keep_free(0);
     while !client.complete() {
         let (had, room, data) = (message.used(), message.free_data(), message.data_len());
         tokio::select! {
             biased;
-            _ = client.receive(message, None) => {}
+            received = client.receive(message, None) => if let Err(RequestError::Invalid(status)) = received {
+                return Err(RequestError::Invalid(status));
+            },
             () = std::future::ready(()) => {}
         }
         // C: a read which fills all there was room for ends the reading, also where it has
@@ -103,6 +111,7 @@ pub(super) async fn take_in(client: &mut impl Request, message: &mut Message) {
             break;
         }
     }
+    Ok(())
 }
 
 /// Takes off `message` the first `passed` bytes of its data, which were forwarded
@@ -136,7 +145,10 @@ fn split_forwarded(message: &mut Message, passed: u64) -> Option<Message> {
 const UNWATCHED_ROUNDS: u32 = 16;
 
 /// Takes in all of the request which has arrived and fits a whole buffer.
-pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
+pub(super) async fn receive_all_arrived<C: Client>(
+    client: &mut C,
+    message: &mut Message,
+) -> Result<(), RequestError> {
     loop {
         let had = message.used();
         let (mut request, _) = client.split();
@@ -145,12 +157,12 @@ pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut
         // the chunk, goes into it.
         let room = message.capacity().saturating_sub(had + APPLICATION_KEEPS);
         if left > room as u64 {
-            return;
+            return Ok(());
         }
         drop(request);
-        receive_arrived(client, message, APPLICATION_KEEPS).await;
+        receive_arrived(client, message, APPLICATION_KEEPS).await?;
         if message.used() == had {
-            return;
+            return Ok(());
         }
     }
 }
@@ -345,7 +357,11 @@ async fn send_multiplexed(
     if let server::handle::Handle::Fcgi(request) = stream
         && (request.waited() || client.all_taken().await)
     {
-        take_in(client, first).await;
+        let waited = request.waited();
+        take_in(client, first).await.map_err(|error| match error {
+            RequestError::Invalid(status) if waited => UploadError::Refused(status),
+            error => error.into(),
+        })?;
     }
     if let server::handle::Handle::Fcgi(request) = stream
         && filtered.is_some()
@@ -622,7 +638,8 @@ async fn forward_body(
                     };
                     let held = filters.held(Direction::Request) + entry;
                     message = Message::new(limit.saturating_sub(held));
-                    take_in(client, &mut message).await;
+                    // A fault is met again by the read which follows.
+                    let _ = take_in(client, &mut message).await;
                     progress
                         .received
                         .set(progress.received.get() + log::payload(&message));

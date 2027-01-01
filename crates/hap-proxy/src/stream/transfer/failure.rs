@@ -298,6 +298,20 @@ async fn request_failed<C: Client>(
     refuse(stream, client, status).await
 }
 
+/// Ends a stream whose request's body is found bad while its server has nothing of it yet, as C
+/// does for one which is still being connected.
+pub(super) fn refused_unsent<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+    status: u16,
+) -> Rare<'a, Outcome> {
+    stream.end(b"PC");
+    stream.front(|c| c.failed_requests += 1);
+    stream.ends.request_refused = true;
+    stream.status = status;
+    refuse(stream, client, status)
+}
+
 /// Whether the request is to be sent again after `error` of its response.
 pub(super) fn sent_again(
     stream: &Stream<'_>,
@@ -387,6 +401,10 @@ pub(super) fn request_stopped<'a, C: Client>(
                 } else {
                     answer(stream, client, Local::Error(status)).await
                 }
+            }
+            Some(Err(UploadError::Refused(status))) => {
+                server.close(stream, true).await;
+                refused_unsent(stream, client, status).await
             }
             Some(Err(UploadError::NotWhole)) => {
                 server.close(stream, true).await;

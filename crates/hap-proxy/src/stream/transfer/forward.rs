@@ -26,8 +26,8 @@ use tokio::io::AsyncWriteExt;
 use super::connect::Upstream;
 use super::drive::both_directions;
 use super::failure::{
-    early_refused, end_of_upload, note_attempt, observe_failure, request_stopped, response_failed,
-    sent_again,
+    early_refused, end_of_upload, note_attempt, observe_failure, refused_unsent, request_stopped,
+    response_failed, sent_again,
 };
 use super::replay::{Replay, Written, outgoing_request, write_head};
 use super::reply::{Local, answer};
@@ -80,14 +80,30 @@ pub(super) fn forward<C: Client>(
         // In a scope of its own: the message has been borrowed, so only the scope's end frees its
         // place in the future.
         let (written, first) = {
-            let (mut message, announced) = outgoing_request(
+            let outgoing = outgoing_request(
                 stream,
                 client,
                 to_application(&server),
-                !reused && matches!(server, Server::H1 { .. }),
+                (!reused, matches!(server, Server::H1 { .. })),
                 replay,
             )
             .await;
+            let (mut message, announced) = match outgoing {
+                Ok(outgoing) => outgoing,
+                Err(error) => {
+                    cold_path();
+                    let RequestError::Invalid(status) = error else {
+                        unreachable!("only a body which is no body is refused here");
+                    };
+                    return Some(
+                        rarely(async move {
+                            server.close(stream, true).await;
+                            refused_unsent(stream, client, status).await
+                        })
+                        .await,
+                    );
+                }
+            };
             let written = match &mut server {
                 Server::H1 { request_writer, .. } => {
                     match replay.as_ref().and_then(|r| r.written.clone()) {
