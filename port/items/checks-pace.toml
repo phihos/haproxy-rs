@@ -1,5 +1,5 @@
 title = "Checks paced only by the clients of their own thread"
-status = "ready"
+status = "active"
 priority = 12
 depends_on = ["checks-idle"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/listener/"]
