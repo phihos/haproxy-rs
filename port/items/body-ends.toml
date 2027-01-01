@@ -1,0 +1,16 @@
+title = "A request's body which turns out bad: filters, HTTP/2 servers, FastCGI counters"
+status = "ready"
+priority = 6
+depends_on = ["h1-bulk-last"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/fcgi/task.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_request_forward_body()", "src/mux_h1.c: h1_process_demux()", "src/flt_trace.c"]
+vtc = []
+details = """
+h1-bulk-last made a body found bad before the head has left end the request as in C for servers of HTTP/1 and FastCGI. The same is to be compared and made equal where
+1. a filter reads the request's data (trace, compression of requests, bandwidth limits, SPOE, Lua): what the server gets, termination state, counters and the filters' calls;
+2. the server speaks HTTP/2 or HTTP/3;
+3. the server is a FastCGI application and the fault comes after the head: C counts `ereq` each time, ours about half the time, and `bin` differs;
+4. `mode tcp`-like ends do not apply; HTTP/2 and HTTP/3 clients have faults of their own (content-length too short or long): compare these on the same servers too.
+Matrix over sizes of the first chunk, kinds of fault, one or two writes, new and kept connections.
+"""
