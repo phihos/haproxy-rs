@@ -8,6 +8,7 @@ HTTP/3 clients (HTTP/3 through the reference as a gateway).
 GLOBAL="tune.disable-zero-copy-forwarding" and the like adds a line to the proxies' `global` section.
 
 Chunk borders are compared too (the raw bytes of an HTTP/1 answer); `age` and `date` are blanked."""
+import atexit, signal
 import hashlib, os, random, re, socket, subprocess, sys, tempfile, threading, time, shutil, resource
 
 resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
@@ -118,6 +119,8 @@ listen g
         open(f"{d}/gate", "w").write(gate)
         self.procs = [subprocess.Popen([binary, "-db", "-f", f"{d}/cfg"], stdout=subprocess.DEVNULL, stderr=open(f"{d}/err", "w")),
                       subprocess.Popen([REF, "-db", "-f", f"{d}/gate"], stdout=subprocess.DEVNULL, stderr=open(f"{d}/gerr", "w"))]
+        for proc in self.procs:  # also when the other side does not start, or a time limit ends the script
+            atexit.register(proc.kill)
         for port in (self.h1, self.h2, self.gate):
             for _ in range(500):
                 try:
@@ -289,6 +292,7 @@ def round_of(rng, number, side, d):
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     seed, rounds = int(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 40
     d = tempfile.mkdtemp(prefix="cache-hits-")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=a", "-keyout", f"{d}/key",
