@@ -61,7 +61,9 @@ elif SCENARIO == "queue":
     SERVERS = f"  server s 127.0.0.1:{SERVER}{H2} maxconn 8\n"
 elif SCENARIO == "cache":
     BACKEND = "  http-request cache-use c\n  http-response cache-store c\n"
-    MORE = "cache c\n  total-max-size 4\n  max-age 600\n"
+    MORE = "cache c\n  total-max-size 64\n  max-object-size 8000000\n  max-age 600\n"
+    # What was timed were hits: they are read back from the proxy and printed.
+    os.environ["GLOBAL"] = os.environ.get("GLOBAL", "") + f";;stats socket {work}/stats"
 elif SCENARIO == "return":
     # The proxy answers by itself; the origin is not asked.
     FRONTEND = f"  http-request return status 200 content-type text/plain file {work}/body\n"
@@ -115,6 +117,15 @@ def perf_stop(q, n):
             float(r[0]) * (1000 if r[2].startswith("task-clock") else 1) / n for r in rows if len(r) > 3 and r[0][:1].isdigit()}
 counted = {}
 res = {(n, c): [] for n in bins for c in CONNS}
+hits = {}
+def count_hits():
+    s = socket.socket(socket.AF_UNIX); s.connect(str(work / "stats")); s.sendall(b"show stat\n"); out = b""
+    while (part := s.recv(65536)):
+        out += part
+    s.close()
+    rows = [l.split(",") for l in out.decode().splitlines()]
+    row = next(r for r in rows if r[:2] == ["b", "BACKEND"])
+    return [int(row[rows[0].index(c)]) for c in ("cache_hits", "cache_lookups")]
 try:
     for i in range(rounds):
         for name in (list(bins) if i % 2 == 0 else list(bins)[::-1]):
@@ -130,6 +141,7 @@ try:
                         w = subprocess.Popen([PERF, "record", "-q", "-e", "cpu-clock", "-F", "20000", *os.environ.get("RECORD_ARGS", "").split(), "-p", str(p.pid), "-o",
                                               f"{os.environ['RECORD']}/{name}-{c}.data"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         time.sleep(0.3)
+                    before = count_hits() if SCENARIO == "cache" else None
                     d = resource.getrusage(resource.RUSAGE_CHILDREN)
                     b = on_cpu(p); z = sleeps(server); own = sleeps(p); u, s = ticks(p); r = load(c, n, log)
                     d2 = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -140,11 +152,16 @@ try:
                         w.send_signal(2); w.wait()
                     counted.setdefault((name, c), []).append(perf_stop(q, n)); own = (sleeps(p) - own) / n
                     t = sorted(int(l.split("\t")[2]) for l in log.read_text().splitlines()); log.unlink()
+                    if before:
+                        h, l = (a - b for a, b in zip(count_hits(), before))
+                        hits[name] = f"{h} of {l} lookups"
                     res[name, c].append((cpu, r, t[len(t) // 2], t[len(t) * 99 // 100], t[len(t) * 999 // 1000], woke, (u2 - u) / n, (s2 - s) / n, own, driver))
             finally:
                 p.kill(); p.wait()
 finally:
     server.kill(); server.wait(); shutil.rmtree(work)
+for name, text in hits.items():
+    print(f"cache {name}: {text} were hits in the last run")
 print(f"load {os.getloadavg()[0]:.1f}, {rounds} rounds, {THREADS} thread(s){', h2 origin' if H2 else ''}{', ' + SCENARIO if SCENARIO else ''}{f', h2 {STREAMS} streams' if STREAMS else ''}; medians")
 print(f"{'conns':>5} {'':6}{'cpu us':>8}{'req/s':>9}{'p50 us':>8}{'p99 us':>8}{'p999 us':>9}{'origin woken':>14}{'user':>7}{'sys':>7}{'proxy slept':>13}{'driver us':>11}")
 if os.environ.get("PERF"):

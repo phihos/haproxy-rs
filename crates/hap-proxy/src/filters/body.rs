@@ -76,6 +76,16 @@ impl Body {
         self.cuts.dedup();
     }
 
+    /// What a filter does to the data between `from` and `to` which only reads it: C's blocks are
+    /// one where it replaced them by what they held (`htx_replace_blk_value`). The same as
+    /// [`Body::splice`] with the data which is there, without moving it.
+    pub fn handed_back(&mut self, from: usize, to: usize) {
+        let to = to.min(self.data.len());
+        if from < to {
+            self.cuts.retain(|&cut| cut <= from || cut > to);
+        }
+    }
+
     /// Replaces the data between `from` and `to`, or puts `insert` behind it if `from` is not inside it.
     pub fn splice(&mut self, from: usize, to: usize, insert: &[u8]) {
         let len = self.data.len();
@@ -323,5 +333,25 @@ mod tests {
         assert_eq!(body.data(0, 100), b"HEllo!?");
         assert_eq!(body.trailers(0, 100).count(), 2);
         assert_eq!(body.trailers(0, 7).count(), 0);
+    }
+
+    #[test]
+    fn reading_leaves_the_blocks_which_replacing_by_the_same_does() {
+        for (from, to) in [(0, 6), (0, 2), (1, 4), (2, 3), (3, 6), (2, 2)] {
+            let mut read = Body::default();
+            let mut replaced = Body::default();
+            for body in [&mut read, &mut replaced] {
+                body.push_data(b"ab".to_vec());
+                body.push_data(b"cd".to_vec());
+                body.push_data(b"ef".to_vec());
+            }
+            read.handed_back(from, to);
+            if from < to {
+                let same = replaced.data(from, to).to_vec();
+                replaced.splice(from, to, &same);
+            }
+            let blocks = |b: &Body| b.blocks(0, 6).map(<[u8]>::to_vec).collect::<Vec<_>>();
+            assert_eq!(blocks(&read), blocks(&replaced), "{from} {to}");
+        }
     }
 }

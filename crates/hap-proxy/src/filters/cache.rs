@@ -17,7 +17,7 @@ use hap_http::message::{
 use hap_http::method::Method;
 use hap_sample::Direction;
 
-use super::{self as filters, Facts, Failed, Filter};
+use super::{self as filters, Body, Facts, Failed, Filter, Window};
 use crate::http_rules::Target;
 use crate::runtime::counters::epoch_seconds;
 use crate::service::{Io, Service, Step};
@@ -122,42 +122,40 @@ impl Filter for CacheFilter {
         direction == Direction::Response && self.writer.is_some()
     }
 
-    fn data(
+    /// The data is stored from where it lies and passes as it is. C: cache_store_http_payload
+    fn payload(
         &mut self,
         direction: Direction,
-        data: Vec<u8>,
-        _flush: bool,
-        _last: bool,
-    ) -> Result<Vec<u8>, Failed> {
+        body: &mut Body,
+        window: Window,
+        _: filters::Cx<'_>,
+    ) -> Result<usize, Failed> {
+        let end = window.end();
+        let data = body.data(window.offset, end);
         if direction == Direction::Response
             && !data.is_empty()
             && let Some(writer) = &mut self.writer
-            && !writer.data(&data)
+            && !writer.data(data)
         {
             self.writer = None;
         }
-        Ok(data)
-    }
-
-    fn finish(&mut self, _: Direction) -> Result<Vec<u8>, Failed> {
-        Ok(Vec::new())
-    }
-
-    fn passed(&mut self, direction: Direction, block: &Block) {
-        if direction != Direction::Response {
-            return;
+        body.handed_back(window.offset, end);
+        if direction == Direction::Response {
+            for block in body.trailers(window.offset, end) {
+                let Some(writer) = &mut self.writer else {
+                    break;
+                };
+                let kept = match block {
+                    Block::Trailer(field) => writer.trailer(&field.name, &field.value),
+                    Block::EndOfTrailers => writer.end_of_trailers(),
+                    _ => true,
+                };
+                if !kept {
+                    self.writer = None;
+                }
+            }
         }
-        let Some(writer) = &mut self.writer else {
-            return;
-        };
-        let kept = match block {
-            Block::Trailer(field) => writer.trailer(&field.name, &field.value),
-            Block::EndOfTrailers => writer.end_of_trailers(),
-            _ => true,
-        };
-        if !kept {
-            self.writer = None;
-        }
+        Ok(end)
     }
 
     fn ended(&mut self, direction: Direction) {

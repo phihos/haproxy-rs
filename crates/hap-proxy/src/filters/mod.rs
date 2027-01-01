@@ -19,7 +19,7 @@ pub(crate) mod trace;
 use std::rc::Rc;
 
 use hap_config::filters::bwlim::{Amount, SetBandwidthLimit};
-use hap_http::message::{Block, Message};
+use hap_http::message::Message;
 use hap_http::method::Method;
 use hap_sample::{Context, Data, Direction, SmpType, opt};
 use tokio::sync::Notify;
@@ -276,40 +276,16 @@ pub(crate) trait Filter {
     }
 
     /// Looks at the window of the body and may change it; the position up to which it passes it on is
-    /// returned. A filter which replaces each piece at once has [`Filter::data`] and [`Filter::finish`]
-    /// called for it here.
+    /// returned. Without this all of it passes as it is.
     fn payload(
         &mut self,
-        direction: Direction,
+        _: Direction,
         body: &mut Body,
         window: Window,
         _cx: Cx<'_>,
     ) -> Result<usize, Failed> {
-        let data_end = body.data_len();
-        let (from, to) = (window.offset.min(data_end), window.end().min(data_end));
-        let mut delta = 0;
-        let mut last = false;
-        if to > from {
-            let taken = body.data(from, to).to_vec();
-            last = body.ended && window.end() == body.len();
-            let given = self.data(direction, taken, true, last)?;
-            delta = given.len() as isize - (to - from) as isize;
-            body.splice(from, to, &given);
-        }
-        let data_end = body.data_len();
-        let end = window.end().saturating_add_signed(delta);
-        if last || end > data_end {
-            let added = self.finish(direction)?;
-            let at = end.min(data_end);
-            body.splice(at, at, &added);
-            delta = added.len() as isize;
-        } else {
-            delta = 0;
-        }
-        for block in body.trailers(window.offset, end.saturating_add_signed(delta)) {
-            self.passed(direction, block);
-        }
-        Ok(end.saturating_add_signed(delta))
+        body.handed_back(window.offset, window.end());
+        Ok(window.end())
     }
 
     /// The same for the bytes of a `mode tcp` stream: the position passed, and by how much the bytes held
@@ -323,27 +299,6 @@ pub(crate) trait Filter {
     ) -> Result<(usize, isize), Failed> {
         Ok((window.end(), 0))
     }
-
-    /// A piece of the body, which the result replaces. `flush` says that no
-    /// more data is at hand, `last` that the message ends with this.
-    fn data(
-        &mut self,
-        _: Direction,
-        data: Vec<u8>,
-        _flush: bool,
-        _last: bool,
-    ) -> Result<Vec<u8>, Failed> {
-        Ok(data)
-    }
-
-    /// The body is over and trailers or nothing follow: what is still to be
-    /// added to it.
-    fn finish(&mut self, _: Direction) -> Result<Vec<u8>, Failed> {
-        Ok(Vec::new())
-    }
-
-    /// A block of the message which is not data has gone past.
-    fn passed(&mut self, _direction: Direction, _block: &Block) {}
 
     /// The last of the message has come to the filter.
     fn ended(&mut self, _direction: Direction) {}
