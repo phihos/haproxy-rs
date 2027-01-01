@@ -35,6 +35,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
 use crate::Owner;
+use crate::h1::spare;
 use crate::h1::split::split;
 use crate::h1::{next_turn, read_lent};
 use crate::log;
@@ -776,6 +777,8 @@ fn serve(
             crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
             return;
         }
+        // The buffer of the reads, which the next connection would else ask for anew.
+        spare::give(spare::Use::Read, std::mem::take(&mut demux.buffer));
         if closed {
             crate::session::behind_what_is_ready().await;
         }
