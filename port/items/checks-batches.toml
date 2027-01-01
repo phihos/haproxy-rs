@@ -1,0 +1,14 @@
+title = "How checks share a thread with requests"
+status = "ready"
+priority = 12
+depends_on = ["checks-rest"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/", "crates/haproxy/tests/"]
+subsystems = []
+upstream = ["src/ev_epoll.c", "include/haproxy/clock.h: compute_poll_timeout()", "src/task.c: process_runnable_tasks()", "src/check.c"]
+vtc = []
+details = """
+Left by checks-rest, 1 January (`beside.py`, `waits.py` of compare-checks).
+1. p99 of light requests beside 1000 servers checked every 100 ms, one thread: 1.4 ms in C, 2.5 to 3.7 in ours on a quiet machine; equal at a load of 10. A request's task probably queues behind a whole batch of checks. Prove it, then let a thread which starts checks look at its sockets after a number of them.
+2. 100 servers every 100 ms: 36 to 41 `epoll_wait` a second in C, 83 to 145 in ours. C's batches merge as it sleeps from the time of the turn before. Only if it costs: CPU 11.6 and 14.4 to 16.3 ms a second.
+3. The tests `upload.rs`, `upload_ends.rs`, `service_rest.rs` and `threads.rs` of crates/haproxy take a port which was free for a proxy: under load another takes or shares it. `leaving.rs` has an address of its own for each proxy and a limit to its wait; do the same there, in one shared helper.
+"""

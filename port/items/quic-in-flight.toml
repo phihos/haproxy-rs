@@ -1,0 +1,12 @@
+title = "What our HTTP/3 client has in flight when a stream ends early"
+status = "ready"
+priority = 5
+depends_on = ["quic-stalls"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/mux_quic.c: qcs_destroy(), qcc_decode_qcs(), qcc_recv(), qcc_recv_stop_sending()", "src/h3.c: h3_rcv_buf()"]
+vtc = []
+details = """
+A connection of ours to an HTTP/3 server, shared by several requests some of which end before their response has been read, behaves differently from one of C's. Measure for both, stream by stream, how much has been received, read and credited at the time of release, when flow control credit is given and how large it is, and when a stream is released; then make ours as C is.
+The case, the settings and what is known are in the coordinator's prompt.
+"""

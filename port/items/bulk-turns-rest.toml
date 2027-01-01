@@ -1,0 +1,18 @@
+title = "Small requests beside tunnels and HTTP/2 servers, and the memory of stalled transfers"
+status = "ready"
+priority = 7
+depends_on = ["bulk-turns"]
+touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/upstream.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_io_cb(), h2_recv()", "src/mux_pt.c", "src/raw_sock.c: raw_sock_to_buf()", "src/ev_epoll.c"]
+vtc = []
+details = """
+Left by bulk-turns, 1 January (`h1mixed.py`, `stall_memory.py` of compare-http-exchanges). Small requests beside 8 transfers of 1 MB, p50 in us, C and ours.
+1. `mode tcp` (`BULK=tcp`): down 3318 and 6467, up 3444 and 4876. Likely our turn of two reads (`Reader::owes_turn`) against one in C; one read cost 15 to 20% more CPU a GB for HTTP/1. `stream/tunnel.rs` never says that a small exchange has passed (`exchange_passed`), so a process with TCP traffic only marks none: nobody has measured small TCP exchanges beside large ones.
+2. Downloads from HTTP/2 servers: 3575 and 6241 (8558 before). `epoll_wait` for 600 transfers with one thread: 6453 in C, 942 in ours.
+3. Stalled HTTP/1 transfers, kB each: paused 5.5 and 10.2, upload paused 5.7 and 11.7, upload unread 21.3 and 36.4. The box of `serve_request` is 4720 bytes, all alive at the wait: `Stream` 1456, the future of `forward` 2784. An unread upload also holds the piece of 16 kB (`lend_request`).
+4. Stalled HTTP/2 clients: 53.6 and 69.9 kB a connection with the window shut, 68.0 and 82.8 unread. Each stream holds the server's read buffer (16448), the kept rest (`h2::stream::keep_rest`, 16257) and its future (5720 in a debug build). How many bytes of the read buffer are in use there?
+5. 1 MB sent at once by a server: C sends full pieces of 16384, ours a few short ones. `down_sends.py`, `two 16000 16000`: C 15275, 778, 15550, 458, 7, ours 15275, 778, 786, 15229 (stream/upstream.rs).
+6. `timeline.py` seed 771000, `okchunk [option abortonclose] PUT 1.0 cl nextSHUT` differs, before bulk-turns as well.
+Figures of stalled transfers move with the machine: compare runs of the same minute only.
+"""
