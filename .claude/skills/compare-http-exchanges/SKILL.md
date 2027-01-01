@@ -200,6 +200,14 @@ The load generator and the server share the four cores, so at 4 threads the prox
 C: it opens hundreds of connections and finds a slot free for a third of the requests (`lbtot`), at one thread both nearly
 never; CPU there was 8 times ours. Do not read `lbtot` or `connect` of such a run as a fault.
 
+A p99 at saturation with 4 threads says where the kernel put the threads, not what the proxy does. The load generator has
+cores 2 and 3; C's threads may settle two a core on 0 and 1 and leave them to it, ours one a core, two of which then wait
+while h2load runs. January 2027, cache hits, p99: C 0.65 ms and ours 1.5; each thread pinned to a core of its own
+(`GLOBAL="cpu-map 1/1 0;;cpu-map 1/2 1;;cpu-map 1/3 2;;cpu-map 1/4 3"`), C 1.6 and ours 1.35. So before a tail is
+followed into the code: `RPS=` (a rate below what the machine can do, where ours was level with C or better), the pinned
+run, and `thread_waits.py`, which gives each thread's wait for a core and where it ran. The load of other agents moves all
+of these by a factor of five; take a twin and believe only rounds at a load below 4.
+
 ## Stick tables
 
 ```sh
