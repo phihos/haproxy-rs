@@ -1421,6 +1421,18 @@ backends without servers, one backend of many, with and without `check`. A vecto
 `typesize.py` gives a struct's size. A type which looks small can be large (`Slots` was 1300 bytes, in every name).
 Callgrind of a whole start is ended by the watchdog after the parse, which it shows all the same.
 
+## An answer the proxy makes itself: cache hit, `http-request return`, stats page
+
+`SCENARIO=cache|return|stats saturate.py` and `icount.py BINARY cache|ret|stats ir`. The cache of `icount.py cache` needs an
+origin which says how long its answer is fresh, which it starts from the reference: with the usual origin nothing was stored
+and the figure was that of a forward, which only `connect_server` in C's functions gave away. Read CPU time with the
+instructions: 44,000 against 37,000 a hit was 22 against 10 us. In `perf record` the samples of `_raw_spin_unlock_irqrestore`
+(a third of ours, a fifth of C's) are the wake-up of the load generator under `sendto` (`RECORD_ARGS=-g`, then `perf report -S
+_raw_spin_unlock_irqrestore -G`): a proxy which is slower finds its client asleep more often and pays for each wake-up, so a
+saving of instructions counts more than once, and a gap in CPU time is larger than the gap in work. A `quick` build with
+`CARGO_INCREMENTAL=1` rebuilds in 4 minutes instead of 13 on a loaded machine and executes some 4% more instructions than one
+without: count both sides with the same kind.
+
 ## A large body: count a frame, not a request
 
 `SIZE=1m TLS=1 counts.py ...` counts for a download; C does one read and one write a frame of 16 kB in one wake-up of the
