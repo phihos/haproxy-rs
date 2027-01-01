@@ -609,8 +609,7 @@ async fn request_rules<'a, C: Client>(
                         stream.abandoned_by_client(complete);
                         at.refuse(Refusal::Unable);
                         let (_, waiting) = stream.entities.save();
-                        let verdict =
-                            http_rules::run(sets, name, Phase::Request, stream, &mut at);
+                        let verdict = http_rules::run(sets, name, Phase::Request, stream, &mut at);
                         let (last, _) = stream.entities.save();
                         stream.entities.restore((last, waiting));
                         verdict
@@ -619,8 +618,7 @@ async fn request_rules<'a, C: Client>(
                     Woken::Late => {
                         // C's function still counts as the one which waits.
                         let entities = stream.entities.save();
-                        let verdict =
-                            http_rules::run(sets, name, Phase::Request, stream, &mut at);
+                        let verdict = http_rules::run(sets, name, Phase::Request, stream, &mut at);
                         stream.entities.restore(entities);
                         if let Some(end) = intercept(verdict, Phase::Request) {
                             return Err(end);
