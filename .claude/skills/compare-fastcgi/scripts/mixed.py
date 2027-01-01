@@ -7,7 +7,7 @@
 Two h2load processes: `--busy` clients ask for `--large` bytes as fast as they are served (0 for none), `--clients` clients ask
 for 1 kB at `--rps` together. The application is fcgi_app.rs with an `m:` port. Per binary, the median of the rounds: p50, p99 and
 the longest of the light requests in us, the large answers and the light ones a second, CPU per request of both together, and
-the application connections used."""
+the application connections used. `--front` puts TLS or HTTP/2 clients before the same."""
 import argparse, os, resource, statistics, subprocess, sys, time
 from pathlib import Path
 
@@ -23,6 +23,7 @@ parser.add_argument("--rps", type=int, default=500)
 parser.add_argument("--seconds", type=int, default=4)
 parser.add_argument("--conns", default="mpx,own")
 parser.add_argument("--threads", type=int, default=1)
+parser.add_argument("--front", default="h1", choices=("h1", "tls", "h2"), help="what the clients speak: tls is HTTP/1.1 over TLS")
 args = parser.parse_args()
 resource.setrlimit(resource.RLIMIT_NOFILE, (20000, 20000))
 TICK = os.sysconf("SC_CLK_TCK")
@@ -32,6 +33,11 @@ source = Path(__file__).with_name("fcgi_app.rs")
 app_binary = work / "fcgi_app"
 if not app_binary.exists() or app_binary.stat().st_mtime < source.stat().st_mtime:
     subprocess.run(["rustc", "-O", "--edition", "2021", str(source), "-o", str(app_binary)], check=True)
+PEM = work / "front.pem"
+if args.front != "h1" and not PEM.exists():
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "30",
+                    "-subj", "/CN=h", "-keyout", str(work / "key.pem"), "-out", str(work / "crt.pem")], check=True, capture_output=True)
+    PEM.write_text((work / "crt.pem").read_text() + (work / "key.pem").read_text())
 BASE = 24000 + os.getpid() % 500 * 4
 APP, FRONT = BASE, BASE + 1
 
@@ -54,7 +60,7 @@ fcgi-app app
   docroot /srv/www
   option keep-conn
 {options}frontend f
-  bind 127.0.0.1:{FRONT}
+  bind 127.0.0.1:{FRONT}{f" ssl crt {PEM} alpn {'h2' if args.front == 'h2' else 'http/1.1'}" if args.front != "h1" else ""}
   default_backend b
 backend b
   http-reuse always
@@ -72,7 +78,7 @@ def cpu(process):
 def start(name, clients, extra):
     log = work / f"{name}.log"
     log.unlink(missing_ok=True)
-    return log, subprocess.Popen(["timeout", "90", "h2load", "--h1", f"-c{clients}", f"--log-file={log}", *extra],
+    return log, subprocess.Popen(["timeout", "90", "h2load", *([] if args.front == "h2" else ["--h1"]), f"-c{clients}", f"--log-file={log}", *extra],
                                  stdout=open(work / f"{name}.out", "w"), stderr=subprocess.STDOUT)
 
 
@@ -86,7 +92,7 @@ def measure(binary, mpx):
     proxy = subprocess.Popen([binary, "-db", "-f", str(config(mpx))], stdout=subprocess.DEVNULL, stderr=open(work / "proxy.log", "w"))
     try:
         time.sleep(0.3)
-        url = f"http://127.0.0.1:{FRONT}/a.php"
+        url = f"{'http' if args.front == 'h1' else 'https'}://127.0.0.1:{FRONT}/a.php"
         warm = start("warm", args.clients, [f"-n{args.clients * 20}", url])
         warm[1].wait()
         before = cpu(proxy)
@@ -114,7 +120,7 @@ def measure(binary, mpx):
 
 
 binaries = [b.split("=", 1) for b in args.binaries]
-print(f"load {os.getloadavg()[0]:.1f}; large {args.large} x {args.busy}, light {args.clients} clients at {args.rps}/s")
+print(f"load {os.getloadavg()[0]:.1f}; {args.front} clients; large {args.large} x {args.busy}, light {args.clients} clients at {args.rps}/s")
 for conns in args.conns.split(","):
     found = {name: [] for name, _ in binaries}
     for round_ in range(args.rounds):

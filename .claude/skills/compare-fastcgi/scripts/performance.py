@@ -29,6 +29,7 @@ parser.add_argument("--proto", default="fcgi,h1")
 parser.add_argument("--kinds", default="kept,upload")
 parser.add_argument("--sizes", default="1kB,100kB,1MB")
 parser.add_argument("--only", default="")
+parser.add_argument("--record", type=int, default=32768, help="content of the application's STDOUT records")
 parser.add_argument("--out", help="appends a line of JSON for every measurement")
 args = parser.parse_args()
 resource.setrlimit(resource.RLIMIT_NOFILE, (20000, 20000))
@@ -62,7 +63,7 @@ for proto in ("fcgi", "h1"):
     for size, length in SIZES.items():
         server = port
         port += 1
-        apps.append(f"{'h1:' if proto == 'h1' else ''}{server}={length}")
+        apps.append(f"h1:{server}={length}" if proto == "h1" else f"{server}={length}/{args.record}")
         for keep in ("keep", "nokeep"):
             name = f"{proto}_{size}_{keep}"
             FRONTS[(proto, size, keep)] = port
