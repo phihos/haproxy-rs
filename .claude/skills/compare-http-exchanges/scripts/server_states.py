@@ -211,7 +211,10 @@ def run(binary, case, keep=None):
                         time.sleep(0.0002)
                     got.append(who or "nothing")
                 return got
+            began = time.time()
             for i in range(4):
+                # Without a server C answers after a second: once is enough.
+                if time.time() - began > 0.5: break
                 s = socket.socket(); s.settimeout(3); r = b""
                 try:
                     s.bind((f"127.0.0.{2 + i * 3}", 0)); s.connect(("127.0.0.1", fe))
@@ -364,7 +367,7 @@ def main():
                 if not j: break
                 pending.append(pool.apply_async(one, (j,)))
             if not pending: break
-            s, m, al, diff, reached, text = pending.pop(0).get(120)
+            s, m, al, diff, reached, text = pending.pop(0).get(300)
             if diff is None: continue  # the reference ended by itself
             stats["cases"].append(s)
             if reached: stats["reached"].append(s)
