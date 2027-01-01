@@ -2,8 +2,8 @@
 //! due together (see [`super::now`]), and their tasks would all stand in the
 //! thread's queue before anything which arrives meanwhile: a request would wait
 //! for the whole batch. So while clients are served the checks start one at a
-//! time, in the order they came due, and after every [`STARTS`] of them the
-//! thread looks at its sockets, behind which what has arrived runs first. C
+//! time, in the order they came due, and after every [`STARTS`] of them which
+//! it has not slept between, the thread looks at its sockets, behind which what has arrived runs first. C
 //! looks after `tune.runqueue-depth` tasks (`process_runnable_tasks()`).
 //!
 //! A thread which serves nobody starts them all at once: what ends together is
@@ -21,8 +21,11 @@ use tokio::time::Instant;
 
 use crate::runtime::{Shared, ThreadInfo};
 
-/// The starts between two looks at the sockets.
-const STARTS: u32 = 16;
+/// The starts between two looks at the sockets. Where fewer are due, as with a
+/// hundred servers, nothing takes the batch apart: each part would end in a
+/// turn of its own and be due alone from then on, which wakes the thread more
+/// often.
+const STARTS: u32 = 64;
 
 /// How long after its last client a thread still paces: connections which open
 /// for one request each are gone again between them.
@@ -32,6 +35,8 @@ struct Pace {
     one_at_a_time: Semaphore,
     /// Since the thread last looked.
     started: Cell<u32>,
+    /// The sleep which `started` was counted after.
+    waits: Cell<u32>,
 }
 
 /// Whether clients have something to do with `thread`, as far as it is cheap to
@@ -57,11 +62,12 @@ pub(super) fn clients(shared: &Shared, thread: ThreadInfo) -> bool {
 /// for anything else. What lets a check run is asked behind this: a command may
 /// have come meanwhile. Without `clients` nobody is paced, but none overtakes
 /// those which already wait.
-pub(super) async fn turn(clients: bool) {
+pub(super) async fn turn(clients: bool, waits: u32) {
     thread_local! {
         static PACE: Rc<Pace> = Rc::new(Pace {
             one_at_a_time: Semaphore::new(1),
             started: Cell::new(0),
+            waits: Cell::new(0),
         });
     }
     let pace = PACE.with(Rc::clone);
@@ -71,6 +77,10 @@ pub(super) async fn turn(clients: bool) {
     // Nothing closes it. The next one is woken as this comes back, and so
     // queued behind whatever the caller's check wakes at once.
     let _turn = pace.one_at_a_time.acquire().await;
+    // A thread which has slept has looked.
+    if pace.waits.replace(waits) != waits {
+        pace.started.set(0);
+    }
     let started = pace.started.get();
     if started < STARTS {
         pace.started.set(started + 1);
@@ -110,7 +120,7 @@ mod tests {
                 .map(|number| {
                     let order = Rc::clone(&order);
                     spawn_local(async move {
-                        turn(true).await;
+                        turn(true, 0).await;
                         order.borrow_mut().push(Some(number));
                     })
                 })

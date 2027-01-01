@@ -22,13 +22,17 @@ thread_local! {
     static READ: Cell<Option<(u32, Instant)>> = const { Cell::new(None) };
 }
 
-/// The time of this thread's turn of the loop.
-pub(super) fn turn(shared: &Shared, thread: ThreadInfo) -> Instant {
-    let waits = shared
+/// How often this thread has slept.
+pub(super) fn waits(shared: &Shared, thread: ThreadInfo) -> u32 {
+    shared
         .activity
         .get(thread.index)
-        .map_or(0, |activity| activity.loops.load(Relaxed));
-    read(waits, Instant::now())
+        .map_or(0, |activity| activity.loops.load(Relaxed))
+}
+
+/// The time of this thread's turn of the loop.
+pub(super) fn turn(shared: &Shared, thread: ThreadInfo) -> Instant {
+    read(waits(shared, thread), Instant::now())
 }
 
 fn read(waits: u32, now: Instant) -> Instant {

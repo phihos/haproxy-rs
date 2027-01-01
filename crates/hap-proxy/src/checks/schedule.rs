@@ -518,7 +518,7 @@ async fn task(
         if runs_command(&shared, server, kind) {
             spawner::turn().await;
         } else {
-            pace::turn(pace::clients(&shared, thread)).await;
+            pace::turn(pace::clients(&shared, thread), now::waits(&shared, thread)).await;
         }
         if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
             // What was handed over is no longer due.
