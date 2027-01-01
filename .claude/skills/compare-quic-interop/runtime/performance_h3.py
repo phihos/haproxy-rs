@@ -12,7 +12,8 @@ HTTP/3 to the binary under test; the origin is `load.rs serve`. The same for eve
 full-load run in which a thread of the generator's haproxy was busy (90% of a core and more), `busy` the CPU of the
 binary under test in cores, `beside` the MB/s of the large downloads beside the small requests (by the bytes on `lo`;
 the row's `cpu` is then in cores): a rate says nothing of a binary whose `busy` is far below its threads while `gen` is high.
-Figures: `cpu` in us a request (ms a MB in the rows with large bodies), `rate` requests/s (MB/s), p50/p99/p999 in ms at a
+Figures: `cpu` in us a request (ms a MB in the rows with large bodies), `rate` requests/s (MB/s), `lost` the requests which failed
+in all rounds, p50/p99/p999 in ms at a
 fixed rate which is half of what the first binary does flat out, `sys` system calls a request (a MB) and `dg` datagrams a
 sending call, both from a shorter run under strace. A loss is made by `load relay`, per datagram, seeded.
 With --out each run appends one JSON line with {row: {"ref": {...}, "ours": {...}, "twin": {...}}}, as performance.py
@@ -285,7 +286,7 @@ def measure(r, binary, nthreads, rate):
             out["beside"] = wire / 3e6 / got["s"]
         pace = rate or got["ok"] / got["s"] / 2
         paced = run(load(r, int(min(n, max(r["conns"] * 2, pace * 2))), rate=pace))
-        out.update(p50=paced["p50"], p99=paced["p99"], p999=paced["p999"])
+        out.update(p50=paced["p50"], p99=paced["p99"], p999=paced["p999"], lost=got["bad"] + paced["bad"])
         if not args.no_strace:
             k = max(r["conns"], n // 10)
             calls, per_send, traced_got = traced(r, k, proxy)
@@ -322,6 +323,8 @@ for nthreads in [int(t) for t in args.threads.split(",")]:
         if not all(got.values()):
             continue
         med = {b: {k: round(statistics.median(x[k] for x in v), 3) for k in v[0]} for b, v in got.items()}
+        for b, v in got.items():
+            med[b]["lost"] = sum(x["lost"] for x in v)
         result[label] = med
         print(f"{label:28}" + "  ".join(f"{k} " + "/".join(("%.0f" if abs(med['ref'][k]) >= 20 else "%.2f") % med[b][k] for b in binaries) for k in med["ref"]), flush=True)
 print("load %.1f at the end" % os.getloadavg()[0])

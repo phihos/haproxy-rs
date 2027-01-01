@@ -201,8 +201,9 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
 
 - Run it under `quiet.sh`, and read the latency of a row only against the twin: one build has given p50 of 1.35 and 2.81 ms
   in one run, and 0.30 against 0.25 with four rounds.
-- A row whose runs lost requests (printed to stderr, with the generator's log line) gives a rate which says nothing:
-  run it again before reading it. A rate far below the others with `busy` near 0 is such a row.
+- A column with `lost` above 0 has a rate which says nothing (each such request is five seconds of waiting; stderr has
+  the generator's log lines): run the row again before reading it. A rate far below the others with `busy` near 0 is
+  such a column.
 - `gen` was 0.00 in every row measured: the generator was not the limit. Its haproxy needs `tune.rcvbuf.backend` and
   `tune.rcvbuf.server`, or its sockets overflow with large bodies (`RcvbufErrors` in `/proc/net/snmp`) and it is.
 - It takes the ports `BASE` to `BASE+6`.
