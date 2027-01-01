@@ -1,5 +1,5 @@
 title = "Freeing, remaining locks and new connections of small requests"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["request-thin", "h1-bulk-rest", "queue-cost"]
 touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stick/"]
