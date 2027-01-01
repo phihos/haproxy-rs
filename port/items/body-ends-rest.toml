@@ -14,4 +14,5 @@ Left by body-ends, 1 January (section "A body which turns out bad" of compare-fi
 4. Servers of HTTP/2 (`proto h2`): 16 of 64 cases without a filter, C with itself 4.
 5. Good bodies with a filter: C writes the second read as a chunk or frame of its own, ours sometimes one for both; compression output 5 to 10 bytes apart (`look_again` in stream/filtering.rs); kept HTTP/1 connections with `filter trace`: `bin` 854622 against 848478.
 6. `show errors` of a FastCGI backend: C names `<NONE>` as the backend, ours `b`.
+7. `h2frames.py cases_h2_random.py r015` with SEED=99202000 N=20: 3 of 40 runs of ours differ, none of 20 of C. Three streams which are reset with their heads: when does the request of a stream go on, and when is the frame behind it read?
 """
