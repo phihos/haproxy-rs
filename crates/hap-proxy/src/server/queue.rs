@@ -5,12 +5,17 @@
 //! C: queue.c, stream.c: sess_change_server
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::{Arc, LazyLock};
 
 use hap_config::proxy::Server;
 use hap_core::slots::Slots;
 use tokio::sync::oneshot;
+
+use crate::runtime::counters::Clock;
+
+/// The time the queues go by, from the start on, as C's counter is one for all.
+static CLOCK: LazyLock<Clock> = LazyLock::new(Clock::new);
 
 use super::state::Warming;
 
@@ -223,13 +228,34 @@ impl Load {
     }
 }
 
-/// A place in a queue: the class, the time of arrival in milliseconds moved by
-/// the offset, and the order among equals.
+/// The bits of C's millisecond counter which a place in a queue keeps.
+const CLOCK_BITS: u32 = 0xf_ffff;
+
+/// C's counter begins to wrap 20 seconds after boot (`BOOT_TIME_WRAP_SEC`);
+/// ours is 2 seconds ahead of the time since then.
+const CLOCK_AT_BOOT: u64 = (CLOCK_BITS as u64 + 1) - 20_000 - 2_000;
+
+/// How far back an arrival is still taken to be one of the past
+/// (`NOW_OFFSET_BOUNDARY`).
+const LOOK_BACK: u32 = 0x8_0000;
+
+/// A place in a queue: the class, the time of arrival moved by the offset, as
+/// 20 bits of C's clock, and the order among equals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key {
-    pub class: i32,
-    pub at: i64,
+    class: i32,
+    at: u32,
     seq: u64,
+}
+
+/// `now` of [`crate::runtime::counters::Clock`] as C's counter has it.
+fn c_clock(now: i64) -> u32 {
+    (now as u64).wrapping_add(CLOCK_AT_BOOT) as u32 & CLOCK_BITS
+}
+
+/// Where the times of now begin: what is before counts as still to come.
+fn boundary(now: u32) -> u32 {
+    now.wrapping_sub(LOOK_BACK) & CLOCK_BITS
 }
 
 /// `queue_limit_class` and `queue_limit_offset`
@@ -268,8 +294,19 @@ struct Queue {
 }
 
 impl Queue {
-    fn first(&self) -> Option<Key> {
-        self.waiting.keys().next().copied()
+    /// Who is served next at C's time `now` (`pendconn_first`): in the lowest
+    /// class the first from the boundary on, which wraps.
+    fn first(&self, now: u32) -> Option<Key> {
+        let lowest = *self.waiting.keys().next()?;
+        let from = Key {
+            class: lowest.class,
+            at: boundary(now),
+            seq: 0,
+        };
+        let first = self.waiting.range(from..).next().map(|(&key, _)| key);
+        first
+            .filter(|key| key.class == lowest.class)
+            .or(Some(lowest))
     }
 }
 
@@ -332,6 +369,7 @@ impl Queues {
     }
 
     pub fn new(servers: usize, groups: usize) -> Queues {
+        LazyLock::force(&CLOCK);
         let group = || Group {
             backend: Queue::default(),
             servers: (0..servers).map(|_| ServerQueue::default()).collect(),
@@ -366,8 +404,19 @@ impl Queues {
         one(&load.total_queued);
     }
 
-    /// Queues a stream of `group` which arrives at `now` milliseconds.
+    /// Queues a stream of `group` which arrives now.
     pub fn join(
+        &mut self,
+        load: &Load,
+        place: (usize, Option<usize>),
+        priority: (i32, i32),
+        force: bool,
+    ) -> (Key, oneshot::Receiver<Grant>) {
+        self.join_at(load, place, priority, CLOCK.now() as i64, force)
+    }
+
+    /// [`Queues::join`] at `now` milliseconds.
+    fn join_at(
         &mut self,
         load: &Load,
         (group, server): (usize, Option<usize>),
@@ -378,7 +427,7 @@ impl Queues {
         self.next += 1;
         let key = Key {
             class,
-            at: now + i64::from(offset),
+            at: c_clock(now + i64::from(offset)),
             seq: self.next,
         };
         let (grant, granted) = oneshot::channel();
@@ -414,6 +463,11 @@ impl Queues {
     /// `group`, choosing between its own group and the others by C's counts.
     /// Returns how many. C: process_srv_queue
     pub fn process(&mut self, load: &Load, server: usize, group: usize, any: bool) -> u32 {
+        self.process_at(load, server, group, any, CLOCK.now() as i64)
+    }
+
+    /// [`Queues::process`] at `now` milliseconds.
+    fn process_at(&mut self, load: &Load, server: usize, group: usize, any: bool, now: i64) -> u32 {
         let groups = self.groups.len();
         let mut empty = vec![false; groups];
         let mut left = groups;
@@ -439,7 +493,7 @@ impl Queues {
                     (group, OWN_FIRST - own)
                 };
             while count > 0 && load.has_slot(server) {
-                if !self.serve_next(load, from, server, any) {
+                if !self.serve_next(load, from, server, any, now) {
                     empty[from] = true;
                     left -= 1;
                     break;
@@ -458,19 +512,29 @@ impl Queues {
     /// Gives a free slot of `server` to the first of those of `group` waiting
     /// for it, or for any server if `any`. False if there is none. C:
     /// pendconn_process_next_strm, of which the caller has checked the slot.
-    fn serve_next(&mut self, load: &Load, group: usize, server: usize, any: bool) -> bool {
+    fn serve_next(
+        &mut self,
+        load: &Load,
+        group: usize,
+        server: usize,
+        any: bool,
+        now: i64,
+    ) -> bool {
+        let now = c_clock(now);
         let queues = &self.groups[group];
-        let own = queues.servers[server].queue.first();
-        let shared = if any { queues.backend.first() } else { None };
+        let own = queues.servers[server].queue.first(now);
+        let shared = if any { queues.backend.first(now) } else { None };
+        // The later of two is the farther from the boundary.
+        let age = |key: Key| (key.class, key.at.wrapping_sub(boundary(now)) & CLOCK_BITS);
         let from = match (own, shared) {
             // Among equals the server's own queue goes first.
-            (Some(own), Some(shared)) if (shared.class, shared.at) < (own.class, own.at) => None,
+            (Some(own), Some(shared)) if age(shared) < age(own) => None,
             (Some(_), _) => Some(server),
             (None, Some(_)) => None,
             (None, None) => return false,
         };
         let queue = self.queue(group, from);
-        let Some((_, entry)) = queue.waiting.pop_first() else {
+        let Some(entry) = queue.first(now).and_then(|key| queue.waiting.remove(&key)) else {
             return false;
         };
         let passed = queue.passed - entry.since + 1;
@@ -539,30 +603,66 @@ mod tests {
         let mut waiting: Vec<_> = [(0, 0, 100), (0, 0, 110), (0, -50, 120), (-1, 0, 130)]
             .into_iter()
             .map(|(class, offset, now)| {
-                queues.join(&load, (0, None), (class, offset), now, false).1
+                queues
+                    .join_at(&load, (0, None), (class, offset), now, false)
+                    .1
             })
             .collect();
         for expected in [3, 2, 0, 1] {
-            assert!(queues.serve_next(&load, 0, 0, true));
+            assert!(queues.serve_next(&load, 0, 0, true, 200));
             assert_eq!(server_of(&mut waiting[expected]), Some(0), "{expected}");
         }
-        assert!(!queues.serve_next(&load, 0, 0, true));
+        assert!(!queues.serve_next(&load, 0, 0, true, 200));
         assert_eq!((load.served(0), load.total_queued()), (4, 0));
+    }
+
+    #[test]
+    fn times_wrap_as_those_of_c() {
+        let load = load(1);
+        let mut queues = Queues::new(1, 1);
+        // C's counter wraps 20 s after boot, and ours starts at 2 s.
+        let mut late = queues
+            .join_at(&load, (0, None), (0, 20_000), 3_000, false)
+            .1;
+        let mut early = queues.join_at(&load, (0, None), (0, 0), 3_000, false).1;
+        assert!(queues.serve_next(&load, 0, 0, true, 3_000));
+        assert_eq!(server_of(&mut early), Some(0));
+        assert!(queues.serve_next(&load, 0, 0, true, 3_000));
+        assert_eq!(server_of(&mut late), Some(0));
+        // A flush goes by the bits as they are.
+        let mut first = queues.join_at(&load, (0, None), (0, 0), 3_000, false).1;
+        let mut wrapped = queues
+            .join_at(&load, (0, None), (0, 20_000), 3_000, false)
+            .1;
+        assert_eq!(queues.flush(&load, None, None), 2);
+        assert!(first.try_recv().is_ok() && wrapped.try_recv().is_ok());
+        let order: Vec<_> = [(0, 0), (0, 20_000)]
+            .map(|(_, offset)| c_clock(3_000 + offset))
+            .to_vec();
+        assert!(order[1] < order[0]);
+        // The greatest negative offset is the most urgent only at once.
+        let mut urgent = queues
+            .join_at(&load, (0, None), (0, -0x7_ffff), 9_000, false)
+            .1;
+        let mut plain = queues.join_at(&load, (0, None), (0, 0), 9_000, false).1;
+        assert!(queues.serve_next(&load, 0, 0, true, 9_010));
+        assert_eq!(server_of(&mut plain), Some(0));
+        assert_eq!(server_of(&mut urgent), None);
     }
 
     #[test]
     fn the_server_queue_goes_first_among_equals_only() {
         let load = load(1);
         let mut queues = Queues::new(1, 1);
-        let mut any = queues.join(&load, (0, None), (0, 0), 5, false).1;
-        let mut own = queues.join(&load, (0, Some(0)), (0, 0), 5, false).1;
-        let mut urgent = queues.join(&load, (0, None), (-1, 0), 9, false).1;
-        assert!(queues.serve_next(&load, 0, 0, false));
+        let mut any = queues.join_at(&load, (0, None), (0, 0), 5, false).1;
+        let mut own = queues.join_at(&load, (0, Some(0)), (0, 0), 5, false).1;
+        let mut urgent = queues.join_at(&load, (0, None), (-1, 0), 9, false).1;
+        assert!(queues.serve_next(&load, 0, 0, false, 200));
         assert_eq!(server_of(&mut own), Some(0));
-        assert!(!queues.serve_next(&load, 0, 0, false));
-        let mut own = queues.join(&load, (0, Some(0)), (0, 0), 9, false).1;
+        assert!(!queues.serve_next(&load, 0, 0, false, 200));
+        let mut own = queues.join_at(&load, (0, Some(0)), (0, 0), 9, false).1;
         for waiting in [&mut urgent, &mut any, &mut own] {
-            assert!(queues.serve_next(&load, 0, 0, true));
+            assert!(queues.serve_next(&load, 0, 0, true, 200));
             assert_eq!(server_of(waiting), Some(0));
         }
     }
@@ -576,12 +676,12 @@ mod tests {
         let mut waiting = Vec::new();
         for (group, number) in [(0, 12), (1, 1)] {
             for _ in 0..number {
-                let joined = queues.join(&load, (group, None), (0, 0), 1, false);
+                let joined = queues.join_at(&load, (group, None), (0, 0), 1, false);
                 waiting.push((group, joined.1));
             }
         }
         let mut served = Vec::new();
-        while queues.process(&load, 0, 0, true) != 0 {
+        while queues.process_at(&load, 0, 0, true, 200) != 0 {
             for (group, granted) in &mut waiting {
                 if server_of(granted).is_some() {
                     served.push(*group);
@@ -598,9 +698,9 @@ mod tests {
     fn who_leaves_learns_how_many_went_before() {
         let load = load(1);
         let mut queues = Queues::new(1, 1);
-        let (_, _first) = queues.join(&load, (0, None), (0, 0), 1, false);
-        let (key, _second) = queues.join(&load, (0, None), (0, 0), 2, false);
-        assert!(queues.serve_next(&load, 0, 0, true));
+        let (_, _first) = queues.join_at(&load, (0, None), (0, 0), 1, false);
+        let (key, _second) = queues.join_at(&load, (0, None), (0, 0), 2, false);
+        assert!(queues.serve_next(&load, 0, 0, true, 200));
         assert_eq!(queues.leave(&load, (0, None), key), Some(2));
         assert_eq!(queues.leave(&load, (0, None), key), None);
         assert_eq!(load.total_queued(), 0);
@@ -610,8 +710,8 @@ mod tests {
     fn a_flush_wakes_all() {
         let load = load(2);
         let mut queues = Queues::new(2, 1);
-        let (_, mut one) = queues.join(&load, (0, Some(1)), (0, 0), 1, false);
-        let (_, mut two) = queues.join(&load, (0, Some(1)), (0, 0), 1, false);
+        let (_, mut one) = queues.join_at(&load, (0, Some(1)), (0, 0), 1, false);
+        let (_, mut two) = queues.join_at(&load, (0, Some(1)), (0, 0), 1, false);
         assert_eq!(queues.flush(&load, Some(1), None), 2);
         for waiting in [&mut one, &mut two] {
             assert!(matches!(

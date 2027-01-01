@@ -61,6 +61,8 @@ pub(crate) struct Activity {
     pub accepted: AtomicU32,
     /// Connections another thread has queued for it.
     pub pushed: AtomicU32,
+    /// Idle connections it has taken from another thread.
+    pub taken_over: AtomicU32,
 }
 
 fn show_threads(client: &mut Client, _: &Args<'_>) -> Answer {
@@ -197,6 +199,7 @@ fn show_activity(client: &mut Client, args: &Args<'_>) -> Answer {
             "loops:" => of(|a| &a.loops),
             "accepted:" => of(|a| &a.accepted),
             "accq_pushed:" => of(|a| &a.pushed),
+            "fd_takeover:" => of(|a| &a.taken_over),
             "avg_cpu_pct:" => busy.clone(),
             "check_adopted:" => checks(|c| &c.adopted),
             "check_started:" => checks(|c| &c.started),

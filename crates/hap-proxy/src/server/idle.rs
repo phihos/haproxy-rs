@@ -742,9 +742,14 @@ pub async fn take(
 ) -> Option<Taken> {
     let pool = pool(shared, place);
     loop {
-        let (_, entry) = pool.pick(shared, low, key, wanted, thread)?;
+        let (from, entry) = pool.pick(shared, low, key, wanted, thread)?;
         let used = Used(shared.clone(), place);
         if let Some(mut taken) = claim(place, entry, thread.index).await {
+            if from != thread.index
+                && let Some(activity) = shared.activity.get(thread.index)
+            {
+                activity.taken_over.fetch_add(1, Ordering::Relaxed);
+            }
             taken.used(used);
             return Some(taken);
         }

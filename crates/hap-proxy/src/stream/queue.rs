@@ -506,7 +506,6 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         done: false,
     };
     let priority = stream.record.priority;
-    let now = shared.clock.now() as i64;
     let Some(server) = chosen else {
         if balancer.weightless() {
             return Assign::Refused(Refusal::NoServer);
@@ -518,7 +517,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
             stream.slot = Some(Slot::new(shared, backend, server, thread, &stream.kill));
             return Assign::Ready(server);
         }
-        let (key, granted) = queues.join(load, (group, None), priority, now, stream.persist.force);
+        let (key, granted) = queues.join(load, (group, None), priority, stream.persist.force);
         let waiting = ticket(None, key, granted);
         stream.count_queued(None, load.backend_queued());
         // Nobody is at work whose end would wake it (`ready_srv`).
@@ -558,13 +557,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         }
         return Assign::Refused(Refusal::QueueFull);
     }
-    let (key, granted) = queues.join(
-        load,
-        (group, Some(server)),
-        priority,
-        now,
-        stream.persist.force,
-    );
+    let (key, granted) = queues.join(load, (group, Some(server)), priority, stream.persist.force);
     let waiting = ticket(Some(server), key, granted);
     balancer.load_changed(server);
     stream.count_queued(Some(server), load.queued(server));
@@ -703,10 +696,7 @@ mod tests {
         let kill = Arc::new(Kill::default());
         let join = || {
             let load = state.balancer.load();
-            let (key, granted) = state
-                .queues
-                .lock()
-                .join(load, (0, Some(0)), (0, 0), 0, false);
+            let (key, granted) = state.queues.lock().join(load, (0, Some(0)), (0, 0), false);
             Ticket {
                 shared: shared.clone(),
                 backend: 0,
