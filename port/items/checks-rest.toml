@@ -1,5 +1,5 @@
 title = "Agent checks, and the wake-ups of many checks"
-status = "ready"
+status = "active"
 priority = 14
 depends_on = ["checks-cost"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-net/src/transport.rs"]
