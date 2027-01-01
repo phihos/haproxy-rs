@@ -1,0 +1,15 @@
+title = "HTTP/2 frames of a body: settings against zero copy, small windows, the statistics page"
+status = "ready"
+priority = 12
+depends_on = ["h2-bulk-last", "body-ends"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/service.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_nego_ff(), h2_done_ff()"]
+vtc = []
+details = """
+Left by h2-bulk-last, 1 January (compare-http-exchanges: `h2windows.py`, `hitsizes.py`; compare builds of one profile only).
+1. `forwarded` in stream/transfer/response.rs does not look at `tune.h2.zero-copy-fwd-send`, `tune.disable-zero-copy-forwarding` and `tune.h1.zero-copy-fwd-recv`: 13 to 18 cases of each setting differ, and as many with `tune.disable-fast-forward`. Returning `None` from `H2Response::reserve` for them made it worse (138 against 125 cases).
+2. Cache hits of 100000 bytes, client window 65535, after the window first ran out: C `226 16375 16375 1715 0`, ours `226 16149 16375 1941 0`.
+3. Statistics page: C's last 15 bytes are a frame of their own (`14505 15 0`, ours `14520 0`); the CSV has other sizes.
+4. Not tried: cache hits over TLS, with filters, on many connections.
+"""

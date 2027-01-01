@@ -13,4 +13,5 @@ Left by h1-bulk-last, 1 January (compare-http-exchanges).
 3. Stalled transfers, kB each of 900 (`stall_memory.py`), C and ours: download unread 11.6 and 13.6, download paused 8.0 and 12.7, upload paused 5.7 and 11.5, upload unread 21.1 and 28.2. Massif: the largest part beside the piece of 16 kB is the box of `serve_request` in session/ (4.5 kB), then that of `send_request` (1.5 kB). What lives in them across the waits, and what of it could be in a box of its own?
 4. 1 MB sent at once by a server: C sends full pieces of 16384, ours a few short ones (11264 to 14463); with a paced server they are equal.
 5. `down_sends.py`, case `two 16000 16000`: C sends 15275, 778, 15550, 458, 7, ours 15275, 778, 786, 15229.
+6. From h2-bulk-last, 1 January: stalled HTTP/2 clients, kB a connection with 4 streams (`stall_memory.py BIN 300 h2-window h2-unread`), C and ours: no window 45 to 53 and 63 to 67, nothing read 54 to 77 and 88 to 93. Massif: the server's read buffer, about 20 kB a stalled stream (`poll_read_lent` in h1/reader.rs), and the stream's future, 5.4 kB. Can a stream whose client takes nothing give the buffer back, as C's does?
 """
