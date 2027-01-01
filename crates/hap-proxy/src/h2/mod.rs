@@ -648,6 +648,11 @@ fn serve(
                 if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
                     timers.blocked = true;
                 }
+                // The write is asked first: where something else has come, the
+                // client takes nothing now.
+                if writing && !matches!(event, Event::Wrote(_)) {
+                    join_output(&link, &mut output, &mut written);
+                }
                 match event {
                     Event::Read(0) => {
                         closed = true;
@@ -790,6 +795,21 @@ fn serve(
         let mut scratch = vec![0; 4096];
         discard_arrived(&mut transport, &mut scratch, 16);
     }
+}
+
+/// Keeps what waits for a client which takes nothing in one buffer, without
+/// what has been written of it. Two buffers, each as large as the connection
+/// may fill, held twice what C's buffers do, which are freed as they are sent.
+fn join_output(link: &Link, output: &mut Vec<u8>, written: &mut usize) {
+    let mut conn = link.borrow_mut();
+    if conn.out.is_empty() {
+        return;
+    }
+    output.drain(..std::mem::take(written));
+    output.reserve_exact(conn.out.len());
+    output.extend_from_slice(&conn.out);
+    conn.writing = output.len();
+    retire(&mut conn.out);
 }
 
 /// What one read takes beside the `held` bytes of the buffer. Into an empty

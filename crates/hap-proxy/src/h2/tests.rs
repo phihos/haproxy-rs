@@ -600,3 +600,18 @@ fn a_frame_filled_in_place_is_as_one_which_is_copied() {
     });
     assert_eq!(filled.out[before + 4], flag::END_STREAM);
 }
+
+#[test]
+fn output_which_waits_is_kept_in_one_buffer() {
+    let link = std::rc::Rc::new(std::cell::RefCell::new(Conn::new(config())));
+    let mut output = b"written and waiting".to_vec();
+    let mut written = 8;
+    // Nothing new: the buffer stays as it is.
+    super::join_output(&link, &mut output, &mut written);
+    assert_eq!((output.as_slice(), written), (&b"written and waiting"[..], 8));
+    link.borrow_mut().out.extend_from_slice(b" more");
+    super::join_output(&link, &mut output, &mut written);
+    assert_eq!((output.as_slice(), written), (&b"and waiting more"[..], 0));
+    let conn = link.borrow();
+    assert_eq!((conn.out.len(), conn.pending()), (0, 16));
+}
