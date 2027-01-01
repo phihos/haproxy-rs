@@ -1,6 +1,6 @@
 //! The request as it is to go out, and what is kept of it to send it again.
 
-use super::request::{max_rewrite, receive_all_arrived};
+use super::request::{max_rewrite, receive_all_arrived, take_in};
 use crate::filters::Filters;
 use crate::h1::spare;
 use crate::h1::{Exchange, Writer};
@@ -42,6 +42,7 @@ pub(super) async fn outgoing_request<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     for_application: bool,
+    connected: bool,
     replay: &mut Option<Box<Replay>>,
 ) -> (Message, u64) {
     if let Some(replay) = replay {
@@ -62,6 +63,21 @@ pub(super) async fn outgoing_request<C: Client>(
         // What filters still hold is not there to be sent again.
         && filters.as_ref().is_none_or(|f| f.held(Direction::Request) == 0))
     .then(|| stream.request.clone());
+    // What has come while a server of HTTP/1 was being connected to goes out
+    // with the head: C's multiplexer reads it before the stream first sends,
+    // and nothing is kept free for rules any more.
+    // Behind the look above: it does not count for what can be sent again.
+    if connected
+        && client.drains()
+        && filters
+            .as_ref()
+            .is_none_or(|f| !f.filters_data(Direction::Request))
+    {
+        let held = log::payload(&stream.request);
+        take_in(&mut client.split().0, &mut stream.request).await;
+        stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+        stream.body_sizes[0] = client.split().0.body_size();
+    }
     // What filters have made of the body is not what the client announced.
     let filtered = filters
         .as_ref()

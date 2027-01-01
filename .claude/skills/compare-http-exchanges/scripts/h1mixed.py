@@ -8,20 +8,34 @@ move all they can, KINDS=down,up. The origin is the reference (`mode haterm`) on
 THREADS above 1 on all; SMALL=return has the proxy
 answer the small ones itself), the heavy client on 2, the light one on 3. A line a run: p50, p99 and p999 of the small requests
 in microseconds, how many there were, MB a second of the bulk and the proxy's CPU a GB of it (the small requests included); then
-the medians. Builds take turns. A round whose bulk figure is far below the others' says nothing."""
+the medians. Builds take turns. A round whose bulk figure is far below the others' says nothing.
+
+BULK= says what the heavy connections speak, the small requests stay clear HTTP/1: `h1` (default), `h2` (HTTP/2 client),
+`h2be` (HTTP/2 server), `tls` (HTTP/1 over TLS from the client), `tcp` (a `mode tcp` proxy)."""
 import os, socket, subprocess, sys, tempfile, time, statistics, shutil, resource
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 d = tempfile.mkdtemp(prefix="h1mixed-")
 def port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
-O, F = port(), port()
+O, F, O2, B = port(), port(), port(), port()
+BULK = os.environ.get("BULK", "h1")
+crt = d + "/crt.pem"
+if BULK == "tls":
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", d + "/key", "-out", d + "/cert",
+                    "-days", "2", "-subj", "/CN=localhost"], check=True, capture_output=True)
+    open(crt, "w").write(open(d + "/cert").read() + open(d + "/key").read())
 H = "global\n nbthread %s\n maxconn 500\ndefaults\n mode http\n timeout client 300s\n timeout server 300s\n timeout connect 5s\n"
-open(d + "/o.cfg", "w").write(H % 1 + f"frontend o\n mode haterm\n bind 127.0.0.1:{O}\n")
+open(d + "/o.cfg", "w").write(H % 1 + f"frontend o\n mode haterm\n bind 127.0.0.1:{O}\n bind 127.0.0.1:{O2} proto h2\n")
 T = int(os.environ.get("THREADS", "1"))
 # SMALL=return: the small requests are answered by the proxy itself, the bulk still goes to the server.
 own = " http-request return status 200 content-type text/plain string " + "x" * 100 + " if { url_param(s) 100 }\n" if os.environ.get("SMALL") == "return" else ""
 open(d + "/p.cfg", "w").write(H % T + f"frontend f\n bind 127.0.0.1:{F}\n{own} default_backend b\nbackend b\n server s 127.0.0.1:{O}\n")
+# The heavy connections' own proxy, on the port B.
+bind = {"h2": f"127.0.0.1:{B} proto h2", "tls": f"127.0.0.1:{B} ssl crt {crt} alpn http/1.1"}.get(BULK, f"127.0.0.1:{B}")
+server = f"127.0.0.1:{O2} proto h2" if BULK == "h2be" else f"127.0.0.1:{O}"
+mode = " mode tcp\n" if BULK == "tcp" else ""
+open(d + "/p.cfg", "a").write(f"frontend fbulk\n{mode} bind {bind}\n default_backend bbulk\nbackend bbulk\n{mode} server s {server}\n")
 open(d + "/body", "wb").write(os.urandom(1 << 20))
 def pin(cpus, cmd): return ["taskset", "-c", cpus] + cmd
 null = subprocess.DEVNULL
@@ -47,8 +61,10 @@ try:
                 heavy = None
                 try:
                     listens(F)
-                    bulk = ["h2load", "--h1", "-c", os.environ.get("HC", "8"), "-D", "7"]
-                    bulk += ["-d", d + "/body", url + "100"] if kind == "up" else [url + "1m"]
+                    listens(B)
+                    bulk = ["h2load", "-c", os.environ.get("HC", "8"), "-D", "7"] + ([] if BULK == "h2" else ["--h1"])
+                    big = f"{'https' if BULK == 'tls' else 'http'}://127.0.0.1:{B}/?s="
+                    bulk += ["-d", d + "/body", big + "100"] if kind == "up" else [big + "1m"]
                     heavy = subprocess.Popen(pin("2", bulk), stdout=subprocess.PIPE, stderr=null, text=True)
                     time.sleep(1)
                     log = d + "/log"

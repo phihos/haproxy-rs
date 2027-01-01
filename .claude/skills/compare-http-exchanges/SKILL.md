@@ -1500,3 +1500,9 @@ Timers are not worth an item: with the deadlines of the idle wait and of each re
 saving anything of this kind, bound it that way: the thing left out behind a variable, one build, two runs of it beside
 the unchanged one.
 
+
+## The first piece of an upload
+
+`scripts/first_sends.py HAPROXY never|always` prints what the proxy reads and sends for the first piece of an upload;
+`scripts/first_retry.py HAPROXY` says which uploads go again under `retry-on`, which must not change with it (what is read
+on while connecting comes behind the choice to keep a copy).

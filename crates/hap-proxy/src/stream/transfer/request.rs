@@ -88,7 +88,7 @@ pub(super) async fn receive_arrived<C: Client>(
 
 /// Adds to `message` what has arrived of the request's body and there is room for, without
 /// waiting.
-async fn take_in(client: &mut impl Request, message: &mut Message) {
+pub(super) async fn take_in(client: &mut impl Request, message: &mut Message) {
     client.keep_free(0);
     while !client.complete() {
         let (had, room, data) = (message.used(), message.free_data(), message.data_len());
