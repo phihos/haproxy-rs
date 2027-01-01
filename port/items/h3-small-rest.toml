@@ -1,0 +1,14 @@
+title = "Kept small requests over HTTP/3, and small ones beside downloads with four threads"
+status = "ready"
+priority = 9
+depends_on = ["h3-beside-bulk"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/mux_quic.c: qcc_io_cb(), qcc_io_send()", "src/quic_tx.c: qc_send_mux()"]
+vtc = []
+details = """
+Left by h3-beside-bulk, 1 January, which found that the length of a turn is not the cause (section on turns in compare-quic-interop: read it first).
+1. A kept small request: 83.7k instructions, 63.4k in C; 24 allocations, 110 memcpy, 18 clock_gettime (C 13), 5 polls, 2 tasks spawned. Not worked on yet. First.
+2. Small requests beside downloads of 10 MB, p50 ms, C and ours: one thread .82 and .91, four .29 and .74. With four threads the downloads of C beside them are slower (61 to 271 against 322 to 448), so pace both to the same rate before looking further.
+3. 1.25 datagrams a call in handshakes, 1.00 in C: does a peer see it?
+"""

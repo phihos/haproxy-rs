@@ -1,0 +1,14 @@
+title = "Copies of a large filtered body"
+status = "ready"
+priority = 10
+depends_on = ["filter-cost", "short-kept"]
+touches = ["crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h1/front.rs", "crates/hap-proxy/src/h1/encode.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_response_forward_body()", "src/flt_bwlim.c: bwlim_http_payload()"]
+vtc = []
+details = """
+Left by filter-cost, 1 January. 1 MB through `bwlim-out`, CPU us, C / ours: one connection 814 / 761, without a filter 575 / 562; eight 621 / 649, without 584 / 472; p50 on one connection 2305 / 2808 us.
+1. The body is copied into the message and again into the writer: per request with and without the filter `receive_response` 70 and 33 us, memmove 49 and 5, `_copy_to_iter` 182 and 128, sends 82 and 67. Let the writer send from where the message holds it, as it does without a filter.
+2. Small requests beside compressed 1 MB transfers (`h1mixed.py` with HZ=gzip), p50 C 2657, ours 3882 us.
+3. Instructions above no filter of a small GET: `bwlim` 14.8k (6.1k), compression 213k (195k), SPOE 55.6k (46k). Only where one change takes several of them.
+"""

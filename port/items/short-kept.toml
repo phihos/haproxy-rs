@@ -1,0 +1,14 @@
+title = "Connections with a few requests at one thread, and new ones of HTTP/2"
+status = "ready"
+priority = 8
+depends_on = ["new-connections"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/listener/", "crates/hap-proxy/src/h2/mod.rs", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/session.c: session_accept_fd()", "src/mux_h1.c: h1_init(), h1_release()", "src/fd.c: fd_delete()"]
+vtc = []
+details = """
+Left by new-connections, 1 January.
+1. HTTP/1, five requests a connection, one thread, quiet machine, CPU us a connection, C / base / twin / new: 76.2 / 87.9 / 88.9 / 89.4, with fewer instructions than C (93.3k against 106.6k). So it is the kernel or the cache. `perf stat` and `perf record` on a quiet machine, user and system time apart, system calls by name with their time, and with many connections at once. One more system call was found: `epoll_ctl` DEL before the close, which closing makes needless where no other descriptor refers to the socket (also 1 a health check).
+2. HTTP/2 with one request: 49.8k instructions, 37.9k in C, spread over `h2::serve`, the demultiplexer, about 20 allocations and the spawned tasks.
+3. Not done: the p99 of `return` at saturation, new HTTP/2 connections over TLS, a quiet run with four threads.
+"""

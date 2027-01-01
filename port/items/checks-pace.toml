@@ -1,0 +1,13 @@
+title = "Checks paced only by the clients of their own thread"
+status = "ready"
+priority = 12
+depends_on = ["checks-idle"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/listener/"]
+subsystems = []
+upstream = ["src/task.c: process_runnable_tasks()"]
+vtc = []
+details = """
+Left by checks-idle, 1 January.
+1. `pace::clients` reads the count of connections of the whole process, so that one idle client anywhere paces the checks of every thread: 100 servers every 100 ms with one idle client at one thread, 97 context switches a second, 45 in C. A count for each thread, kept in listener/. `wake_side.py --client=idle`.
+2. Not run on the final code: `cases_reuse_random`, `times.py`; `cases_timing` under load differs by chance, so alone.
+"""

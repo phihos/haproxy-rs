@@ -348,3 +348,13 @@ So the gap is in user space and in no single part. An own event loop can save at
 1 January 2027, `cache-hit-rest`: the cache stores a body from where it lies. Instructions of storing, C / before / after: 1 MB 1,090k / 1,459k / 1,087k, 20 kB 74.7k / 81.5k / 73.6k. Hits of 1 MB over one HTTP/2 connection 540 / 594 (twin 653) / 598 us of CPU, over eight 459 / 492 (445) / 427. Ten streams of 40 kB cost about 2 us more a request than before, in both runs, not explained (`cache-hit-last`).
 
 1 January 2027, `quic-in-flight`: data of a stream which was released while it was under way is credited to the connection up to the stream's final size. Connections to HTTP/3 servers whose downloads are broken off stopped after 7 to 14 transfers before, and do not since; ordinary transfers, 0 of about 4,900 failed on both sides.
+
+1 January 2027, 17:45, the record of `port/performance.jsonl` at a machine load of 3.4: p50 of ours over C's between 0.76 and 1.03 in ten rows, p99 between 0.74 and 1.26, CPU a request between 0.88 and 1.12.
+
+1 January 2027, `new-connections`: closing an HTTP/2 connection zeroes no buffer and gives its read buffer back. Instructions, C / before / after: HTTP/2 with one request 37.9k / 55.1k / 49.8k, with five 135.4k / 158.8k / 149.0k; HTTP/1 with five 106.6k / 97.8k / 93.3k. No gain in CPU time beyond the difference of two equal builds. HTTP/1 with five requests at one thread costs 89 us, 76 in C, though ours runs fewer instructions (`short-kept`).
+
+1 January 2027, `filter-cost`: no turn is given up after a write where the filters would find nothing. 1 MB through `bwlim-out`, `epoll_wait` a request, C / before / after: one connection 72 / 97 / 18, eight 14 / 22 / 3; CPU 814 / 807 (twin 852) / 761 and 621 / 672 (754) / 649 us. Compression of 1 MB over eight 826 / 1006 / 587 us.
+
+1 January 2027, `checks-idle`: a thread runs the checks which fall due next to each other. 100 servers every 100 ms, four threads, no client, context switches a second and CPU ms a second, C / before / twin / after: 340 / 400 / 443 / 185 and 25.3 / 30.3 / 30.2 / 22.4.
+
+1 January 2027, `h3-beside-bulk`: C sends one buffer of a stream a connection and loop, ours more. Passing the loop after a buffer brought ours to C's figure and answered small requests beside downloads no sooner, so it was not taken. The cause with four threads is open (`h3-small-rest`).

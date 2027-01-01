@@ -1,0 +1,15 @@
+title = "Transfers over HTTP/3 to servers which fail where packets are lost"
+status = "ready"
+priority = 8
+depends_on = ["quic-in-flight", "h3-beside-bulk"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/quic_loss.c", "src/quic_cc.c", "src/mux_quic.c: qcc_io_send()"]
+vtc = []
+details = """
+From the review of h3-beside-bulk, 1 January: `stall.py` of compare-quic-interop with CUT=5 (seeds 61 to 76) and CUT=20 (81 to 96), ours on both ends, 12 s each. Without loss and reordering nothing fails but for now and then a run; with both, in 9 of 13 chosen seeds some do, the build of the morning too.
+1. Why does each fail: seeds 75 and 86 (streams which stand still for 6 s), 76, 81, 92, 93 (transfers which end early), 64 and 96 (one of each kind). For a transfer which ends early: which side closed, with what code, and was it right to (idle timeout, flow control, a count of lost packets)? The ring files of TRACE=1 say it.
+2. Seed 68 without loss, only REORDER=10: 14 and 18 failed; seed 74 without either, 400 streams with one thread: 20 and 4 stood still for 6 s, none failed. Is the second only the turn of 400 transfers?
+3. Each cause is a fault of ours, or of the conditions (a connection which really is lost): say which, with the trace. A cure is a test in hap-quic which fails without it.
+The script takes settings from the environment by name (S, G, CUT): a shell variable S of your own breaks it. A run without a DONE line counted nothing.
+"""
