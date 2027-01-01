@@ -202,6 +202,21 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         };
     }
 
+    /// [`Reader::consume`] of the first `n` bytes which hands them out in the buffer they are in,
+    /// what is behind them moving to another.
+    pub fn hand_out(&mut self, n: usize) -> Vec<u8> {
+        let mut out = std::mem::take(&mut self.buffer);
+        if n < out.len() {
+            self.buffer = spare::take(spare::Use::Read);
+            self.buffer.extend_from_slice(&out[n..]);
+            out.truncate(n);
+            self.taken += n;
+        } else {
+            self.taken = 0;
+        }
+        out
+    }
+
     /// Where the unparsed bytes start in the buffer C would hold them in,
     /// which `show errors` tells: behind the header of a message and what has
     /// been taken since it was last empty.
