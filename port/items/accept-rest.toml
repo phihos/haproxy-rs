@@ -12,4 +12,5 @@ Left by accept-last (`reconnect.py`, `fdstate.py` of compare-http-exchanges).
 2. `show fd`, `show sess all`: a client which does not read is `11` or `111` and its server `10122` in C, `21`, `121`, `10121` in ours, which notes nothing of waits to write (cases `bigunread`, `bighalf`).
 accept-last built the accept without the lock and took it back: 28.8 us a connection at 4 threads against 24.6 with it (C 23.8), as threads woken for nothing wait on it and are awake for the next connection. Do not try that again. `perfcount.sh` counts it.
 From request-thin: new connections in the clear at one thread cost 17.7 us in C and 20.9 in ours (shipped builds, `newconn.py`). First of all.
+From p99-threads, 1 January: with each thread pinned to a core (`GLOBAL="cpu-map ..." SCENARIO=return THREADS=4 saturate.py`) the p99 of `return` at saturation is 2.05 to 2.26 ms against 1.6 in C, one run of 8 rounds; cache hits are level. Repeat it; if it stays, `thread_waits.py` says whether connections lie unevenly on the threads (`listener_accept`).
 """
