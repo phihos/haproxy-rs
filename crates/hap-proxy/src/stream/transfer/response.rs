@@ -841,7 +841,7 @@ pub(super) fn receive_response<'r>(
                 Ok(crate::stream::upstream::Parsed { consumed: lent })
             } else {
                 let record = errors_of_response(
-                    &stream.shared,
+                    stream.shared,
                     stream
                         .server_conn
                         .as_ref()
@@ -857,7 +857,7 @@ pub(super) fn receive_response<'r>(
                 parked!(yield_now().await);
                 let left = room.saturating_sub(stream.response.used().saturating_sub(used_before));
                 let record = errors_of_response(
-                    &stream.shared,
+                    stream.shared,
                     stream
                         .server_conn
                         .as_ref()
@@ -914,7 +914,7 @@ pub(super) fn receive_response<'r>(
                 let room = (shared.payload_limit() + stream.response.grown())
                     .saturating_sub(stream.response.used());
                 let record = errors_of_response(
-                    &stream.shared,
+                    stream.shared,
                     stream
                         .server_conn
                         .as_ref()

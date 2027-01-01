@@ -736,7 +736,7 @@ impl<'a> Stream<'a> {
         } else if multiplexed {
             // The stream is refused (`h2c_frt_stream_new`), which `h2_sess_log_strm` tells of.
             if self.shared.global.h2.log_errors == H2LogErrors::Stream {
-                log::unmade_stream(&self.shared, self.session);
+                log::unmade_stream(self.shared, self.session);
             }
         } else {
             return Outcome::Unmade;
@@ -878,7 +878,7 @@ impl<'a> Stream<'a> {
             let timeout = millis(shared.proxies[me.session.frontend].timeouts.client);
             drop(me);
             rarely::rarely(async move {
-                if !transfer::drain_request(&mut client.split().0, &shared, timeout).await {
+                if !transfer::drain_request(&mut client.split().0, shared, timeout).await {
                     return Outcome::Close;
                 }
                 if transfer::client_has_left(client).await {

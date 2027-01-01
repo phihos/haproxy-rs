@@ -31,7 +31,7 @@ pub(crate) struct Attach {
 /// Runs `attach-srv`. A later rule replaces the server; the name stays unless
 /// the later one has a value.
 pub(crate) fn attach_srv(stream: &mut Stream<'_>, path: &[u8], name: Option<&Expr>) {
-    let server = lookup(&stream.shared, path);
+    let server = lookup(stream.shared, path);
     let name = name
         .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
         .map(|sample| sample.data.bytes().to_vec());

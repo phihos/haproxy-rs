@@ -26,7 +26,7 @@ pub(in crate::stream) enum Local<'a> {
 
 fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
     let shared = stream.shared;
-    let sources = stream.reply_sources(&shared);
+    let sources = stream.reply_sources(shared);
     let (status, message) = match local {
         Local::Error(status) => (status, sources.error_message(status, stream)),
         Local::Made(message) => {
@@ -104,7 +104,7 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
         status = 500;
         let shared = stream.shared;
         message = stream
-            .reply_sources(&shared)
+            .reply_sources(shared)
             .error_message(500, stream)
             .ok()
             // The last attempt cannot fail.
@@ -164,7 +164,7 @@ pub(in crate::stream) fn answer<'a, C: Client>(
             if drains {
                 stream.unread = !request.complete();
             } else {
-                stream.record.bytes_in += arrived(&mut request, &shared).await;
+                stream.record.bytes_in += arrived(&mut request, shared).await;
             }
         }
         if client.keeps_alive() {

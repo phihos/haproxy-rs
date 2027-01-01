@@ -130,8 +130,8 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
         return Outcome::Close;
     };
     let mut hs = Hs::default();
-    hs.new_stream(&shared);
-    hs.enter(&shared);
+    hs.new_stream(shared);
+    hs.enter(shared);
     let version = match line.version.as_slice() {
         [_, _, _, _, _, major @ b'1'..=b'3', _, _] => usize::from(major - b'0'),
         _ => 0,
@@ -167,10 +167,10 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
     };
     drop(request_message);
     match end {
-        End::Done => hs.over(&shared),
+        End::Done => hs.over(shared),
         End::Close => return Outcome::Close,
         End::Abort(connection) => {
-            hs.over(&shared);
+            hs.over(shared);
             if connection {
                 client.kill();
             }
@@ -179,19 +179,19 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
         End::Fail(status) => {
             if status == 408 {
                 if exchange.subscribed {
-                    hs.enter(&shared);
+                    hs.enter(shared);
                 }
-                hs.timed_out(&shared);
+                hs.timed_out(shared);
                 hs.flags |= flag::CONN_ERROR;
             }
             if !exchange.started {
-                hs.sent(&shared);
+                hs.sent(shared);
                 respond_error(&stream, client, status, exchange.timeout).await;
             }
             if status != 408 {
-                hs.waiting(&shared);
+                hs.waiting(shared);
             }
-            hs.over(&shared);
+            hs.over(shared);
             // C's HTTP/1 mux reads what a request which is too slow still sends, for
             // the client's time, before it closes.
             if status == 408 {
@@ -441,7 +441,7 @@ async fn run<Q: Request, R: Response>(
         {
             return End::Close;
         }
-        hs.continued(&stream.shared);
+        hs.continued(stream.shared);
         // C's mux sends it before the stream runs again, which may reset.
         yield_now().await;
     }
@@ -449,7 +449,7 @@ async fn run<Q: Request, R: Response>(
     if head.eom() {
         // Within one turn of C's loop its clock stands, and `X-req` says 0.
         exchange.ended = Some(exchange.begun);
-        hs.no_more_data(&shared);
+        hs.no_more_data(shared);
         hs.flags |= flag::EOM_RCVD;
     } else {
         exchange.body = data_length(head);
@@ -468,14 +468,14 @@ async fn run<Q: Request, R: Response>(
     if exchange.ended.is_none() && enough(exchange) {
         hs.flags |= flag::REQ_AFTER_RES;
     }
-    hs.must_drain(&shared);
+    hs.must_drain(shared);
     let drains = exchange.ended.is_none() && !exchange.lost && !enough(exchange);
     exchange.drained = drains;
     if drains {
-        hs.wake_to_drain(&shared);
-        hs.leave(&shared);
-        hs.enter(&shared);
-        hs.must_drain(&shared);
+        hs.wake_to_drain(shared);
+        hs.leave(shared);
+        hs.enter(shared);
+        hs.must_drain(shared);
     }
     while exchange.ended.is_none() && !exchange.lost && !enough(exchange) {
         later = true;
@@ -496,8 +496,8 @@ async fn run<Q: Request, R: Response>(
         if exchange.left {
             return End::Close;
         }
-        hs.scheduled(&shared, !drains);
-        hs.leave(&shared);
+        hs.scheduled(shared, !drains);
+        hs.leave(shared);
         // Only once the whole request is in is a client's leaving the end.
         if !exchange.watches || exchange.ended.is_none() {
             sleep(time).await;
@@ -512,8 +512,8 @@ async fn run<Q: Request, R: Response>(
             return End::Fail(408);
         }
         began_waiting = Some(began);
-        hs.enter(&shared);
-        hs.must_drain(&shared);
+        hs.enter(shared);
+        hs.must_drain(shared);
     }
     let at_once = match respond(
         stream,
@@ -537,17 +537,17 @@ async fn run<Q: Request, R: Response>(
             return stuck(request).await;
         };
         if !exchange.drained {
-            hs.leave(&shared);
+            hs.leave(shared);
         }
         // Since it has sent, which the client has its time from.
         sleep(timeout).await;
         // It has not listened to the client since, so the stream gives it up
         // there. The multiplexer goes on with the connection.
         if !exchange.drained {
-            hs.enter(&shared);
-            hs.timed_out(&shared);
+            hs.enter(shared);
+            hs.timed_out(shared);
             hs.flags |= flag::CONN_ERROR;
-            hs.over(&shared);
+            hs.over(shared);
             hs.released = true;
         }
     }
@@ -555,11 +555,11 @@ async fn run<Q: Request, R: Response>(
     // What is left of the request is read after the response.
     if exchange.ended.is_none() && !exchange.lost {
         if hs.flags & flag::REQ_AFTER_RES != 0 {
-            hs.wake_after_response(&shared);
+            hs.wake_after_response(shared);
         }
-        hs.leave(&shared);
-        hs.enter(&shared);
-        hs.must_drain(&shared);
+        hs.leave(shared);
+        hs.enter(shared);
+        hs.must_drain(shared);
         exchange.subscribed = false;
     }
     while exchange.ended.is_none() && !exchange.lost {
@@ -698,7 +698,7 @@ async fn respond<Q: Request, R: Response>(
         }
         message.set_eom();
         count_response(stream, 200);
-        hs.help(&stream.shared);
+        hs.help(stream.shared);
         return send(stream, response, &mut message, exchange)
             .await
             .map(|()| true)

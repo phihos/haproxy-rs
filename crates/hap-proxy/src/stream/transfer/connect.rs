@@ -55,7 +55,7 @@ pub(crate) fn connect_options(
     let state = &stream.shared.states[stream.backend].servers[server];
     let socks4 = line.settings.socks4_proxy();
     let smart = backend.options.on.contains(Flags::TCP_SMART_CONNECT);
-    let options = server::connect::of_server(&stream.shared, backend, line, state);
+    let options = server::connect::of_server(stream.shared, backend, line, state);
     let netns = match line.settings.namespace {
         Namespace::FromProxyProtocol => server::connect::client_netns(stream),
         _ => options.netns.clone(),
@@ -132,7 +132,7 @@ pub(in crate::stream) async fn count_arrived<C: Client>(stream: &mut Stream<'_>,
     // Attempts which fail come by here with all of a request most have none
     // of left: only the others pay for reading it, on the heap.
     if !request.complete() {
-        stream.record.bytes_in += rarely(arrived(&mut request, &shared)).await;
+        stream.record.bytes_in += rarely(arrived(&mut request, shared)).await;
     }
 }
 
@@ -240,7 +240,7 @@ pub(super) async fn connected<C: Client>(
             &backend.servers[server],
             state.servers[server].use_ssl() == 1,
         ) {
-        reuse::acquire(&shared, &mut stream.session.private, demand).await
+        reuse::acquire(shared, &mut stream.session.private, demand).await
     } else {
         None
     };
@@ -353,8 +353,8 @@ fn new_connection<'a, C: Client>(
             backend: stream.backend,
             server,
         };
-        let mut tls = server::tls::attempt(&shared, stream, server, &proxy_header);
-        if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
+        let mut tls = server::tls::attempt(shared, stream, server, &proxy_header);
+        if tls.is_none() && server::tls::lacking(shared, (stream.backend, server)) {
             return connect_failed(stream, client, server::Failure::Refused).await;
         }
         // What the server of a TLS line agreed to for connections like this one,
@@ -369,7 +369,7 @@ fn new_connection<'a, C: Client>(
         let private = backend.persistence.reuse == Reuse::Never;
         // Boxed from the start: an HTTP/1 connection keeps it so, and this
         // future, which waits for the connection, is the smaller for it.
-        let lease = Box::new(Lease::new(&shared, place, key.clone(), private));
+        let lease = Box::new(Lease::new(shared, place, key.clone(), private));
         let header = !proxy_header.is_empty();
         let options = connect_options(stream, server, source.and_then(|s| s.0), true, header);
         // C closes a connection nobody keeps at once; here its task does, which
@@ -417,7 +417,7 @@ fn new_connection<'a, C: Client>(
                 Err(error) => {
                     let (lease_address, lease_port) = (lease.key.address.clone(), lease.key.port);
                     drop(lease);
-                    server::connect::report(&shared, backend, error);
+                    server::connect::report(shared, backend, error);
                     let failure = server::Failure::of_unbegun(error);
                     stream.count_unbegun(before, failure);
                     stream.record.server_address = Some(match lease_address {
@@ -458,7 +458,7 @@ fn new_connection<'a, C: Client>(
                 setup = Some(tls.behind_connect(stream.timeouts.connect()));
             }
             let attached =
-                mux::start_connecting(&shared, *lease, max_reuse, connecting, first, setup)
+                mux::start_connecting(shared, *lease, max_reuse, connecting, first, setup)
                     .and_then(|connection| Some((connection.attach(thread)?, connection)));
             let Some((handle, connection)) = attached else {
                 stream.end(b"SC");
@@ -477,7 +477,7 @@ fn new_connection<'a, C: Client>(
             return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
         }
         if fixed {
-            let attached = mux::Pending::new(fcgi, &shared, *lease, max_reuse).and_then(|made| {
+            let attached = mux::Pending::new(fcgi, shared, *lease, max_reuse).and_then(|made| {
                 let connection = made.server()?;
                 let handle = connection.attach(thread)?;
                 list(stream, connection, false);
@@ -504,13 +504,13 @@ fn new_connection<'a, C: Client>(
         // What a buffer cannot take is not read, and the close behind it not met.
         let room = shared
             .message_capacity()
-            .saturating_sub(max_rewrite(&shared));
+            .saturating_sub(max_rewrite(shared));
         opening.leaving_seen = client.split().0.body_size() <= room as u64;
         // C installs HTTP/1 on a connection before it is made, unless a handshake
         // has to say what it speaks. The request is then forwarded towards it.
         let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.negotiates());
         opening.mux_first = speaks_h1;
-        let attached = speaks_h1 && forwards_early(&shared);
+        let attached = speaks_h1 && forwards_early(shared);
         let idle = Cell::new(false);
         let (limit, used) = (stream.timeouts.client(), stream.request.used());
         let opened = {
@@ -560,7 +560,7 @@ fn new_connection<'a, C: Client>(
             Err(failure) => {
                 if let Some(error) = opening.unmade {
                     stream.count_unbegun(before, failure);
-                    server::connect::report(&shared, backend, error);
+                    server::connect::report(shared, backend, error);
                     if failure == server::Failure::Unreached {
                         stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
                     }
@@ -628,7 +628,7 @@ fn new_connection<'a, C: Client>(
             return Connected::To(upstream, false);
         }
         // With ALPN the protocol is only known now, and C's lists differ then.
-        let made = mux::Pending::new(fcgi, &shared, *lease, max_reuse);
+        let made = mux::Pending::new(fcgi, shared, *lease, max_reuse);
         let connection = made.and_then(|made| made.established(transport, learn));
         let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
         let Some((handle, connection)) = attached else {

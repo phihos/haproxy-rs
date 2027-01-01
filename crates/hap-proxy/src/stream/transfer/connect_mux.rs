@@ -91,7 +91,7 @@ pub(super) async fn connected_over_quic<C: Client>(
     let made = {
         let (mut request, _) = client.split();
         let dial = crate::quic::backend::Dial {
-            shared: &shared,
+            shared,
             place,
             peer,
             options,
@@ -176,7 +176,7 @@ pub(super) async fn connected_over_quic<C: Client>(
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
     // Its task stays on this thread.
     lease.bound = true;
-    let connection = made.launch(&shared, lease);
+    let connection = made.launch(shared, lease);
     let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
     let Some((handle, connection)) = attached else {
         stream.end(b"SC");
@@ -203,7 +203,7 @@ pub(super) async fn connected_over_qmux<C: Client>(
     let made = {
         let (mut request, _) = client.split();
         let attempt = async {
-            let attempt = crate::quic::backend::connect_qmux(&shared, lease.place, transport);
+            let attempt = crate::quic::backend::connect_qmux(shared, lease.place, transport);
             match limit {
                 Some(limit) => timeout(limit, attempt)
                     .await
@@ -267,7 +267,7 @@ pub(super) async fn connected_over_qmux<C: Client>(
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
     // Its task stays on this thread.
     lease.bound = true;
-    let connection = made.launch(&shared, lease);
+    let connection = made.launch(shared, lease);
     let Some(handle) = connection.attach(thread) else {
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);

@@ -453,12 +453,12 @@ async fn connect(
     }
     // Then one which waits on another thread (`conn_backend_get`).
     let thread = stream.session.thread;
-    let pool = idle::pool(&shared, place);
+    let pool = idle::pool(shared, place);
     if line.settings.pool_max_conn != 0 && pool.counts().shared() > 0 {
         let low = line.settings.pool_low_conn;
-        let taken = idle::take(&shared, place, low, &key, Wanted::Any, thread).await;
+        let taken = idle::take(shared, place, low, &key, Wanted::Any, thread).await;
         if let Some(Taken::Offloaded(moving)) = taken
-            && let Some(found) = conn::resume(&shared, thread, *moving)
+            && let Some(found) = conn::resume(shared, thread, *moving)
         {
             if found.room() > 0 {
                 stream.count_connection(true);
@@ -471,11 +471,11 @@ async fn connect(
     if !state.servers[server].may_connect(line) {
         return Err(Failure::Refused);
     }
-    let tls = server::tls::attempt(&shared, stream, server, &proxy);
-    if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
+    let tls = server::tls::attempt(shared, stream, server, &proxy);
+    if tls.is_none() && server::tls::lacking(shared, (stream.backend, server)) {
         return Err(Failure::Refused);
     }
-    let lease = Lease::new(&shared, place, key, false);
+    let lease = Lease::new(shared, place, key, false);
     let options = connect_options(stream, server, taken, true, !proxy.is_empty());
     let before = stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
@@ -492,7 +492,7 @@ async fn connect(
     .await;
     if let Some(error) = opening.unmade {
         stream.count_unbegun(before, Failure::of_unbegun(error));
-        server::connect::report(&shared, backend, error);
+        server::connect::report(shared, backend, error);
     }
     let mut transport = opened?;
     if opening.tls.is_none() && !proxy.is_empty() {
@@ -509,7 +509,7 @@ async fn connect(
     };
     let max_reuse = line.settings.max_reuse;
     let made = conn::open(
-        &shared, thread, lease, transport, settings, max_reuse, timeouts,
+        shared, thread, lease, transport, settings, max_reuse, timeouts,
     );
     Ok((made.attach(messages.to_vec()), false))
 }

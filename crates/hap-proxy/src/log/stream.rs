@@ -134,7 +134,7 @@ pub(crate) fn accepted(stream: &mut Stream<'_>) -> bool {
             [head.as_bytes(), name, b"/", mode.as_bytes(), b")\n"].concat()
         }
     };
-    say(&shared, at, INFO, &message);
+    say(shared, at, INFO, &message);
     true
 }
 
@@ -270,7 +270,7 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
         Some(None) => return,
         None => INFO,
     };
-    let targets = Targets::of(&shared, at, rule);
+    let targets = Targets::of(shared, at, rule);
     if targets.lines().is_empty() {
         return;
     }

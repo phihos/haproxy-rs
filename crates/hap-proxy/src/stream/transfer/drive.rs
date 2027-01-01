@@ -67,7 +67,9 @@ pub(super) fn both_directions<'r>(
                     };
                 };
                 let cause = match result {
-                    Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
+                    Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => {
+                        Some(b'C')
+                    }
                     Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
                     _ => None,
                 };

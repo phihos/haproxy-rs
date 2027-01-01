@@ -22,7 +22,7 @@ pub struct Asking<'a> {
 impl<'a> From<&'a Stream<'_>> for Asking<'a> {
     fn from(stream: &'a Stream<'_>) -> Asking<'a> {
         Asking {
-            shared: &stream.shared,
+            shared: stream.shared,
             backend: stream.backend,
             frontend: stream.session.frontend,
         }

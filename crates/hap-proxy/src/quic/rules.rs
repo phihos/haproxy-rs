@@ -37,7 +37,7 @@ pub(super) fn run(shared: &Arc<Shared>, arrival: &Arrival) -> Verdict {
     let mut session = session(shared, arrival);
     // A stream which only stands in for the rules, as that of `tcp-request connection`.
     let unused = AtomicU32::new(0);
-    let mut stream = Stream::numbered(&shared, &mut session, Message::new(0), true, &unused);
+    let mut stream = Stream::numbered(shared, &mut session, Message::new(0), true, &unused);
     stream.session_rules = true;
     for rule in rules {
         if let Some(condition) = &rule.condition

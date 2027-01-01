@@ -99,7 +99,7 @@ pub(super) fn run<C: Client>(
 ) -> impl Future<Output = Outcome> {
     async move {
         let shared = stream.shared;
-        match analyse_request(stream, client, &shared).await {
+        match analyse_request(stream, client, shared).await {
             Ok(outcome) => outcome,
             Err(intercept) => answer(stream, client, intercept).await,
         }
@@ -856,7 +856,7 @@ async fn stream_wait<'a, C: Client>(
             () = crate::lua::signalled(signal) => {}
         }
     };
-    if request.complete() || stream.request.free_data() <= max_rewrite(&shared) {
+    if request.complete() || stream.request.free_data() <= max_rewrite(shared) {
         return Ok(tokio::select! {
             () = timer => Woken::Turn,
             () = request.gone(None) => Woken::Gone,
@@ -957,7 +957,7 @@ async fn hold_request<'a, C: Client>(
                 // C: the rule is run once more, to end it, and still yields.
                 let shared = stream.shared;
                 crate::log::proxy_event(
-                    &shared,
+                    shared,
                     &shared.proxies[stream.backend],
                     // LOG_WARNING
                     4,
@@ -1002,9 +1002,9 @@ async fn hold_request<'a, C: Client>(
             expect_continue(stream, client, timeout).await?;
             let deadline = millis(time).map(|t| Instant::now() + t);
             let (mut request, _) = client.split();
-            request.keep_free(max_rewrite(&shared));
+            request.keep_free(max_rewrite(shared));
             let mut said = false;
-            while !body_arrived(&mut stream.request, at_least, max_rewrite(&shared), large)
+            while !body_arrived(&mut stream.request, at_least, max_rewrite(shared), large)
                 && !request.complete()
             {
                 if !std::mem::replace(&mut said, true) {
@@ -1159,7 +1159,7 @@ impl BodyWait {
     pub fn over(&self, stream: &mut Stream<'_>) -> bool {
         let large = stream.shared.large_capacity();
         let large = large.filter(|_| self.large_buffer);
-        let reserve = max_rewrite(&stream.shared);
+        let reserve = max_rewrite(stream.shared);
         body_arrived(&mut stream.response, self.at_least, reserve, large)
     }
 }
@@ -1328,7 +1328,7 @@ fn run_response_rules<'r>(
 pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
     stream.enter_response_scope();
     let shared = stream.shared;
-    for (proxy, ran) in response_proxies(&shared, stream).into_iter().flatten() {
+    for (proxy, ran) in response_proxies(shared, stream).into_iter().flatten() {
         let sets = sets(proxy, ran, |p| &p.http_after_response);
         let mut at = Position::default();
         at.refuse(Refusal::NotAllowed);

@@ -1010,7 +1010,7 @@ fn unmade(mut stream: Stream<'_>, handshaken: bool) {
         .then(hap_net::ResetDropped::new);
     if handshaken {
         log::handshake_error(
-            &stream.shared,
+            stream.shared,
             stream.session,
             hap_net::ErrorCode::None,
             None,

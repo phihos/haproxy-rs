@@ -117,7 +117,7 @@ async fn analyse(stream: &mut Stream<'_>, which: Which) -> bool {
 pub(super) async fn start(stream: &mut Stream<'_>) -> bool {
     let shared = stream.shared;
     let frontend = stream.session.frontend;
-    match filters::attach(&shared, frontend, stream) {
+    match filters::attach(shared, frontend, stream) {
         Ok(chain) => stream.filters = chain,
         Err(_) => {
             stream.end(b"IC");
@@ -149,7 +149,7 @@ pub(super) async fn set_backend(stream: &mut Stream<'_>) -> bool {
     let shared = stream.shared;
     let (frontend, backend) = (stream.session.frontend, stream.backend);
     let mut chain = stream.filters.take();
-    let attached = filters::attach_backend(&shared, &mut chain, frontend, backend, stream);
+    let attached = filters::attach_backend(shared, &mut chain, frontend, backend, stream);
     stream.filters = chain;
     if attached.is_err() {
         stream.end(b"IC");

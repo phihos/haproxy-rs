@@ -711,9 +711,9 @@ pub(super) async fn run(
         let client = Some(Mux::of_client(&client_response));
         (
             stream
-                .forwarding(&shared, Direction::Request, Mux::of_server(multiplexed))
+                .forwarding(shared, Direction::Request, Mux::of_server(multiplexed))
                 .map(Forwarding::late),
-            stream.forwarding(&shared, Direction::Response, client),
+            stream.forwarding(shared, Direction::Response, client),
         )
     };
     let contstats = stream.counts_running();
@@ -749,7 +749,7 @@ pub(super) async fn run(
         match &mut server {
             Server::H1(reader, parser, writer, socket, _) if gone => {
                 let silent = server_gone(
-                    &shared,
+                    shared,
                     (reader, parser),
                     &mut client_request,
                     &mut client_response,
@@ -773,7 +773,7 @@ pub(super) async fn run(
                     };
                     let server = To::H1(writer);
                     up(
-                        &shared,
+                        shared,
                         &mut client_request,
                         server,
                         splice,
@@ -787,7 +787,7 @@ pub(super) async fn run(
             }
             Server::H1(reader, parser, writer, socket, _) => tokio::try_join!(
                 up(
-                    &shared,
+                    shared,
                     &mut client_request,
                     To::H1(writer),
                     Splice {
@@ -802,7 +802,7 @@ pub(super) async fn run(
                 closing(
                     &activity,
                     down(
-                        &shared,
+                        shared,
                         (reader, parser),
                         &mut client_response,
                         Splice {
@@ -819,7 +819,7 @@ pub(super) async fn run(
             .map(|_| ()),
             Server::H2(stream) => tokio::try_join!(
                 up(
-                    &shared,
+                    shared,
                     &mut client_request,
                     To::H2(stream),
                     Splice {
@@ -833,7 +833,7 @@ pub(super) async fn run(
                 ),
                 closing(
                     &activity,
-                    down_stream(&shared, stream, &mut client_response, &activity, &received)
+                    down_stream(shared, stream, &mut client_response, &activity, &received)
                 ),
             )
             .map(|_| ()),

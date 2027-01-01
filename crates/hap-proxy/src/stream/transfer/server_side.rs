@@ -48,7 +48,7 @@ impl Server {
                     request.describe(crate::fcgi::Client {
                         source: stream.client.source,
                         destination: stream.client.destination,
-                        https: crate::tls::on_line(&shared, stream.session),
+                        https: crate::tls::on_line(shared, stream.session),
                         check: false,
                     });
                 }
@@ -100,7 +100,7 @@ impl Server {
             && stream.shared.logs.trace.on(h1t::SOURCE)
         {
             let session = stream.session.client_fd.map_or(0, |fd| fd as usize + 1);
-            let side = h1t::server(&stream.shared, session, stream.backend, reused);
+            let side = h1t::server(stream.shared, session, stream.backend, reused);
             reader.trace = Some(side.clone());
             request_writer.trace = Some(side);
         }
@@ -168,7 +168,7 @@ impl Server {
                     .connections
                     .session_server_connections;
                 if let Some((transport, lease)) = reuse::release(
-                    &stream.shared,
+                    stream.shared,
                     &mut stream.session.private,
                     stream.session.thread,
                     most,

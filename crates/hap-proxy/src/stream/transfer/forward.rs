@@ -272,14 +272,14 @@ pub(super) fn forward<C: Client>(
             // Each is written where it is pinned: a future which is bound first and
             // pinned then is copied whole, its kilobytes.
             let request = std::pin::pin!(send_request(
-                (&shared, backend_at, &filters, cell),
+                (shared, backend_at, &filters, cell),
                 &mut client_request,
                 &mut sink,
                 &progress,
                 client_timeout,
             ));
             let response = std::pin::pin!(receive_response(
-                &shared,
+                shared,
                 cell,
                 &mut source,
                 &mut written.exchange,

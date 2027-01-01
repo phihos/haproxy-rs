@@ -356,7 +356,7 @@ impl Stream<'_> {
     /// Tells `observe` what the traffic showed of the stream's server.
     pub(crate) fn observe(&self, observed: Observed) {
         if let Some(server) = self.server {
-            crate::checks::observe(&self.shared, self.backend, server, observed);
+            crate::checks::observe(self.shared, self.backend, server, observed);
         }
     }
 
@@ -515,7 +515,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         if let Some(server) = queues.take_ready(load) {
             stream.server = Some(server);
             balancer.take(server);
-            stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
+            stream.slot = Some(Slot::new(shared, backend, server, thread, &stream.kill));
             return Assign::Ready(server);
         }
         let (key, granted) = queues.join(load, (group, None), priority, now, stream.persist.force);
@@ -534,14 +534,14 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     // A server which only redirects is not waited for, however full it is.
     if redirects(stream, proxy, server) {
         balancer.take_uncounted(server);
-        stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
+        stream.slot = Some(Slot::new(shared, backend, server, thread, &stream.kill));
         return Assign::Ready(server);
     }
     if load.max_conn(server) == 0
         || load.queued(server) == 0 && load.served(server) < load.dynamic_max(server)
     {
         balancer.take(server);
-        stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
+        stream.slot = Some(Slot::new(shared, backend, server, thread, &stream.kill));
         return Assign::Ready(server);
     }
     let mut queues = queues.unwrap_or_else(|| state.queues.lock());

@@ -563,7 +563,7 @@ pub(super) async fn run<C: Client>(
                     };
                     let none = !out.head_done && io.response.status_line().is_none();
                     if matches!(now, Step::Done | Step::Failed) && none {
-                        internal_error(&shared, &mut io);
+                        internal_error(shared, &mut io);
                         now = Step::Done;
                     }
                     if now == Step::Done {
@@ -572,7 +572,7 @@ pub(super) async fn run<C: Client>(
                         // Those of C's own applets.
                         if service.name().starts_with(b"<") {
                             let how = crate::trace::applet::End::Taken;
-                            crate::trace::applet::ended(&shared, service.name(), true, how);
+                            crate::trace::applet::ended(shared, service.name(), true, how);
                         }
                     }
                     step = Some(now);
@@ -586,7 +586,7 @@ pub(super) async fn run<C: Client>(
                 };
                 let delivered = out
                     .deliver(
-                        &shared,
+                        shared,
                         stream,
                         &mut response,
                         &mut io,

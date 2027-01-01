@@ -594,7 +594,7 @@ pub(crate) fn allow_early(
     if listed {
         // Without knowing what the server speaks nothing can be written yet.
         let negotiated = clients.negotiated.read();
-        let since = standing(&stream.shared, at);
+        let since = standing(stream.shared, at);
         let kept = negotiated
             .get(&at)
             .filter(|(k, kept)| k == key && kept.since == since)?;
@@ -630,7 +630,7 @@ pub(crate) fn quic_ahead(stream: &Stream<'_>, server: usize, key: &Key, attempt:
     let clients = &stream.shared.tls.servers;
     attempt.learn = Some(key.clone());
     let negotiated = clients.negotiated.read();
-    let since = standing(&stream.shared, at);
+    let since = standing(stream.shared, at);
     let found = negotiated
         .get(&at)
         .filter(|(k, kept)| k == key && kept.since == since);

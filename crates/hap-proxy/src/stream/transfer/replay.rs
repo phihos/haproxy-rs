@@ -108,7 +108,7 @@ pub(super) async fn outgoing_request<C: Client>(
 /// Adds to the stream's request what has been read of its body while it waited for its server,
 /// through the filters which look at it: in C they are asked while it waits.
 async fn take_held<C: Client>(stream: &mut Stream<'_>, client: &mut C, filters: Option<&Filters>) {
-    let rewrite = max_rewrite(&stream.shared);
+    let rewrite = max_rewrite(stream.shared);
     let filters = filters.filter(|f| f.filters_data(Direction::Request));
     let mut more = None;
     {

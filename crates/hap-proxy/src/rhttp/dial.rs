@@ -52,7 +52,7 @@ fn without_client<T>(
 ) -> T {
     let unused = Default::default();
     let message = Message::new(0);
-    let mut stream = Stream::numbered(&shared, session, message, true, &unused);
+    let mut stream = Stream::numbered(shared, session, message, true, &unused);
     stream.session_rules = true;
     ask(&mut stream)
 }

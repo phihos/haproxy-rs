@@ -281,7 +281,7 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn client_is_tls(&self) -> bool {
-        crate::tls::on_line(&self.shared, self.session)
+        crate::tls::on_line(self.shared, self.session)
     }
 
     fn tls(&self) -> Option<&ConnectionData> {
@@ -653,7 +653,7 @@ impl hap_sample::Context for Stream<'_> {
                 (server.name.as_slice(), i64::from(server.id))
             }),
             listener: Some((
-                options::listener_name(&self.shared, self.session),
+                options::listener_name(self.shared, self.session),
                 self.session.listener,
             )),
         }
@@ -729,7 +729,7 @@ impl hap_sample::Context for Stream<'_> {
 
 impl LogContext for Stream<'_> {
     fn frontend_is_ssl(&self) -> bool {
-        crate::tls::on_line(&self.shared, self.session)
+        crate::tls::on_line(self.shared, self.session)
     }
 
     fn ssl_version(&self) -> Option<&[u8]> {
@@ -999,7 +999,7 @@ impl Target for Stream<'_> {
         // The `connection` and `session` rules run before C has a stream.
         if matches!(rule.origin, "tcp-req-conn" | "tcp-req-sess") {
             let shared = self.shared;
-            log::session_rule_log(&shared, self.session, rule);
+            log::session_rule_log(shared, self.session, rule);
         } else {
             log::rule_log(self, rule);
         }
@@ -1017,11 +1017,11 @@ impl Target for Stream<'_> {
 
     fn error_message(&mut self, status: u16) -> Option<Message> {
         let shared = self.shared;
-        self.reply_sources(&shared).error_message(status, self).ok()
+        self.reply_sources(shared).error_message(status, self).ok()
     }
 
     fn shared(&self) -> &Arc<Shared> {
-        &self.shared
+        self.shared
     }
 
     fn session(&self) -> &crate::session::Session {
