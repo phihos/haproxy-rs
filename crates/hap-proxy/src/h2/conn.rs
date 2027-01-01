@@ -147,7 +147,8 @@ impl Config {
 
     /// Our SETTINGS frame (`h2c_send_settings`).
     pub fn settings(&self) -> Vec<u8> {
-        let mut values = Vec::new();
+        // All that can be said, so that it does not grow.
+        let mut values = Vec::with_capacity(6);
         if self.back {
             values.push((setting::ENABLE_PUSH, 0));
         }

@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 /// Limit of one data block.
 const MAX_BLOCK_LEN: u32 = 256 << 20;
 const OVERHEAD: u32 = BLOCK_OVERHEAD as u32;
+/// The descriptors a table has room for from its first block on.
+const FIRST_SLOTS: usize = 8;
 
 #[derive(Debug, Clone)]
 struct Slot {
@@ -170,6 +172,11 @@ impl Store {
         }
         let addr = self.reserve(len);
         self.data += len;
+        // A short head has a start line, a few fields and its end: room for those at
+        // once, so that the table does not grow twice.
+        if self.slots.capacity() == 0 {
+            self.slots.reserve(FIRST_SLOTS);
+        }
         self.slots.push_back(Slot {
             block: Some(block),
             addr,

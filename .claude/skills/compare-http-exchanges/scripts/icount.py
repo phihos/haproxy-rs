@@ -2,11 +2,13 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue track track3 stickon close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue track track3 stickon close cache stats ret retclose retfive h2new log closelog tcp h2 h2ret h2up fcgi
 (`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
 with SIZE bytes, default 100. SIZE=BYTES/RECORD sets the size of its records; MPX=1 takes several requests on a connection
 to it. SIZE also makes the answer of the HTTP/2 server of `h2up` larger. What one piece of a body costs is the
 difference of a large SIZE and 100 by the number of pieces.)
+`retfive` and `h2new` count a whole new connection which makes KEEP requests (`retfive` 5, `h2new` 1, over HTTP/2 in
+the clear) of `return` and is closed: `retfive` less `retclose` is four requests on a kept connection.
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
     icount.py sum OUT N callees PATTERN [TOP]     what the functions which match spend it in, their callees included
@@ -48,8 +50,8 @@ def port_low():
 
 
 def configure(d, mode, fe, be):
-    h2 = mode in ("h2", "h2ret")
-    ret = mode in ("ret", "retclose", "h2ret")
+    h2 = mode in ("h2", "h2ret", "h2new")
+    ret = mode in ("ret", "retclose", "retfive", "h2ret", "h2new")
     log = mode in ("log", "closelog")
     g = "global\n  nbthread %s\n  maxconn %s\n  chroot /\n" % (os.environ.get("NBTHREAD", "1"), os.environ.get("MAXC", "100"))
     dfl = "defaults\n  mode http\n  timeout client 300s\n  timeout server 300s\n  timeout connect 50s\n"
@@ -156,8 +158,52 @@ def close_client(fe, n, conns=1):
         while s.recv(65536): pass
         s.close()
 
+def five_client(fe, n):
+    """A connection, so many requests one after another, the last one asking to close, and the end."""
+    keep = int(os.environ.get("KEEP", "5"))
+    for _ in range(n):
+        s = socket.create_connection(("127.0.0.1", fe))
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for i in range(keep):
+            s.sendall(b"GET /100 HTTP/1.1\r\nhost: x\r\n" + (b"connection: close\r\n" if i == keep - 1 else b"") + b"\r\n")
+            got = b""
+            while not got.endswith(b"x" * 100):
+                more = s.recv(65536); assert more, got
+                got += more
+        while s.recv(65536): pass
+        s.close()
+
+def h2_new_client(fe, n):
+    """A connection over HTTP/2 in the clear, KEEP requests (1) one after another, GOAWAY and the end, as conns.rs does."""
+    def frame(kind, flags, stream, payload):
+        return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+    keep = int(os.environ.get("KEEP", "1"))
+    for _ in range(n):
+        s = socket.create_connection(("127.0.0.1", fe))
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        out = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0, b"")
+        buf = b""
+        for i in range(keep):
+            stream = 2 * i + 1
+            s.sendall(out + frame(1, 5, stream, b"\x82\x86\x84\x01\x01x"))
+            out, ended = b"", False
+            while not ended:
+                while len(buf) >= 9 and len(buf) >= 9 + int.from_bytes(buf[:3], "big"):
+                    length, kind, flags = 9 + int.from_bytes(buf[:3], "big"), buf[3], buf[4]
+                    of, buf = int.from_bytes(buf[5:9], "big"), buf[length:]
+                    assert kind not in (3, 7), kind
+                    if kind in (0, 1) and flags & 1 and of == stream: ended = True
+                    elif kind == 4 and not flags & 1: out += frame(4, 1, 0, b"")
+                if not ended:
+                    more = s.recv(65536); assert more, buf
+                    buf += more
+        s.sendall(out + frame(7, 0, 0, bytes(8)))
+        s.close()
+
 def drive(mode, fe, n, conns):
     if mode in ("close", "retclose", "closelog"): close_client(fe, n)
+    elif mode == "retfive": five_client(fe, n)
+    elif mode == "h2new": h2_new_client(fe, n)
     elif mode.startswith("h2") and mode != "h2up" and os.environ.get("H2CONNS"):
         many = int(os.environ["H2CONNS"])
         batch = int(os.environ.get("BATCH", "20"))
@@ -191,7 +237,7 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
             subprocess.run(["rustc", "-O", source, "-o", d + "/app"], check=True)
             port = ("m:%d" if os.environ.get("MPX") else "%d") % be
             procs.append(subprocess.Popen([d + "/app", "%s=%s" % (port, os.environ.get("SIZE", "100"))], stderr=subprocess.DEVNULL))
-        elif not mode.startswith("ret") and mode not in ("h2ret", "stats"):
+        elif not mode.startswith("ret") and mode not in ("h2ret", "h2new", "stats"):
             procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
         cfg = configure(d, mode, fe, be)
         cmd = [binary, "-f", cfg, "-db"]

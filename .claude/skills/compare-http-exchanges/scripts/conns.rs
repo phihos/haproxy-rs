@@ -2,7 +2,7 @@
 //! one after another, the end, over and over. `rustc -O conns.rs`, then
 //!     conns PORT h1|h2 REQUESTS CONNECTIONS SECONDS
 //! HTTP/1 asks the server to close with the last request and reads to its end; HTTP/2 (without TLS, by prior
-//! knowledge) sends GOAWAY and closes. Prints the connections done.
+//! knowledge) sends GOAWAY and closes. Prints the connections done and those which failed.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static DONE: AtomicU64 = AtomicU64::new(0);
+static FAILED: AtomicU64 = AtomicU64::new(0);
 
 /// Reads until `end` says that the bytes so far are a whole answer.
 fn answer(s: &mut TcpStream, buf: &mut Vec<u8>, end: impl Fn(&[u8]) -> Option<usize>) -> Option<()> {
@@ -96,13 +97,15 @@ fn main() {
         .map(|_| {
             std::thread::spawn(move || {
                 while Instant::now() < end {
-                    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else { continue };
+                    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else {
+                        FAILED.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    };
                     let _ = s.set_nodelay(true);
                     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
                     let done = if http2 { h2(&mut s, requests) } else { h1(&mut s, requests) };
-                    if done.is_some() {
-                        DONE.fetch_add(1, Ordering::Relaxed);
-                    }
+                    let count = if done.is_some() { &DONE } else { &FAILED };
+                    count.fetch_add(1, Ordering::Relaxed);
                 }
             })
         })
@@ -110,5 +113,5 @@ fn main() {
     for t in threads {
         let _ = t.join();
     }
-    println!("{}", DONE.load(Ordering::Relaxed));
+    println!("{} {}", DONE.load(Ordering::Relaxed), FAILED.load(Ordering::Relaxed));
 }

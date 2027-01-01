@@ -273,6 +273,13 @@ pub(crate) async fn run(
     }
 }
 
+thread_local! {
+    /// Where what a closing connection still brings is read to. Zeroing 4 kB
+    /// for each one was a seventh of the instructions of a connection with one
+    /// request.
+    static SCRATCH: RefCell<[u8; 4096]> = const { RefCell::new([0; 4096]) };
+}
+
 /// [`watch::Receiver::changed`] as a future which gives the receiver back, so
 /// that one wait can last across the turns of a loop.
 async fn state_changed(mut state: watch::Receiver<State>) -> (watch::Receiver<State>, bool) {
@@ -793,8 +800,7 @@ fn serve(
         let _ = transport.shutdown().await;
         // What the client has sent already is taken, so that closing does not
         // reset what it has not read yet.
-        let mut scratch = vec![0; 4096];
-        discard_arrived(&mut transport, &mut scratch, 16);
+        SCRATCH.with_borrow_mut(|scratch| discard_arrived(&mut transport, scratch, 16));
     }
 }
 
