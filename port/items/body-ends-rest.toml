@@ -1,0 +1,17 @@
+title = "Faulty request bodies: HTTP/2 and HTTP/3 clients, waits of the connect, what filters leave"
+status = "ready"
+priority = 7
+depends_on = ["body-ends", "cache-forward-h2"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h3/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_frt_handle_data(), h2c_handle_headers()", "src/http_ana.c: http_wait_for_request_body()", "src/mux_quic.c", "src/h3.c"]
+vtc = []
+details = """
+Left by body-ends, 1 January (section "A body which turns out bad" of compare-filters; each matrix over sizes around a buffer, one or two writes, new and kept servers of HTTP/1, HTTP/2 and FastCGI, C twice for its spread).
+1. A fault which arrives while the connect waits or between two attempts: C ends at once, `PC` with status -1 (http_ana.c 982); ours `cC` at `timeout client`. `transfer/connect.rs`: the sleep of `connect_failed` and the waits of the connect read the client without parsing. First.
+2. HTTP/2 clients whose data does not agree with content-length (`body_len`, mux_h2.c 4143 and 4206): too short, server of HTTP/1: C `CH` 400 (`CC` -1 in one write), ours `IH` 500; too long in one write: C `CC`, ours `CH`. What the server gets, the counters and the frames to the client as in C.
+3. The same for HTTP/3 clients, and for HTTP/3 servers, which nobody has compared.
+4. Servers of HTTP/2 (`proto h2`): 16 of 64 cases without a filter, C with itself 4.
+5. Good bodies with a filter: C writes the second read as a chunk or frame of its own, ours sometimes one for both; compression output 5 to 10 bytes apart (`look_again` in stream/filtering.rs); kept HTTP/1 connections with `filter trace`: `bin` 854622 against 848478.
+6. `show errors` of a FastCGI backend: C names `<NONE>` as the backend, ours `b`.
+"""
