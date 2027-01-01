@@ -303,7 +303,9 @@ fn service_ready<'a, C: Client>(
             return Outcome::Close;
         };
         stream.publish_service(service.name());
-        super::service::run(stream, client, service).await
+        let outcome = super::service::run(stream, client, service).await;
+        answered(stream);
+        outcome
     })
 }
 
@@ -350,7 +352,15 @@ pub(super) async fn answer<C: Client>(
         }
     };
     stream.end(&termination);
-    transfer::answer(stream, client, local).await
+    let outcome = transfer::answer(stream, client, local).await;
+    answered(stream);
+    outcome
+}
+
+/// An answer which the proxy has made itself is an exchange as one which a server has made: beside bulk
+/// transfers it is what waits for their turns ([`crate::h1::exchange_passed`]).
+fn answered(stream: &Stream<'_>) {
+    crate::h1::exchange_passed(stream.record.bytes_in + stream.sent.res_out);
 }
 
 /// The request of a stream whose frontend rules ended with `act.ABORT`: nothing chooses a backend, and what

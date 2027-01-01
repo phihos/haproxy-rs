@@ -5,7 +5,8 @@
 
 20 connections of 25 requests a second each for 5 s (THREADS= of the proxy, 1), beside `HC` (8) connections of h2load which
 move all they can, KINDS=down,up. The origin is the reference (`mode haterm`) on core 1, the proxy is on core 0 (with
-THREADS above 1 on all), the heavy client on 2, the light one on 3. A line a run: p50, p99 and p999 of the small requests
+THREADS above 1 on all; SMALL=return has the proxy
+answer the small ones itself), the heavy client on 2, the light one on 3. A line a run: p50, p99 and p999 of the small requests
 in microseconds, how many there were, MB a second of the bulk and the proxy's CPU a GB of it (the small requests included); then
 the medians. Builds take turns. A round whose bulk figure is far below the others' says nothing."""
 import os, socket, subprocess, sys, tempfile, time, statistics, shutil, resource
@@ -18,7 +19,9 @@ O, F = port(), port()
 H = "global\n nbthread %s\n maxconn 500\ndefaults\n mode http\n timeout client 300s\n timeout server 300s\n timeout connect 5s\n"
 open(d + "/o.cfg", "w").write(H % 1 + f"frontend o\n mode haterm\n bind 127.0.0.1:{O}\n")
 T = int(os.environ.get("THREADS", "1"))
-open(d + "/p.cfg", "w").write(H % T + f"frontend f\n bind 127.0.0.1:{F}\n default_backend b\nbackend b\n server s 127.0.0.1:{O}\n")
+# SMALL=return: the small requests are answered by the proxy itself, the bulk still goes to the server.
+own = " http-request return status 200 content-type text/plain string " + "x" * 100 + " if { url_param(s) 100 }\n" if os.environ.get("SMALL") == "return" else ""
+open(d + "/p.cfg", "w").write(H % T + f"frontend f\n bind 127.0.0.1:{F}\n{own} default_backend b\nbackend b\n server s 127.0.0.1:{O}\n")
 open(d + "/body", "wb").write(os.urandom(1 << 20))
 def pin(cpus, cmd): return ["taskset", "-c", cpus] + cmd
 null = subprocess.DEVNULL
