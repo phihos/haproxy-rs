@@ -1,0 +1,14 @@
+title = "What HTTP/3 costs beside C, in the shipped build"
+status = "ready"
+priority = 8
+depends_on = []
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/quic_conn.c", "src/quic_tx.c", "src/quic_rx.c", "src/mux_quic.c", "src/h3.c"]
+vtc = []
+details = """
+The performance record has no HTTP/3, and the last figures of it are of builds without the profile (compare-quic-interop).
+1. One table, shipped build, C and a twin, 1 and 4 threads: small requests kept on few and on many connections, new connections with one request (full handshake, resumed, 0-RTT), downloads and uploads of 100 kB, 1 MB and 10 MB, small requests beside large transfers, a loss of 1%: CPU, rate, p50, p99, p999, system calls and datagrams a send. Memory of an idle connection, of one with an open request, of a stalled download.
+2. Count what the largest gaps are made of (allocations, copies, cipher calls, sends, timers, wake-ups) in C and in ours, then take the largest first.
+3. A script which gives the main rows in about a minute, in the form `performance.py` can take over, so that the record has HTTP/3 from now on.
+"""
