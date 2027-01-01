@@ -105,6 +105,17 @@ both have is the stream's. Take CPU figures of one client with care, twins diffe
 measure against (CPU per request, latency at a fixed rate); `../compare-http-exchanges/scripts/icount.py BINARY fcgi
 ir 3000 OUT` counts instructions per kept request, which holds on a loaded machine.
 
+## Many requests on one connection
+
+`mixed.py WORK NAME=BINARY... [--conns mpx,own] [--front h1|tls|h2]` times 1 kB requests beside large ones, with
+`fcgi_app.rs` on an `m:` port (multiplexed, one record of each request in turn). Whatever a connection's task does for
+each stream at each turn shows at `--busy 400`, not in a count of one kept request.
+
+- Run more than 16384 requests over few connections: a connection's identifiers end at 32767 and another is made. The
+  application's last line per connection says how many requests and the highest identifier it saw.
+- `h2load --rps` counts requests as `errored`, though no connection failed and every log line is a 200, once answers
+  take longer than its tick: compare latencies, and check for lost requests without `--rps`.
+
 ## Ends (`term_events`)
 
 The server's mux and endpoint slots come from two places of mux_fcgi.c: `fcgi_conn_report_term_evt` (the connection:
