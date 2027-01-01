@@ -37,8 +37,9 @@ impl Fields {
     }
 }
 
-/// The most a piece of a body holds.
-const PIECE: usize = 16 * 1024;
+/// The most a piece of a body holds. Long, so that a hit sends the body from where it lies: what a
+/// buffer of the client's side takes seldom reaches over the end of one.
+pub(crate) const PIECE: usize = 256 * 1024;
 
 /// The whole pieces of the bodies of one cache which are gone, for the ones to
 /// come. A full cache takes and frees on whichever thread a request is on, and
@@ -93,6 +94,8 @@ pub struct Body {
     first: Vec<u8>,
     more: Vec<Vec<u8>>,
     len: usize,
+    /// The length told beforehand, 0 without one: the last piece is taken as long as it will be.
+    told: usize,
     pool: Option<Arc<Pool>>,
 }
 
@@ -134,6 +137,7 @@ impl Body {
 
     /// Room for `length` bytes to come, as far as the first piece goes.
     pub(crate) fn expect(&mut self, length: usize) {
+        self.told = length;
         // A whole one comes from the pool.
         if length < PIECE {
             self.first.reserve_exact(length);
@@ -158,10 +162,14 @@ impl Body {
         }
         while !data.is_empty() {
             let at = self.len / PIECE;
-            // Behind the first one, a whole piece is taken at once, so that a
-            // body whose length nobody has told does not grow one in steps.
+            // Behind the first one, a piece is taken at once, whole where nobody has told how long
+            // the body is, so that one does not grow in steps.
             if at > self.more.len() {
-                self.more.push(Body::whole(self.pool.as_ref()));
+                let rest = self.told.saturating_sub(self.len);
+                self.more.push(match rest {
+                    1.. if rest < PIECE => Vec::with_capacity(rest),
+                    _ => Body::whole(self.pool.as_ref()),
+                });
             }
             let piece = match at {
                 0 => &mut self.first,

@@ -226,8 +226,10 @@ fn an_expired_variant_on_the_way_to_the_wanted_one_is_dropped() {
 
 #[test]
 fn a_body_in_pieces_reads_as_one() {
-    let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
-    for step in [1, 1000, 16 * 1024, 16 * 1024 + 1, data.len()] {
+    let piece = crate::store::PIECE;
+    let total = 2 * piece + 100_000;
+    let data: Vec<u8> = (0..total as u32).map(|i| (i % 251) as u8).collect();
+    for step in [1, 1000, 16 * 1024, piece + 1, data.len()] {
         let mut body = crate::store::Body::default();
         if step != 1000 {
             body.expect(data.len());
@@ -235,7 +237,16 @@ fn a_body_in_pieces_reads_as_one() {
         data.chunks(step).for_each(|part| body.push(part));
         body.shrink();
         assert_eq!(body.len(), data.len());
-        for from in [0, 1, 16383, 16384, 16385, 50_000, 99_999, 100_000] {
+        for from in [
+            0,
+            1,
+            piece - 1,
+            piece,
+            piece + 1,
+            2 * piece,
+            total - 1,
+            total,
+        ] {
             let read: Vec<u8> = body.from(from).flatten().copied().collect();
             assert_eq!(read, data[from..], "step {step}, from {from}");
         }
@@ -245,29 +256,32 @@ fn a_body_in_pieces_reads_as_one() {
 /// The pieces of a body which is gone make the next, as long as the cache has room for them.
 #[test]
 fn whole_pieces_are_used_again() {
-    let pool = crate::store::Pool::new(8 * 16 * 1024);
-    let data: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
-    let filled = |length: usize| {
+    let piece = crate::store::PIECE;
+    let pool = crate::store::Pool::new(8 * piece);
+    let data: Vec<u8> = (0..4 * piece as u32).map(|i| (i % 251) as u8).collect();
+    let filled = |length: usize, told: bool| {
         let mut body = crate::store::Body::of(pool.clone());
-        body.expect(length);
+        if told {
+            body.expect(length);
+        }
         data[..length].chunks(3000).for_each(|part| body.push(part));
         body.shrink();
         let read: Vec<u8> = body.from(0).flatten().copied().collect();
         assert_eq!(read, data[..length]);
         body
     };
-    let first = filled(50_000);
-    // The last piece was cut: the whole one it came in is spare.
-    assert_eq!(pool.spare(), 1);
+    // A last piece whose length was told is taken as long as it is.
+    let first = filled(3 * piece + 100, true);
+    assert_eq!(pool.spare(), 0);
     drop(first);
-    assert_eq!(pool.spare(), 4);
-    // Three of the four, one of which is cut again.
-    let second = filled(40_000);
-    assert_eq!(pool.spare(), 2);
+    assert_eq!(pool.spare(), 3);
+    // One which was not is cut, and the whole one it came in is spare again.
+    let second = filled(piece + 100, false);
+    assert_eq!(pool.spare(), 3);
     // Among them the one which was cut, whose bytes are gone.
-    drop((filled(20_000), filled(16 * 1024)));
+    drop((filled(piece + piece / 4, false), filled(piece, true)));
     // What other bodies take is given up.
-    let small: Vec<_> = (0..300).map(|_| filled(600)).collect();
+    let small: Vec<_> = (0..8 * piece / 600).map(|_| filled(600, true)).collect();
     assert_eq!(pool.spare(), 0);
     drop((second, small));
 }
@@ -275,25 +289,26 @@ fn whole_pieces_are_used_again() {
 /// Bodies of many lengths, in pieces of many sizes, told or not, out of one pool.
 #[test]
 fn bodies_from_a_pool_hold_what_was_put_in() {
-    let pool = crate::store::Pool::new(32 * 16 * 1024);
+    let piece = crate::store::PIECE;
+    let pool = crate::store::Pool::new(32 * piece);
     let mut held = std::collections::VecDeque::new();
     let mut seed = 1u32;
     let mut random = |most: usize| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (seed >> 8) as usize % most
     };
-    for n in 0..400 {
+    for n in 0..200 {
         let length = match random(4) {
             0 => random(100),
-            1 => 16 * 1024 * (1 + random(3)) + random(3) - 1,
-            _ => random(70_000),
+            1 => piece * (1 + random(3)) + random(3) - 1,
+            _ => random(4 * piece + 5000),
         };
         let data: Vec<u8> = (0..length).map(|i| (i + n) as u8).collect();
         let mut body = crate::store::Body::of(pool.clone());
         if random(2) == 0 {
             body.expect(length);
         }
-        let step = 1 + random(20_000);
+        let step = 1 + random(piece / 2);
         data.chunks(step).for_each(|part| body.push(part));
         body.shrink();
         held.push_back((body, data));

@@ -24,6 +24,8 @@ use crate::hints::Hints;
 use crate::vary::SecondaryKey;
 use queue::Segment;
 use state::{BLOCK_SIZE, Content, State, TREES, tree_key};
+#[cfg(test)]
+pub(crate) use stored::PIECE;
 pub(crate) use stored::Pool;
 pub use stored::{Body, Stored};
 
