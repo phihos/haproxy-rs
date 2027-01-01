@@ -618,7 +618,7 @@ fn output_which_waits_is_kept_in_one_buffer() {
     link.borrow_mut().out.resize(16384, b'x');
     super::join_output(&link, &mut output, &mut written);
     assert_eq!((output.len(), written), (11 + 16384, 0));
-    assert!(output.starts_with(b"and waitingx"));
+    assert!(output.starts_with(b"and waiting more"));
     let conn = link.borrow();
     assert_eq!((conn.out.len(), conn.pending()), (0, 11 + 16384));
 }
