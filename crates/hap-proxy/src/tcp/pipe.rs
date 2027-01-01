@@ -8,12 +8,14 @@
 //! connections happens in [`Pipe::step`]; the caller looks at the result and
 //! steps again.
 
+use crate::h1::{Talk, small_ones_wait};
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use tokio::task::yield_now;
 
 use crate::runtime::timer::sleep_until;
 use hap_net::{Pipe as KernelPipe, SpliceHandle, Transport};
@@ -235,6 +237,9 @@ pub struct Pipe {
     cause: Option<u8>,
     /// The server closed its sending side before the client did.
     server_left_first: bool,
+    talk: Talk,
+    /// What had been read of both sides when the others last had a turn.
+    turn_at: u64,
 }
 
 impl Pipe {
@@ -271,6 +276,8 @@ impl Pipe {
             splicing: None,
             cause: None,
             server_left_first: false,
+            talk: Talk::default(),
+            turn_at: 0,
         }
     }
 
@@ -983,6 +990,15 @@ impl Pipe {
     /// Waits until something happens to one of the connections, or until
     /// `until`, and deals with it. True if `until` has come.
     pub async fn step(&mut self, until: Option<Instant>) -> bool {
+        // C reads one buffer for each busy connection between two looks for
+        // events. Beside small exchanges, which wait that often behind all of
+        // them, a turn ends here behind a buffer too; alone it is the runtime's.
+        let read = self.client.total + self.server.total;
+        if read - self.turn_at > self.bufsize as u64 && small_ones_wait() {
+            yield_now().await;
+            self.turn_at = read;
+        }
+        let before = (self.client.total, self.server.total);
         let deadline = self.next_deadline().into_iter().chain(until).min();
         let expired = async {
             match deadline {
@@ -996,6 +1012,8 @@ impl Pipe {
             () = expired => self.expire(),
         }
         self.settle();
+        self.talk.passed(self.client.total - before.0, false);
+        self.talk.passed(self.server.total - before.1, true);
         until.is_some_and(crate::runtime::timer::is_over)
     }
 }

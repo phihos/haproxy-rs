@@ -44,7 +44,33 @@ pub(crate) fn exchange_passed(bytes: u64) {
     }
 }
 
-fn small_ones_wait() -> bool {
+/// What has passed between a client and a server which only pass bytes on: they
+/// have no requests, so where the client speaks again behind an answer, what has
+/// passed since it last began counts as an exchange ([`exchange_passed`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Talk {
+    bytes: u64,
+    answered: bool,
+}
+
+impl Talk {
+    /// `n` bytes of the client or, with `server`, of the server have passed.
+    pub(crate) fn passed(&mut self, n: u64, server: bool) {
+        if n == 0 {
+            return;
+        }
+        if self.answered && !server {
+            exchange_passed(self.bytes);
+            *self = Talk::default();
+        }
+        self.bytes += n;
+        self.answered |= server;
+    }
+}
+
+/// Whether a connection which has much to read is to keep its turn short, for small
+/// exchanges of the thread ([`exchange_passed`]) which wait behind it.
+pub(crate) fn small_ones_wait() -> bool {
     crate::watchdog::among_others()
         && LIGHT
             .get()

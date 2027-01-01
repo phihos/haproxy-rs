@@ -21,7 +21,7 @@ use super::count::{Forwarding, Mux, counting};
 use super::ends::{Step, Steps};
 use super::transfer::Parting;
 use super::{Outcome, Stream};
-use crate::h1::{ReadError, Reader, exchange_passed, write_all};
+use crate::h1::{ReadError, Reader, Talk, write_all};
 use crate::h2::backend::Taken;
 use crate::log;
 use crate::runtime::Shared;
@@ -100,9 +100,7 @@ struct Activity {
     steps: Cell<Steps>,
     client_socket: Option<Probe>,
     server_socket: Option<Probe>,
-    /// What has passed since the client began to speak, and whether the server has
-    /// answered since.
-    spoken: Cell<(u64, bool)>,
+    talk: Cell<Talk>,
 }
 
 impl Activity {
@@ -135,24 +133,15 @@ impl Activity {
             steps: Cell::default(),
             client_socket: None,
             server_socket: None,
-            spoken: Cell::new((0, false)),
+            talk: Cell::default(),
         }
     }
 
-    /// `n` bytes of the client or, with `server`, of the server have passed. A
-    /// tunnel has no requests: where the client speaks again behind an answer,
-    /// what has passed since it spoke last counts as an exchange
-    /// ([`exchange_passed`]).
+    /// [`Talk::passed`]
     fn passed(&self, n: usize, server: bool) {
-        if n == 0 {
-            return;
-        }
-        let (mut bytes, mut answered) = self.spoken.get();
-        if answered && !server {
-            exchange_passed(bytes);
-            (bytes, answered) = (0, false);
-        }
-        self.spoken.set((bytes + n as u64, answered || server));
+        let mut talk = self.talk.get();
+        talk.passed(n as u64, server);
+        self.talk.set(talk);
     }
 
     fn step(&self, step: Step) {

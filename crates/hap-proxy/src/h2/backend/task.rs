@@ -720,7 +720,7 @@ async fn run(
         let reading = !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
         // While there is more to read, a few window updates wait for what
         // follows them, so that they leave in one write (C: h2_io_cb).
-        let defer = reading
+        let defer = (reading || reads.spent)
             && more
             && !failed
             && output.len() - written <= DEFERRED
@@ -815,7 +815,7 @@ async fn run(
                 Event::Read(read.unwrap_or(0))
             }
             // Nothing to read after all.
-            () = std::future::ready(()), if defer && writing => Event::Flush,
+            () = std::future::ready(()), if defer && writing && !reads.spent => Event::Flush,
             () = expired(deadline) => Event::TimedOut,
         };
         // A stream of the thread has taken the connection back: what was

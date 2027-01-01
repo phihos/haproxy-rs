@@ -864,6 +864,12 @@ impl ReadTurn {
         self.held += n;
         self.full = n >= room;
         self.fresh = self.full || self.held >= size;
+        // C reads one buffer for each connection between two looks for events,
+        // and what more of it the frame asks for: a small exchange waits that often
+        // behind all of them, so beside such ones a turn is two reads here.
+        if self.held > 2 * size && crate::h1::small_ones_wait() {
+            self.extra = 0;
+        }
     }
 
     /// Whether C reads again at once, the demultiplexer being `within` a frame,
