@@ -393,8 +393,10 @@ async fn pass_body(
     let piece = service.body();
     let left = usize::try_from(service.to_forward()).unwrap_or(usize::MAX);
     let mut count = left.min(most).min(room);
-    // A multiplexed client's side puts pieces together itself.
-    if client.multiplexed() {
+    // A stored block which is nearly what is to go is sent as it lies, without a copy, and what is
+    // left of one brings the next back to its start. Only a short one is filled up. A multiplexed
+    // client's side puts pieces together itself.
+    if client.multiplexed() || piece.len() >= count - count / 8 {
         count = count.min(piece.len());
     }
     if piece.is_empty() || count == 0 || count >= left {
@@ -402,7 +404,8 @@ async fn pass_body(
     }
     let written = match piece.get(..count) {
         Some(piece) => client.send_body(piece, timeout).await,
-        // C fills its buffer from as many stored blocks as it takes.
+        // C fills its buffer from as many stored blocks as it takes: no short TLS record and no
+        // further send where one ends.
         None => {
             let mut together = Vec::with_capacity(count);
             service.gather(count, &mut together);
@@ -648,13 +651,12 @@ pub(super) async fn run<C: Client>(
                     step = Some(now);
                 }
                 // Looked for once, without waiting: a client of HTTP/1 which has closed under
-                // `abortonclose`. What has arrived of a new connection's is heard of with its
-                // first turn, for which the response would wait anyway.
-                if !out.sent && service.forwards() && request.complete() && !response.multiplexed()
-                {
-                    if stream.first {
-                        tokio::task::yield_now().await;
-                    }
+                // `abortonclose` behind its first request. What has arrived of a new connection's
+                // is heard of with its first turn, for which the response would wait anyway. A
+                // later request whose end comes with it is found before the service is reached.
+                let first_response = !out.sent && stream.first && service.forwards();
+                if first_response && request.complete() && !response.multiplexed() {
+                    tokio::task::yield_now().await;
                     out.left = tokio::select! {
                         biased;
                         () = request.gone(None) => true,
