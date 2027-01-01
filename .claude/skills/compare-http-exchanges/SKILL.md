@@ -1505,4 +1505,5 @@ the unchanged one.
 
 `scripts/first_sends.py HAPROXY never|always` prints what the proxy reads and sends for the first piece of an upload;
 `scripts/first_retry.py HAPROXY` says which uploads go again under `retry-on`, which must not change with it (what is read
-on while connecting comes behind the choice to keep a copy).
+on while connecting comes behind the choice to keep a copy). `scripts/down_sends.py HAPROXY` gives the sends of chunked
+responses: what is left of a chunk which came with the head goes by itself.

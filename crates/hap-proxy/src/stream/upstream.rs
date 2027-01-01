@@ -235,6 +235,11 @@ impl Source<'_> {
         }
     }
 
+    /// Whether the body comes in chunks, whose ends follow the data.
+    pub fn chunked(&self) -> bool {
+        matches!(self, Source::H1 { parser, .. } if parser.flags().has(MsgFlags::CHNK))
+    }
+
     /// Reads behind what has arrived of a body, without waiting, what is missing of `room` bytes,
     /// which the next one takes. False if the connection has ended. C: h1_fastfwd
     pub async fn top_up_for(&mut self, room: usize) -> bool {

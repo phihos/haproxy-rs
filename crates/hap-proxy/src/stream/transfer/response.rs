@@ -494,6 +494,8 @@ pub(super) fn receive_response<'r>(
         // Of the pieces read into an HTTP/1 client's buffer, the first is what C's buffer of a
         // message holds and the second what that left of a buffer's worth.
         let mut piece = Piece::Message;
+        // Nothing of the body has been looked at for that since the head.
+        let mut behind_head = true;
         let mut narrowed = false;
         // The client has taken only part of what there is.
         let mut left_behind = false;
@@ -638,13 +640,18 @@ pub(super) fn receive_response<'r>(
             // There the body is read into the client's buffer, as much as that takes in one piece.
             // Without a copy of its own, where both sides can.
             // A length which a rule has made up is found out on the way through the message.
+            let size = piece.room(buffer_size(shared)) as u64;
+            // What is left of a chunk which came with the head C forwards by itself.
+            let chunk_rest = passed_h1
+                && std::mem::take(&mut behind_head)
+                && source.chunked()
+                && source.body_left().is_some_and(|left| left < size);
             let lends_h1 = passed_h1
                 && client.body_room() == source.body_left()
                 // Until a whole piece of the data is to come, C reads and parses what follows with it.
-                && (!matches!(piece, Piece::Message)
-                    || source
-                        .body_left()
-                        .is_some_and(|left| left >= piece.room(buffer_size(shared)) as u64));
+                && (chunk_rest
+                    || !matches!(piece, Piece::Message)
+                    || source.body_left().is_some_and(|left| left >= size));
             let lends = (forwarded || lends_h1) && source.lends() && client.lends();
             if lends && source.owes_turn() {
                 parked!(yield_now().await);
@@ -831,7 +838,7 @@ pub(super) fn receive_response<'r>(
                     stream.response.set_eom();
                 }
                 if lent != 0 {
-                    if lends_h1 {
+                    if lends_h1 && !chunk_rest {
                         piece = piece.next(lent == room);
                     }
                     stream.record.bytes_out += lent as u64;
