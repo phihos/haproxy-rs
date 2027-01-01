@@ -1,5 +1,5 @@
 title = "A sticky server which comes back: log messages which are dropped"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = []
 touches = ["crates/hap-proxy/src/balance/", "crates/hap-proxy/src/log/"]
