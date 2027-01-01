@@ -404,3 +404,4 @@
 {"item": "filter-cost", "refusals": {}, "lesson": "A turn given up before a call which does nothing cost an epoll_wait a piece: ask first whether there is anything to do. Measured again on main first, all three points still stood."}
 {"item": "short-kept", "refusals": {}, "lesson": "A gap between two figures of different hours is no gap: two copies of one build differed by more. An item for a few microseconds begins with the same minute, a twin and a second run, and ends there if they do not show it."}
 {"item": "answers-differ", "refusals": {}, "lesson": "An item proven by comparisons alone leaves nothing in the tree which notices when the fix is lost: ask for one short regression test per fix, seen to fail without it."}
+{"item": "checks-pace", "refusals": {}, "lesson": "Take the base of a measurement from main of the day the item starts once its area has changed: against an older shipped build a dropped change seemed to halve the wake-ups."}
