@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use super::context::CheckContext;
 use super::run::{Recorder, Run};
 use super::status::{Outcome, Status, append_info};
-use super::{Kind, agent, external, load, now, pass_on, spawner};
+use super::{Kind, agent, external, load, now, pace, pass_on, spawner};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
@@ -514,9 +514,11 @@ async fn task(
                 continue;
             }
         }
-        // The last wait before a command's process is started.
+        // The last wait before a check is started, or a command's process.
         if runs_command(&shared, server, kind) {
             spawner::turn().await;
+        } else {
+            pace::turn(pace::clients(&shared, thread)).await;
         }
         if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
             // What was handed over is no longer due.

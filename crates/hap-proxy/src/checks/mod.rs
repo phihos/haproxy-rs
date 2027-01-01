@@ -15,6 +15,7 @@ pub mod health;
 pub mod load;
 mod now;
 mod observe;
+mod pace;
 pub(crate) mod reap;
 mod request;
 mod run;
