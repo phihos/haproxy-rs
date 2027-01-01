@@ -1,5 +1,6 @@
 title = "One place in hap-net through which all code reaches the event loop"
-status = "ready"
+status = "superseded"
+note = "send-order"
 priority = 8
 depends_on = []
 touches = ["crates/"]
