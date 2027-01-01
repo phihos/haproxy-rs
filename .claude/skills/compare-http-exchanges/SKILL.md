@@ -123,7 +123,10 @@ A build of the state before beside yours: `git archive <base> | tar x -C DIR/src
 then `find DIR/src -name '*.rs' -exec touch {} +` before `CARGO_TARGET_DIR=DIR/target cargo build --profile quick`.
 Without the touch cargo takes the copied artifacts of your own sources for the old ones and says `Finished` at once.
 `icount.py` needs the binary unstripped, else its lists are addresses. `icount.py sum` cannot read a dump made with
-`--dump-instr=yes`, which `locked.py` needs: make two. `track` of `icount.py` is `track-sc` with a rate. A queue's
+`--dump-instr=yes`, which `locked.py` needs: make two. `track` of `icount.py` is `track-sc` with a rate, `track3` three
+counters, `stickon` `stick on src`; `saturate.py` has more forms (`SCENARIO=track-*`). `stick_mem.py NAME=BINARY...` gives
+the memory of an entry, `stick_exact.py` the counts under four threads. A whole table of these times 3 threads and 3
+builds takes over 15 minutes, past what a background command gets by default: give it a longer `timeout`. A queue's
 order shows in `%sc` of the one which gave a slot: one server with `maxconn 1` which answers late, several requests,
 and `log-format "%sc %bq %sq %ST"` beside C.
 
