@@ -21,11 +21,9 @@ use tokio::time::Instant;
 
 use crate::runtime::{Shared, ThreadInfo};
 
-/// The starts between two looks at the sockets. Where fewer are due, as with a
-/// hundred servers, nothing takes the batch apart: each part would end in a
-/// turn of its own and be due alone from then on, which wakes the thread more
-/// often.
-const STARTS: u32 = 64;
+/// The starts between two looks at the sockets. More, and a request beside a
+/// thousand checks waits longer.
+const STARTS: u32 = 16;
 
 /// How long after its last client a thread still paces: connections which open
 /// for one request each are gone again between them.

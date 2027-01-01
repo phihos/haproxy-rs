@@ -97,8 +97,9 @@ of a millisecond of CPU a second at 1,000 checks, so wake-ups and system calls a
 
 A thread takes a run of neighbouring checks (`thread_of`), as only checks which fall due within a turn of one
 thread gather into one wake-up: dealt one by one, four threads woke twice as often as one. A change of where
-checks run is judged at 1, 2 and 4 threads. With a client connected the checks are paced, which must not take a
-small batch apart (`checks/pace.rs`).
+checks run is judged at 1, 2 and 4 threads. With a client connected the checks are paced, which must not take a small batch apart more than it must
+(`checks/pace.rs`): starts count since the last sleep. The p99 of `beside.py` at one thread moves between 0.3 and 2.4 ms
+for one build on a shared machine: a twin and several runs before a number of starts is judged by it.
 
 ## How C reads a check's connection, and how it ends
 
