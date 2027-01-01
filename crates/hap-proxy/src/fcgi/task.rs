@@ -262,211 +262,218 @@ enum Event {
     TimedOut,
 }
 
-async fn run(
+// Not `async fn`, which keeps its arguments twice in the future which each connection has,
+// and the transport is split before for the same reason.
+fn run(
     server: Rc<Server>,
     link: Link,
     transport: Transport,
     mut input: Buffer,
     mut output: Vec<u8>,
-) {
-    let shared = server.shared().clone();
-    let (wake, bufsize, app) = {
-        let conn = link.borrow();
-        (conn.wake.clone(), conn.bufsize, conn.app.clone())
-    };
-    let Some(place) = link.borrow().listing.as_ref().map(|s| s.place) else {
-        return;
-    };
-    let write_limit = millis(shared.proxies[place.backend].timeouts.server);
-    let log = shared.logs.own(&app.loggers);
+) -> impl Future<Output = ()> {
     let descriptor = transport.as_raw_fd();
     let (mut reader, mut writer) = crate::h1::split::split(transport);
-    let mut written = 0;
-    // Since when what is left to write has not moved, with no stream to wait
-    // for it.
-    let mut stalled: Option<Instant> = None;
-    // The claim of who took the connection over, to be answered.
-    let mut claim: Option<Claim> = None;
-    // Something has been read or written since the last turn.
-    let mut active = false;
-    let _listed = crate::cli::muxes::list(descriptor, &link);
-    loop {
-        let mut errors = Vec::new();
-        // A stream which has made room gets what the socket has, too, before
-        // it looks again (`fcgi_io_cb` receives first).
-        if link.borrow().wants_refill() {
-            link.borrow_mut().demux(&mut input, &mut errors);
-            if input.len() < bufsize && !link.borrow().ended {
-                let room = link.borrow().read_room(input.len());
-                tokio::select! {
-                    biased;
-                    read = read_lent(&mut reader, input.fill(room), room, bufsize) => {
-                        active |= read.is_ok_and(|n| n > 0);
-                    }
-                    () = std::future::ready(()) => {}
-                }
-            }
-        }
-        let mut parked = {
-            let mut conn = link.borrow_mut();
-            conn.demux(&mut input, &mut errors);
-            conn.refilled();
-            if conn.max_id > 0 && shared.closing(place.backend) {
-                conn.abort_all();
-            }
-            if conn.over() {
-                conn.wake_streams();
-            }
-            if written == output.len() && !conn.out.is_empty() {
-                let done = std::mem::replace(&mut output, std::mem::take(&mut conn.out));
-                spare::give(spare::Use::Output, done);
-                written = 0;
-                conn.writing = output.len();
-            }
-            take_parked(&mut conn)
-        };
-        for message in errors {
-            shared
-                .logs
-                .send_app(&log, &app.name, LOG_ERR, &message, shared.local_time);
-        }
-        let (done, attached) = {
+    async move {
+        let shared = server.shared().clone();
+        let (wake, bufsize, app) = {
             let conn = link.borrow();
-            let closing = conn.listing.as_ref().is_none_or(|s| s.closing);
-            let gone = conn.over() || conn.failed_write && conn.ended;
-            // As in C a connection without streams goes as soon as there is
-            // anything to do with it, part of a record included.
-            let stirred = std::mem::take(&mut active) || !input.is_empty();
-            let done = conn.attached == 0
-                && (closing || gone || stirred || conn.is_done_for() && output.len() == written);
-            (done, conn.attached)
+            (conn.wake.clone(), conn.bufsize, conn.app.clone())
         };
-        if done {
-            forget(&server, &link, &mut parked);
-            break;
-        }
-        let writing = written < output.len();
-        if attached == 0 && writing {
-            stalled.get_or_insert_with(Instant::now);
-        } else {
-            stalled = None;
-        }
-        let reading = {
-            let conn = link.borrow();
-            !conn.ended && !conn.over() && input.len() < bufsize
+        let Some(place) = link.borrow().listing.as_ref().map(|s| s.place) else {
+            return;
         };
-        let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
-        let room = {
-            let mut conn = link.borrow_mut();
-            (conn.unread, conn.expires) = (input.len(), deadline);
-            conn.read_room(input.len())
-        };
-        let event = tokio::select! {
-            biased;
-            claimed = claimed(&mut parked) => Event::Claimed(claimed),
-            wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
-            () = wake.notified() => Event::Woken,
-            // As in C the connection has a buffer only while there is something in it.
-            read = read_lent(&mut reader, input.fill(room), room, bufsize), if reading => {
-                Event::Read(read.unwrap_or(0))
-            }
-            () = async {
-                match deadline {
-                    Some(at) => sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            } => Event::TimedOut,
-        };
-        let asked = matches!(event, Event::Claimed(_));
-        if put_back(&link, parked.take(), asked) {
-            continue;
-        }
-        match event {
-            Event::Read(0) => {
-                let mut conn = link.borrow_mut();
-                conn.ended = true;
-                for (&id, stream) in &conn.streams {
-                    if !stream.closed {
-                        conn.trace(&ft::SWITCHING_TO_HREM, Some(id));
+        let write_limit = millis(shared.proxies[place.backend].timeouts.server);
+        let log = shared.logs.own(&app.loggers);
+        let mut written = 0;
+        // Since when what is left to write has not moved, with no stream to wait
+        // for it.
+        let mut stalled: Option<Instant> = None;
+        // The claim of who took the connection over, to be answered.
+        let mut claim: Option<Claim> = None;
+        // Something has been read or written since the last turn.
+        let mut active = false;
+        let _listed = crate::cli::muxes::list(descriptor, &link);
+        loop {
+            let mut errors = Vec::new();
+            // A stream which has made room gets what the socket has, too, before
+            // it looks again (`fcgi_io_cb` receives first).
+            if link.borrow().wants_refill() {
+                link.borrow_mut().demux(&mut input, &mut errors);
+                if input.len() < bufsize && !link.borrow().ended {
+                    let room = link.borrow().read_room(input.len());
+                    tokio::select! {
+                        biased;
+                        read = read_lent(&mut reader, input.fill(room), room, bufsize) => {
+                            active |= read.is_ok_and(|n| n > 0);
+                        }
+                        () = std::future::ready(()) => {}
                     }
                 }
-                if let Some(listing) = &mut conn.listing {
-                    listing.closed = true;
+            }
+            let mut parked = {
+                let mut conn = link.borrow_mut();
+                conn.demux(&mut input, &mut errors);
+                conn.refilled();
+                if conn.max_id > 0 && shared.closing(place.backend) {
+                    conn.abort_all();
                 }
-                drop(conn);
-                server.unlist();
-                forget(&server, &link, &mut None);
-            }
-            Event::Read(_) => active = true,
-            Event::Woken => {}
-            Event::Wrote(0) => {
-                // What the application sent before is still to be read.
-                let mut conn = link.borrow_mut();
-                conn.failed_write = true;
-                conn.out.clear();
-                conn.writing = 0;
-                output.clear();
-                written = 0;
-                conn.writable.notify_waiters();
-                drop(conn);
-                server.unlist();
-                forget(&server, &link, &mut None);
-            }
-            Event::Wrote(n) => {
-                written += n;
-                stalled = None;
-                let mut conn = link.borrow_mut();
-                active = !conn.left_over;
-                conn.writing = output.len() - written;
-                if written == output.len() {
-                    spare::give(spare::Use::Output, std::mem::take(&mut output));
+                if conn.over() {
+                    conn.wake_streams();
+                }
+                if written == output.len() && !conn.out.is_empty() {
+                    let done = std::mem::replace(&mut output, std::mem::take(&mut conn.out));
+                    spare::give(spare::Use::Output, done);
                     written = 0;
+                    conn.writing = output.len();
                 }
-                conn.writable.notify_waiters();
+                take_parked(&mut conn)
+            };
+            for message in errors {
+                shared
+                    .logs
+                    .send_app(&log, &app.name, LOG_ERR, &message, shared.local_time);
             }
-            // Purged or cleared.
-            Event::Claimed(None) => break,
-            Event::Claimed(Some(asked)) => {
-                // One which has failed is no use to anyone.
-                if !link.borrow().is_done_for() {
-                    claim = Some(asked);
-                }
+            let (done, attached) = {
+                let conn = link.borrow();
+                let closing = conn.listing.as_ref().is_none_or(|s| s.closing);
+                let gone = conn.over() || conn.failed_write && conn.ended;
+                // As in C a connection without streams goes as soon as there is
+                // anything to do with it, part of a record included.
+                let stirred = std::mem::take(&mut active) || !input.is_empty();
+                let done = conn.attached == 0
+                    && (closing
+                        || gone
+                        || stirred
+                        || conn.is_done_for() && output.len() == written);
+                (done, conn.attached)
+            };
+            if done {
+                forget(&server, &link, &mut parked);
                 break;
             }
-            Event::TimedOut => break,
-        }
-    }
-    if claim.is_none() {
-        server.unlist();
-        forget(&server, &link, &mut None);
-        {
-            let mut conn = link.borrow_mut();
-            conn.close();
-            if let Some(listing) = &mut conn.listing {
-                listing.closing = true;
+            let writing = written < output.len();
+            if attached == 0 && writing {
+                stalled.get_or_insert_with(Instant::now);
+            } else {
+                stalled = None;
+            }
+            let reading = {
+                let conn = link.borrow();
+                !conn.ended && !conn.over() && input.len() < bufsize
+            };
+            let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
+            let room = {
+                let mut conn = link.borrow_mut();
+                (conn.unread, conn.expires) = (input.len(), deadline);
+                conn.read_room(input.len())
+            };
+            let event = tokio::select! {
+                biased;
+                claimed = claimed(&mut parked) => Event::Claimed(claimed),
+                wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+                () = wake.notified() => Event::Woken,
+                // As in C the connection has a buffer only while there is something in it.
+                read = read_lent(&mut reader, input.fill(room), room, bufsize), if reading => {
+                    Event::Read(read.unwrap_or(0))
+                }
+                () = async {
+                    match deadline {
+                        Some(at) => sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                } => Event::TimedOut,
+            };
+            let asked = matches!(event, Event::Claimed(_));
+            if put_back(&link, parked.take(), asked) {
+                continue;
+            }
+            match event {
+                Event::Read(0) => {
+                    let mut conn = link.borrow_mut();
+                    conn.ended = true;
+                    for (&id, stream) in &conn.streams {
+                        if !stream.closed {
+                            conn.trace(&ft::SWITCHING_TO_HREM, Some(id));
+                        }
+                    }
+                    if let Some(listing) = &mut conn.listing {
+                        listing.closed = true;
+                    }
+                    drop(conn);
+                    server.unlist();
+                    forget(&server, &link, &mut None);
+                }
+                Event::Read(_) => active = true,
+                Event::Woken => {}
+                Event::Wrote(0) => {
+                    // What the application sent before is still to be read.
+                    let mut conn = link.borrow_mut();
+                    conn.failed_write = true;
+                    conn.out.clear();
+                    conn.writing = 0;
+                    output.clear();
+                    written = 0;
+                    conn.writable.notify_waiters();
+                    drop(conn);
+                    server.unlist();
+                    forget(&server, &link, &mut None);
+                }
+                Event::Wrote(n) => {
+                    written += n;
+                    stalled = None;
+                    let mut conn = link.borrow_mut();
+                    active = !conn.left_over;
+                    conn.writing = output.len() - written;
+                    if written == output.len() {
+                        spare::give(spare::Use::Output, std::mem::take(&mut output));
+                        written = 0;
+                    }
+                    conn.writable.notify_waiters();
+                }
+                // Purged or cleared.
+                Event::Claimed(None) => break,
+                Event::Claimed(Some(asked)) => {
+                    // One which has failed is no use to anyone.
+                    if !link.borrow().is_done_for() {
+                        claim = Some(asked);
+                    }
+                    break;
+                }
+                Event::TimedOut => break,
             }
         }
-        // The last records, without insisting.
-        if written < output.len() {
-            let rest = writer.write_all(&output[written..]);
-            let _ = crate::runtime::timer::timeout(Duration::from_millis(100), rest).await;
+        if claim.is_none() {
+            server.unlist();
+            forget(&server, &link, &mut None);
+            {
+                let mut conn = link.borrow_mut();
+                conn.close();
+                if let Some(listing) = &mut conn.listing {
+                    listing.closing = true;
+                }
+            }
+            // The last records, without insisting.
+            if written < output.len() {
+                let rest = writer.write_all(&output[written..]);
+                let _ = crate::runtime::timer::timeout(Duration::from_millis(100), rest).await;
+            }
         }
+        let mut transport = reader.unsplit(writer);
+        let Some(claim) = claim else {
+            // What has arrived is taken, so that the end is not a reset.
+            discard_arrived(&mut transport, &mut [0; 4096], 1);
+            if !link.borrow().ended {
+                transport.set_linger_risk(true);
+            }
+            return;
+        };
+        mux::unparked(server.id);
+        let here = link.borrow().listing.as_ref().map(|s| s.thread);
+        let transport = if Some(claim.thread) == here {
+            Moving::Here(transport)
+        } else {
+            Moving::Away(transport.detach())
+        };
+        give(&link, transport, input, output.split_off(written), claim);
     }
-    let mut transport = reader.unsplit(writer);
-    let Some(claim) = claim else {
-        // What has arrived is taken, so that the end is not a reset.
-        discard_arrived(&mut transport, &mut [0; 4096], 1);
-        if !link.borrow().ended {
-            transport.set_linger_risk(true);
-        }
-        return;
-    };
-    mux::unparked(server.id);
-    let here = link.borrow().listing.as_ref().map(|s| s.thread);
-    let transport = if Some(claim.thread) == here {
-        Moving::Here(transport)
-    } else {
-        Moving::Away(transport.detach())
-    };
-    give(&link, transport, input, output.split_off(written), claim);
 }
