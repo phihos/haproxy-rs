@@ -11,7 +11,7 @@ SCENARIO=track (an entry of a stick table tracked by the source, with a rate), l
 queue (a server with `maxconn 8`), cache (every request a hit), return (`http-request return`) and stats (the statistics
 page) adds what many threads share; N sets the requests of
 a load (else 100000). PERF=1 also prints, per request, the system calls, context switches and CPU which
-`perf stat` counts for the proxy, RECORD=DIR writes a `perf record -e cpu-clock` of each build's last load to
+`perf stat` counts for the proxy (the system calls which failed among them), RECORD=DIR writes a `perf record -e cpu-clock` of each build's last load to
 DIR/NAME-CONNS.data (RECORD_ARGS adds options of `perf record`, as `-g`) (`perf report -i FILE --no-children`, `--sort dso` for the share of the kernel). The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
 turns within each round."""
 import os, statistics, subprocess, sys, time, socket, resource, tempfile, shutil
@@ -81,7 +81,9 @@ EVENTS = ["raw_syscalls:sys_enter", "context-switches", "cpu-migrations", "task-
 def perf_start(p):
     if not os.environ.get("PERF"):
         return None
-    q = subprocess.Popen([PERF, "stat", "-x,", "-o", str(work / "stat"), "-e", ",".join(EVENTS), "-p", str(p.pid)])
+    # The last event counts the system calls which failed, `failed` in the output.
+    q = subprocess.Popen([PERF, "stat", "-x,", "-o", str(work / "stat"), "-e", ",".join(EVENTS),
+                          "-e", "raw_syscalls:sys_exit", "--filter", "ret<0", "-p", str(p.pid)])
     time.sleep(0.2)
     return q
 def perf_stop(q, n):
@@ -89,7 +91,7 @@ def perf_stop(q, n):
         return {}
     q.send_signal(2); q.wait()
     rows = [l.split(",") for l in (work / "stat").read_text().splitlines()]
-    return {r[2].replace("syscalls:sys_enter_", "").replace("raw_syscalls:sys_enter", "syscalls"):
+    return {r[2].replace("syscalls:sys_enter_", "").replace("raw_syscalls:sys_enter", "syscalls").replace("raw_syscalls:sys_exit", "failed"):
             float(r[0]) * (1000 if r[2].startswith("task-clock") else 1) / n for r in rows if len(r) > 3 and r[0][:1].isdigit()}
 counted = {}
 res = {(n, c): [] for n in bins for c in CONNS}
