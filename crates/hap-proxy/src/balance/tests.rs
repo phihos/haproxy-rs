@@ -260,3 +260,17 @@ fn streams_of_log_hash_go_by_the_expression() {
     assert!(first.is_some());
     assert!((0..5).all(|_| lb.pick(0, &mut asked) == first));
 }
+
+/// `sticky` adds the weight a server comes with and takes the one it has: a
+/// new weight in between leaves the sum at nothing with a server in use, which
+/// a log backend still sends to and streams are refused by.
+#[test]
+fn a_sticky_log_backend_sends_when_its_sum_is_nothing() {
+    let lb = balancer(" mode log\n balance sticky", &["", ""]);
+    lb.update(1, Some(2));
+    lb.update(1, None);
+    assert_eq!(lb.sticky_totals().expect("sticky").weight, 0);
+    assert_eq!(lb.counts(), (1, 0));
+    assert_eq!(lb.pick_log(0, None), Some(0));
+    assert_eq!(of(&lb, "/"), None);
+}

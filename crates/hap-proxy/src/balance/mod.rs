@@ -552,7 +552,9 @@ impl Balancer {
     /// C: __do_send_log_backend
     pub fn pick_log(&self, group: usize, hashed: Option<u32>) -> Option<usize> {
         let members = self.members.read();
-        if members.weight == 0 {
+        // `ss_get_server` does not look at the weight of the backend, whose
+        // sums under `sticky` may come to nothing with a server in use.
+        if members.weight == 0 && !matches!(self.algorithm, Algorithm::Sticky) {
             return None;
         }
         match (&self.algorithm, &members.lookup) {
