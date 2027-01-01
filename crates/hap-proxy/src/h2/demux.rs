@@ -1066,6 +1066,12 @@ impl Demux {
             && !back
             && let Some(s) = conn.streams.get_mut(&sid)
         {
+            // The stream of a CONNECT has had no turn since data which this
+            // very read brought, and C takes no trailers before it has.
+            if s.flags.tunnel && s.data_read == self.runs && s.settled {
+                s.settled = false;
+                s.readable.notify_one();
+            }
             s.unparsed =
                 s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
             if s.unparsed {
