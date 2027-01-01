@@ -291,3 +291,14 @@ So the gap is in user space and in no single part. An own event loop can save at
 | 4 threads, 40 connections | 23.2 | 27.9 | | 27.0 | 26.6 |
 
 **Result: neither io_uring nor an event loop of our own is built.** The ring removes 2 of 5 system calls a request and no CPU; only with client, proxy and origin on one core does it gain (2 us). The prototype's gain did not carry over. The queue gains without it, for a reason not yet known (`send-order`), but delays what can be seen from outside.
+
+1 January 2027, `request-thin`: the clock is read once for up to 32 polls (8.4 reads a kept request to 0.7), each set of counters is locked once, the shared state is lent and not counted, one poll fewer. Locked instructions 285 to 215 (C 215), instructions 36.9k to 35.2k (C 39.3k). Shipped builds before the bulk items, us of CPU a request:
+
+| | C | before | a copy | after |
+|---|---|---|---|---|
+| 1 thread, 40 connections | 15.9 | 17.1 | 17.2 | 16.0 |
+| 1 thread, 400 | 18.2 | 21.6 | 19.6 | 18.5 |
+| 4 threads, 40 | 17.8 | 19.7 | 19.7 | 18.5 |
+| 4 threads, 400 | 17.4 | 19.3 | 18.7 | 17.0 |
+| HTTP/2 client, 1 thread | 16.2 | 15.7 | 15.5 | 14.7 |
+| HTTP/2 client, 4 threads | 15.4 | 16.5 | 16.1 | 15.2 |

@@ -8,6 +8,9 @@ some two minutes for a short test. Many jobs bring out races: a test
 that passes 40 times alone may fail once in 50 with 8 jobs. Only counts far apart say something: 5 against 9 of 450 is no difference.
 A test with a fixed port (log/log_backend.vtc: 1514) blocks its own copies: 1 job.
 """
+import os
+import re
+import signal
 import sys
 import tempfile
 from collections import Counter
@@ -37,5 +40,16 @@ with tempfile.TemporaryDirectory() as logs, ThreadPoolExecutor(jobs) as pool:
                 counts[name][result.status] += 1
                 if result.status != "pass":
                     details[name][result.detail.split("\n")[0][:110]] += 1
+# A test which runs out of its time leaves its haproxy behind, which keeps its port: log_backend then fails for everybody.
+for entry in Path("/proc").glob("[0-9]*"):
+    try:
+        command = (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        orphan = (entry / "stat").read_text().rsplit(")", 1)[1].split()[1] == "1"
+        made = re.search(r"/tmp/vtc-[^/]+", " ".join(command))
+        if orphan and command[0] in map(str, binaries.values()) and made and not Path(made[0]).exists():
+            os.kill(int(entry.name), signal.SIGKILL)
+            print("ended a process which a test had left:", entry.name)
+    except (OSError, IndexError):
+        pass
 for name in binaries:
     print(name, dict(counts[name]), *(f"\n    {n}x {d}" for d, n in details[name].most_common(4)))

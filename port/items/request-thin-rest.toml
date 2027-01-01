@@ -1,0 +1,16 @@
+title = "Freeing, remaining locks and new connections of small requests"
+status = "ready"
+priority = 7
+depends_on = ["request-thin", "h1-bulk-rest"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/http_ana.c: http_end_request()", "src/session.c: session_accept_fd()"]
+vtc = []
+details = """
+Left by request-thin, 1 January; user time of a kept request is 8.6 us against 7.5 in C at 40 connections, 9.8 and 8.2 at four threads.
+1. Drops of our values: 0.5 to 0.6 us a request, not touched. What is freed for each request which the connection could keep?
+2. Locks, pairs a request: about 7 in the idle pool (`server/idle.rs`), 4 each in `server/shutdown.rs`, `stream/registry.rs`, `server/queue.rs`, the `doing` lock in `stream/mod.rs`, the settings of a server (`server/state.rs`). Counts of `Arc<Shared>` in the queue's `Slot` and `Ticket` and in `Used` and `Busy` of the idle pool.
+3. New connections in the clear at one thread: 17.7 us in C, 20.9 in ours.
+4. Found beside: `timeouts.py random 7319000 16`, case `r000`: an HTTP/2 client sends parts 2.4 s apart; C ends the answer after 9.4 s, ours after 6.4 s with the same log line.
+Not measured after the change of the clock: HTTP/2 to servers, p50 and p99 beside heavy work.
+"""
