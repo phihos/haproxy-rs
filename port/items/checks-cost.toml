@@ -1,5 +1,5 @@
 title = "CPU and wake-ups of many checked servers"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["timers-last", "thread-load"]
 touches = ["crates/hap-proxy/src/checks/"]
