@@ -61,6 +61,19 @@ is armed from comes from `checks::now`, never from `Instant::now()`.
 `scripts/times.py c=<reference> ours=BINARY --secs=600 [--spread=20]` shows the spread at the start, the gaps (with
 `fastinter`, `downinter`, agent checks) and the drift, both builds at once. C itself drifts 1 to 4 ms a check.
 
+`scripts/syscalls.py` gives the system calls of one check, each build in turn, and `scripts/strikes.py` when a check
+with `timeout check 1ms` is given up (1.1 ms after the connect in both, January 2027). A proxy which ends at start (a
+backend with no frontend) gives empty figures, and `strace -p` on it says "Operation not permitted".
+
+Where a check's CPU goes: `callgrind` of the shipped build counts what `memcpy` moves (a byte is an instruction), and
+`RUSTC_BOOTSTRAP=1 cargo rustc -p hap-proxy --lib -- -Zprint-type-sizes` (3 minutes) says which futures are big. A run's
+future of 11 kB was moved 11 kB a check. Box the steps which few checks take, and take `self` by reference: a future of
+an `async fn(self)` holds it twice. Line tables for `perf`: `RUSTC_WRAPPER` adding `-Cdebuginfo=line-tables-only
+-Cstrip=none` to `scripts/release/build.sh --profile FILE` (9 minutes).
+
+Tried and left: one sleep a thread for all checks, which falls behind by the work of each turn as C's does. With 100
+servers every 100 ms it did not gather them into fewer batches than tokio's timers do (5 to 8 a 100 ms after 30 s, C 3).
+
 ## `check-reuse-pool`, `show activity` and checks by thread
 
 - `scripts/cases_reuse_random.py` (`SEED=1 N=80`) puts random reuse settings in front of HTTP/1 and HTTP/2 servers, with
