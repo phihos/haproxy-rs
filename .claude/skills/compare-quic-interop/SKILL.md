@@ -195,7 +195,7 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
 ## The table: `runtime/performance_h3.py`
 
 `performance_h3.py REF OURS [TWIN]` gives the main rows of HTTP/3 (small kept requests, new connections full and resumed,
-a download and an upload of 1 MB) in about a minute on a quiet machine, `--rows all --threads 1,4` every row (0-RTT,
+a download and an upload of 1 MB) in about two minutes, `--rows all --threads 1,4` every row (0-RTT,
 100 kB and 10 MB, small beside large, 1% loss) in some fifteen; `--out` writes JSON lines as `performance.py` does.
 Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with these in mind:
 
@@ -205,7 +205,9 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
   run it again before reading it. A rate far below the others with `busy` near 0 is such a row.
 - `gen` was 0.00 in every row measured: the generator was not the limit. Its haproxy needs `tune.rcvbuf.backend` and
   `tune.rcvbuf.server`, or its sockets overflow with large bodies (`RcvbufErrors` in `/proc/net/snmp`) and it is.
-- It takes the ports `BASE` to `BASE+4`.
+- It takes the ports `BASE` to `BASE+6`.
+- Traffic beside what is measured needs a generator process of its own: through one client, small requests beside large
+  downloads showed 1.5 ms against 0.56 ms of the reference, with a client each 0.7 against 0.42.
 - Small requests: most of the difference is the stream engine's (compare with `ret` of `speed.py`), not QUIC's. A megabyte
   down costs within a few percent of the reference in instructions, half of them the cipher's (`MODE=proxy SIZE=1000000
   qcg.py BIN 40`).

@@ -5,7 +5,7 @@
         [--rounds 1] [--scale 1.0] [--no-strace] [--out FILE.jsonl]
 
 OURS and TWIN (a second copy of another build, or of the same, to show the noise) are builds with the profile. With no
---rows the main rows run in about a minute (MAIN below); --rows all has every row, some minutes a thread count.
+--rows the main rows run in about two minutes (MAIN below); --rows all has every row, some minutes a thread count.
 
 The load: `load.rs` (one thread a connection, HTTP/1) drives the reference as client, whose `server quic4@` lines speak
 HTTP/3 to the binary under test; the origin is `load.rs serve`. The same for every column. `gen` is the share of the
@@ -43,7 +43,7 @@ LOAD = W + "/load"
 subprocess.run(["rustc", "-O", "--edition", "2021", "-o", LOAD, HERE + "/load.rs"], check=True)
 resource.setrlimit(resource.RLIMIT_NOFILE, (20000, 20000))
 B = int(os.environ.get("BASE", "0")) or 20000 + os.getpid() % 600 * 16
-QUIC, ORIGIN, NEVER, ALWAYS, RELAY = range(B, B + 5)
+QUIC, ORIGIN, NEVER, ALWAYS, RELAY, BULK, BULK2 = range(B, B + 7)
 
 # size and up: bytes of the response and request body; n: requests at --scale 1; how: which frontend of the client.
 def row(conns, n, size=100, up=0, how="never", srv="", close=False, loss=0, beside=0):
@@ -97,7 +97,7 @@ frontend f
 defaults
   mode http
   timeout client 30s
-  timeout server 30s
+  timeout server 5s
   timeout connect 5s
   log stdout format raw local0
   option httplog
@@ -262,8 +262,12 @@ def measure(r, binary, nthreads, rate):
                 time.sleep(0.05)
         beside = None
         if r["beside"]:
-            bg = dict(r, close=False, how="never")
-            cmd, env = load(bg, 100000, path="/%d" % r["beside"], conns=4, up=0)
+            # A client of their own: sharing one, the small requests wait in it behind the large
+            # downloads, and it, not the binary under test, sets the downloads' rate.
+            start(REF, cli.replace(":%d\n" % NEVER, ":%d\n" % BULK).replace(":%d\n" % ALWAYS, ":%d\n" % BULK2), "client2")
+            time.sleep(0.5)
+            cmd, env = load(dict(r, close=False, how="never"), 100000, path="/%d" % r["beside"], conns=4, up=0)
+            cmd[2] = str(BULK)
             beside = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL)
             procs.append(beside)
             time.sleep(0.5)
@@ -295,7 +299,7 @@ def measure(r, binary, nthreads, rate):
 binaries = {"ref": args.ref, "ours": args.ours}
 if args.twin:
     binaries["twin"] = args.twin
-for port, proto in ((QUIC, "udp"), (NEVER, "tcp"), (ALWAYS, "tcp"), (ORIGIN, "tcp"), (RELAY, "udp")):
+for port, proto in ((QUIC, "udp"), (NEVER, "tcp"), (ALWAYS, "tcp"), (ORIGIN, "tcp"), (RELAY, "udp"), (BULK, "tcp"), (BULK2, "tcp")):
     if any(l.split()[1].endswith(":%04X" % port) and (proto == "udp" or l.split()[3] == "0A") for l in open("/proc/net/" + proto).readlines()[1:]):
         sys.exit("port %d is taken" % port)
 print("load %.1f at the start; columns: %s" % (os.getloadavg()[0], " ".join(binaries)), flush=True)
