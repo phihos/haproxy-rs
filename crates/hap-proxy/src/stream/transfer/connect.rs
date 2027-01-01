@@ -36,8 +36,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
-use super::reply::{Local, answer, refuse};
 use super::failure::refused_unsent;
+use super::reply::{Local, answer, refuse};
 use super::request::{arrived, max_rewrite};
 
 /// How `stream` connects to `server` of its backend, from the address

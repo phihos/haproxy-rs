@@ -354,6 +354,7 @@ async fn send_multiplexed(
     let name = name.map(|(n, v)| (&n[..], &v[..]));
     // C's mux takes the head only once its connection is ready, and what has been read
     // of the body by then goes into the buffer behind it.
+    let held = log::payload(first);
     if let server::handle::Handle::Fcgi(request) = stream
         && (request.waited() || client.all_taken().await)
     {
@@ -393,7 +394,13 @@ async fn send_multiplexed(
     given_up(stream.aborts_request(), *server_reads, progress)?;
     if let server::handle::Handle::Fcgi(request) = stream {
         match request.refusal() {
-            Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
+            Some(crate::fcgi::Refusal::NotWhole) => {
+                // C counts what it had taken into the buffer behind the head by then.
+                progress
+                    .received
+                    .set(progress.received.get() + log::payload(first).saturating_sub(held));
+                return Err(UploadError::NotWhole);
+            }
             Some(crate::fcgi::Refusal::Params) => {
                 return Err(UploadError::Unwritable { short: false });
             }

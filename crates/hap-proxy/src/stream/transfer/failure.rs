@@ -409,6 +409,9 @@ pub(super) fn request_stopped<'a, C: Client>(
             Some(Err(UploadError::NotWhole)) => {
                 server.close(stream, true).await;
                 stream.end(b"PH");
+                // `return_bad_req`, also where all that has come is a body.
+                stream.front(|c| c.failed_requests += 1);
+                stream.ends.request_refused = true;
                 answer(stream, client, Local::Error(400)).await
             }
             Some(Err(UploadError::Client(error))) => {
