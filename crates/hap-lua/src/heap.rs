@@ -25,10 +25,6 @@ pub(crate) const MARKED: u8 = 1;
 /// Reached, and written to since: to be traversed once more before the sweep.
 pub(crate) const AGAIN: u8 = 2;
 
-/// The slots from which an arena is cut back after a peak. A script which only makes garbage stays below it
-/// and does not pay for growing again after each collection.
-const CUT_FROM: usize = 1 << 18;
-
 pub(crate) struct Arena<T> {
     pub slots: Vec<Option<T>>,
     pub marks: Vec<Cell<u8>>,
@@ -67,24 +63,6 @@ impl<T> Arena<T> {
         self.slots.shrink_to_fit();
         self.marks.shrink_to_fit();
         self.free.shrink_to_fit();
-    }
-
-    /// After a full collection: gives the room of the free slots at the end back, if they are more than half of a
-    /// large arena. An object is where its handle says, so what lies below a live one stays. A free list
-    /// which loses entries keeps its order.
-    fn cut(&mut self) {
-        if self.slots.len() < CUT_FROM {
-            return;
-        }
-        let used = self.slots.iter().rposition(Option::is_some);
-        let used = used.map_or(0, |last| last + 1);
-        if used > self.slots.len() / 2 {
-            return;
-        }
-        self.slots.truncate(used);
-        self.marks.truncate(used);
-        self.free.retain(|&i| (i as usize) < used);
-        self.trim();
     }
 
     pub fn get(&self, i: usize) -> Option<&T> {
@@ -251,16 +229,6 @@ impl Heap {
         self.threads.trim();
         self.upvalues.trim();
         self.interned.trim();
-    }
-
-    /// [`Arena::cut`] for every arena, when a full collection has swept them all.
-    pub fn cut(&mut self) {
-        self.strings.cut();
-        self.tables.cut();
-        self.functions.cut();
-        self.userdata.cut();
-        self.threads.cut();
-        self.upvalues.cut();
     }
 
     /// Bytes that can still be allocated.
@@ -495,32 +463,5 @@ mod tests {
         assert!(heap.interned.long(&text).is_none() && !heap.interned.is_chosen(first.index()));
         heap.interned.remove(&[b'a'; MAX_HASHED], short.index());
         assert_eq!(heap.interned.short.len(), 0);
-    }
-
-    #[test]
-    fn a_large_arena_is_cut_after_its_last_object_when_most_of_it_is_free() {
-        let mut arena = Arena::default();
-        let count = CUT_FROM as u32 + 10;
-        for i in 0..count {
-            assert_eq!(arena.insert(i), i);
-        }
-        let free = |arena: &mut Arena<u32>, i: u32| {
-            arena.slots[i as usize] = None;
-            arena.free.push(i);
-        };
-        // The last object stays: nothing can be cut.
-        for i in 10..count - 1 {
-            free(&mut arena, i);
-        }
-        arena.cut();
-        assert_eq!(arena.slots.len(), count as usize);
-        free(&mut arena, count - 1);
-        free(&mut arena, 3);
-        arena.cut();
-        assert_eq!((arena.slots.len(), arena.marks.len()), (10, 10));
-        // What lies below the end is free as before, and is given out first.
-        assert_eq!(arena.free, [3]);
-        assert_eq!(arena.insert(1), 3);
-        assert_eq!(arena.insert(2), 10);
     }
 }

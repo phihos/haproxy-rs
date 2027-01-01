@@ -234,9 +234,9 @@ change of layout does not move it. A library function which makes many objects m
 (`Lua::collect_if_due`) and drop its pins: C's collector steps at each allocation of the API, and ours only between
 instructions. A new field or a key kind of a table costs millions of times: `table.rs` asserts the sizes.
 
-What stays after a peak: a full collection cuts an arena back to its last object when more than half of it is free
-(`Arena::cut`, from 256k slots), so one survivor at the end keeps it all, and cycles in steps never cut (it would be
-one step of some 10 ms a million slots). Boxes which glibc holds stay, as liblua's do.
+What stays after a peak: an arena keeps its slots, which with a million tables dropped is 89 MB where liblua keeps 106.
+Cutting arenas back to their last object at the end of a full collection was tried (lua-call-cost): 35 MB, but 36 ms for
+that collection instead of 16 to 20 (liblua 17 to 20), in which nothing else runs. Not taken.
 
 `table.get_int` and `set` are inlined into their callers as long as they stay short: what was added to the hash
 part's side cost `table.sort` 2% until it was moved out of line.
