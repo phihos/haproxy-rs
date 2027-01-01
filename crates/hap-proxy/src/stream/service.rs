@@ -54,6 +54,8 @@ struct Outgoing<'a> {
     ended: bool,
     /// The service's buffer has been emptied into the response since it last ran.
     took: bool,
+    /// The client had given up when the response was first to be sent: nothing of it goes.
+    left: bool,
 }
 
 /// The end of the stream, if the `tcp-response content` rules ask for one.
@@ -312,6 +314,12 @@ impl Outgoing<'_> {
             }
             return Ok(false);
         }
+        // C has read the end of a client which closed behind its request before its applet has
+        // run: nothing leaves, and what the stream has taken is logged as sent.
+        if self.left {
+            self.sent = true;
+            return Err(End::Gone);
+        }
         // The head goes with what is sent first.
         let head = !self.sent;
         self.sent = true;
@@ -449,9 +457,12 @@ pub(super) async fn run<C: Client>(
 ) -> Outcome {
     // A service stands where a server does: it sees the `res` variables.
     stream.enter_response_scope();
-    // The client left while its body was awaited: the service is chosen but says nothing.
+    // The client left before the service was reached: it is chosen but says nothing. A request
+    // which is whole keeps no status.
     if stream.client_left {
-        stream.status = 400;
+        if !client.split().0.complete() {
+            stream.status = 400;
+        }
         stream.back(|c| c.client_aborts += 1);
         return Outcome::Close;
     }
@@ -488,6 +499,7 @@ pub(super) async fn run<C: Client>(
         sent: false,
         ended: false,
         took: false,
+        left: false,
     };
     // Whether C hands the body of what the service says to the client's multiplexer without the stream,
     // once the first buffer has gone (`sc_is_fastfwd_supported`).
@@ -625,6 +637,20 @@ pub(super) async fn run<C: Client>(
                     }
                     runs += u32::from(now != Step::Yield);
                     step = Some(now);
+                }
+                // Looked for once, without waiting: a client of HTTP/1 which has closed under
+                // `abortonclose`. What has arrived of a new connection's is heard of with its
+                // first turn, for which the response would wait anyway.
+                if !out.sent && service.forwards() && request.complete() && !response.multiplexed()
+                {
+                    if stream.first {
+                        tokio::task::yield_now().await;
+                    }
+                    out.left = tokio::select! {
+                        biased;
+                        () = request.gone(None) => true,
+                        () = std::future::ready(()) => false,
+                    };
                 }
                 let early = !io.input_ended && !request.complete();
                 // What a buffer the service has just filled leaves unwritten. What was left over in its own
@@ -805,7 +831,8 @@ pub(super) async fn run<C: Client>(
             return Outcome::Close;
         }
         Some(End::Gone) => {
-            if !out.sent {
+            // A whole request keeps no status.
+            if !out.sent && !client.split().0.complete() {
                 stream.status = 400;
             }
             return Outcome::Close;
