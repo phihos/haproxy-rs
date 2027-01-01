@@ -278,13 +278,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             return Poll::Pending;
         }
         let rest = self.buffer.len();
-        let read = poll_read_lent(
-            context,
-            &mut self.io,
-            &mut self.buffer,
-            room,
-            self.capacity,
-        );
+        let read = poll_read_lent(context, &mut self.io, &mut self.buffer, room, self.capacity);
         match read {
             Poll::Ready(read) => Poll::Ready(self.note_read(read, rest, room)),
             Poll::Pending => self.waits(),
@@ -536,7 +530,11 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(100_000);
         let mut reader = Reader::new(near, 1000);
         let mut context = Context::from_waker(Waker::noop());
-        assert!(pin!(far.write_all(&[b'a'; 2000])).poll(&mut context).is_ready());
+        assert!(
+            pin!(far.write_all(&[b'a'; 2000]))
+                .poll(&mut context)
+                .is_ready()
+        );
         while pin!(reader.fill_now()).poll(&mut context).is_ready() {
             assert!(reader.held != 0 || reader.buffer.len() < 500);
             reader.consume(reader.buffer.len());

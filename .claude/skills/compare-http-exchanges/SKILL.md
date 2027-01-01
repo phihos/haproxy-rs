@@ -301,6 +301,16 @@ What the reference does, where guessing goes wrong:
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
 
+## Small requests beside large transfers
+
+`scripts/h1mixed.py ROUNDS NAME=BINARY...` (under `quiet.sh`, `THREADS=`, `KINDS=down,up`) gives p50 and p99 of small
+requests beside eight transfers of 1 MB, their throughput and the proxy's CPU a GB. What a small request waits for is
+the length of a turn: `perf record -e syscalls:sys_enter_epoll_wait,syscalls:sys_exit_epoll_wait,syscalls:sys_exit_recvfrom,...`
+of the proxy for a second, then per stretch between two `epoll_wait`s the reads and bytes (C: one read of each busy
+connection, `recvmsg`). Take three rounds at least when others work on the machine: single rounds differ by a factor
+of three. December 2026: a turn of one read for all matched C's p50 and cost 15 to 20 % of bulk CPU (the resumption of
+the task), so turns are short only while exchanges of at most 64 kB are among the work (`h1::exchange_passed`).
+
 ## What a byte of a large body costs
 
 Count before changing: a shim in your scratch directory (C, never in the tree) which wraps `memcpy`, `memmove`, `recv*`,
