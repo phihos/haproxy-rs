@@ -345,7 +345,7 @@ What the reference does, where guessing goes wrong:
 
 ## Small requests beside large transfers
 
-`scripts/h1mixed.py ROUNDS NAME=BINARY...` (under `quiet.sh`, `THREADS=`, `KINDS=down,up`) gives p50 and p99 of small
+`scripts/turns.py` counts the turns of the loop (below); `scripts/h1mixed.py ROUNDS NAME=BINARY...` (under `quiet.sh`, `THREADS=`, `KINDS=down,up`) gives p50 and p99 of small
 requests beside eight transfers of 1 MB, their throughput and the proxy's CPU a GB. What a small request waits for is
 the length of a turn: `perf record -e syscalls:sys_enter_epoll_wait,syscalls:sys_exit_epoll_wait,syscalls:sys_exit_recvfrom,...`
 of the proxy for a second, then per stretch between two `epoll_wait`s the reads and bytes (C: one read of each busy
