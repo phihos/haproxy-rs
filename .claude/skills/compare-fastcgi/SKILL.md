@@ -95,6 +95,12 @@ part. Much of the first burst's growth in ours is the binary's own code paged in
 binary shows less of; only the anonymous part is memory which something holds. With `long` one burst lasts the whole
 time, which shows whether it levels off; `SMAPS=1` prints where the memory is at the end.
 
+`memory.py WORK NAME=BINARY...` gives the kB a pair of connections holds, idle and with a client which does not read,
+over FastCGI and HTTP/1. `leave.py ref|ours SEED keep|nokeep [REST]` has clients leave at every point and counts the
+descriptors and connections left. `performance.py` measures the same requests over HTTP/1 beside FastCGI: a gap which
+both have is the stream's. Take CPU figures of one client with care, twins differ there by half; `icount.py` with
+`SIZE=1048576/8184` (bytes and record size, PHP-FPM's are about 8000) is steady.
+
 `performance.py WORK NAME=BINARY...` times requests through `fcgi_app.rs`, a FastCGI application fast enough to
 measure against (CPU per request, latency at a fixed rate); `../compare-http-exchanges/scripts/icount.py BINARY fcgi
 ir 3000 OUT` counts instructions per kept request, which holds on a loaded machine.
