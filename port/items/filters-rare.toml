@@ -16,4 +16,5 @@ Left by filters-last, 31 December; `random_filters.py` and `counters.py` of comp
 6. Retries of compressed large bodies of HTTP/2 and HTTP/3 clients were not compared.
 7. `random_filters.py` seed 88211000 case 0, every run: a Lua filter `bodies limit 3` on a chunked response of 20063 bytes with `connection: close`: the client gets the same bytes, C logs `SD`, ours `--`.
 8. `random_filters.py` seed 99102000 case 4, every run: `forward` on both directions, a chunked request with a trailer: two calls with `forward=0` more in ours.
+9. `random_filters.py` seed 771003, cases 45 and 182: with `limit` filters the log says `--` where C says `cD`. Seed 771001 case 134 and 771003 case 63: number of `forward` calls.
 """

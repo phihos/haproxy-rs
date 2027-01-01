@@ -1,0 +1,16 @@
+title = "The slowest hundredth of the requests with several threads"
+status = "ready"
+priority = 5
+depends_on = ["hit-time"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/listener.c: listener_accept()", "src/ev_epoll.c: _do_poll()", "src/task.c: process_runnable_tasks()"]
+vtc = []
+details = """
+Seen by hit-time, 1 January, with shipped builds: with 4 threads and 40 connections the p99 of cache hits is 0.86 ms in C and 2.7 to 3.9 in ours, of `http-request return` 1.7 and 3.7 to 5.4 (`SCENARIO=cache THREADS=4 CONNS=40 saturate.py`), while p50 and CPU are ours or level. The three records of performance.py of 1 January point the same way for `return` with 4 threads (factor 3.7, 1.15, 1.68) and for `with log` (2.39, 1.09, 0.55), with much spread. It is the figure a user feels first.
+Settle first whether it is there: ten rounds in turns with a twin, load below 3, also at 2 threads and with fewer requests a second than the machine can do (fixed rate), where p99 tells of waits and not of a full machine. Then where the slow ones wait, by figures for each thread beside C:
+1. Connections and requests for each thread: who accepts, and how evenly (`thread_counts.py`). A thread with twice the connections has twice the wait.
+2. The longest stretch between two looks for events, and how many tasks run in it (tracepoints of epoll, as h1-bulk-rest did).
+3. Threads which are awake for nothing and take the core from client or origin; time a ready thread waits for a core (`perf sched`, or `/proc/PID/task/*/schedstat`).
+Only then change something. Inside, the order of work is ours to choose.
+"""
