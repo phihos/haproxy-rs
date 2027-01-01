@@ -2,8 +2,11 @@
 """What a response whose body the proxy holds or compresses costs, by size: instructions per request under
 callgrind (`ir`), or CPU and minor faults per request (`cpu`), over one kept connection to a proxy of one thread.
 
-    bodycost.py ir|cpu KIND,... SIZE,... BINARY...     KIND: hit file errorfile stats comp (hit and comp: the
-                                                       reference behind, as the origin)
+    bodycost.py ir|cpu KIND,... SIZE,... BINARY...     KIND: hit miss file errorfile stats comp (hit, miss and comp:
+                                                       the reference behind, as the origin; miss: a URL of its own
+                                                       each time, so that every response is stored)
+    ORIGIN=PIECE: a scripted origin which writes the body of a `hit` PIECE bytes at a time, 1 ms apart, so that the
+    cache gets short blocks; ORIGIN=0 at once, full ones. Without it the reference is the origin.
     OUT=PREFIX (ir): keeps the dump as PREFIX.KIND.SIZE.REQUESTS.BINARY-NUMBER for `icount.py sum`; REQUESTS=n: per case
 
 The reference counts `rep movsb` once a byte: copies are made as vector moves instead, as in icount.py."""
@@ -37,7 +40,7 @@ def configure(d, kind, size, port, up):
     origin = (f"global\n nbthread 1\n tune.bufsize {size + 16384}\ndefaults\n mode http\n timeout client 100s\n"
               f"frontend o\n bind 127.0.0.1:{up}\n http-request return status 200 hdr cache-control max-age=600 "
               f"content-type text/plain file {d}/body\n")
-    if kind == "hit":
+    if kind in ("hit", "miss"):
         cfg = (g + f"listen l\n bind 127.0.0.1:{port}\n http-request cache-use c\n http-response cache-store c\n"
                f" server s 127.0.0.1:{up}\ncache c\n total-max-size 64\n max-object-size {size + size // 16 + 2000}\n"
                " max-age 600\n")
@@ -56,14 +59,36 @@ def configure(d, kind, size, port, up):
     open(f"{d}/origin.cfg", "w").write(origin)
 
 
+ORIGIN = """
+import socket, sys, threading, time
+body, piece = open(sys.argv[2], "rb").read(), int(sys.argv[3])
+server = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+def serve(c):
+    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    while c.recv(65536):
+        c.sendall(b"HTTP/1.1 200 OK\\r\\ncache-control: max-age=600\\r\\ncontent-type: text/plain\\r\\ncontent-length: %d\\r\\n\\r\\n" % len(body))
+        for at in range(0, len(body), piece or len(body)):
+            c.sendall(body[at:at + (piece or len(body))])
+            if piece:
+                time.sleep(0.001)
+while True:
+    threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
+"""
+
+
 class Client:
     def __init__(self, port, kind):
         self.s = socket.create_connection(("127.0.0.1", port))
         self.request = b"GET / HTTP/1.1\r\nhost: a\r\n" + (b"accept-encoding: gzip\r\n" if kind == "comp" else b"") + b"\r\n"
         self.buffer = bytearray(1 << 20)
+        self.count = 0 if kind == "miss" else None
 
     def one(self):
-        self.s.sendall(self.request)
+        if self.count is not None:
+            self.count += 1
+            self.s.sendall(self.request.replace(b"/", b"/%d" % self.count, 1))
+        else:
+            self.s.sendall(self.request)
         got = self.s.recv(65536)
         while b"\r\n\r\n" not in got:
             got += self.s.recv(65536)
@@ -90,9 +115,11 @@ def run(how, kind, size, binary, requests):
     procs = []
     try:
         configure(d, kind, size, port, up)
-        if kind in ("hit", "comp"):
-            procs.append(subprocess.Popen([REF, "-db", "-f", f"{d}/origin.cfg"], stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL))
+        if kind in ("hit", "miss", "comp"):
+            piece = os.environ.get("ORIGIN")
+            origin = [REF, "-db", "-f", f"{d}/origin.cfg"] if piece is None or kind != "hit" else [
+                sys.executable, "-c", ORIGIN, str(up), f"{d}/body", piece]
+            procs.append(subprocess.Popen(origin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         command = [os.path.abspath(binary), "-db", "-f", f"{d}/cfg"]
         if how == "ir":
             command = ["valgrind", "--tool=callgrind", f"--callgrind-out-file={d}/cg", f"--vgdb-prefix={d}/vgdb",
@@ -101,7 +128,7 @@ def run(how, kind, size, binary, requests):
         procs.append(p)
         for _ in range(1500):
             try:
-                for target in ([up] if kind in ("hit", "comp") else []):
+                for target in ([up] if kind in ("hit", "miss", "comp") else []):
                     socket.create_connection(("127.0.0.1", target), 1).close()
                 client = Client(port, kind)
                 break
