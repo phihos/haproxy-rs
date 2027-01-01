@@ -31,8 +31,8 @@ pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, DetachedConnecting, KeepAlive,
     PortRange, Priority, Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
-pub use fd::{FdNotes, fd_notes};
 pub use debug::{Described, LOADED_OBJECTS, close_in_place, describe, raise};
+pub use fd::{FdNotes, fd_notes};
 pub use inherited::{
     Carried, Ends, InheritedFds, carried, open_descriptors, socket_ends, socket_info,
 };

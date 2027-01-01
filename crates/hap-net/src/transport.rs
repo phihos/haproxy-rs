@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 
 use hap_core::term_events::{Place, event};
@@ -640,7 +640,11 @@ impl Transport {
     /// Waits until the socket has failed, which a reset still does to one
     /// whose peer has closed its side.
     pub async fn failed(&self) -> io::Result<()> {
-        self.io.polled()?.ready(Interest::ERROR).await?.retain_ready();
+        self.io
+            .polled()?
+            .ready(Interest::ERROR)
+            .await?
+            .retain_ready();
         Ok(())
     }
 
@@ -1124,9 +1128,9 @@ impl Drop for Transport {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
     use std::io::Write as _;
     use std::os::fd::OwnedFd;
-    use std::future::poll_fn;
     use std::os::unix::net::UnixStream;
 
     use tokio::io::AsyncReadExt as _;
@@ -1179,7 +1183,9 @@ mod tests {
         peer.write_all(b"a").expect("written");
         let mut got = [0; 8];
         assert_eq!(transport.read(&mut got).await.expect("read"), 1);
-        poll_fn(|cx| transport.poll_send(cx, b"b", false)).await.expect("sent");
+        poll_fn(|cx| transport.poll_send(cx, b"b", false))
+            .await
+            .expect("sent");
         assert!(!transport.io.is_registered());
         // One moved to another thread before that is still not.
         let mut transport = transport.detach().attach().expect("attached");

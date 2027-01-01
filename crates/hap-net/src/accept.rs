@@ -135,11 +135,9 @@ impl Pending<'_> {
     /// Takes the connection, without blocking. `None` if another one has.
     pub fn accept(self, options: &AcceptOptions) -> Option<Result<Accepted, AcceptError>> {
         let inet = self.listener.kind == Kind::Inet;
-        Some(self.take(options)?.and_then(|(socket, peer)| {
-            Ok(Accepted {
-                transport: Transport::accepted(socket, inet),
-                peer,
-            })
+        Some(self.take(options)?.map(|(socket, peer)| Accepted {
+            transport: Transport::accepted(socket, inet),
+            peer,
         }))
     }
 

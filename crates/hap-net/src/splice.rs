@@ -231,8 +231,16 @@ impl Pipe {
                 Poll::Pending => break,
             };
             let count = self.data;
-            match guard.try_io(|io| Ok(splice(&fds.read, None, io.get_ref().as_fd(), None, count, flags)?))
-            {
+            match guard.try_io(|io| {
+                Ok(splice(
+                    &fds.read,
+                    None,
+                    io.get_ref().as_fd(),
+                    None,
+                    count,
+                    flags,
+                )?)
+            }) {
                 Ok(Ok(0)) => guard.clear_ready(),
                 Ok(Ok(n)) => {
                     sent += n;

@@ -470,11 +470,7 @@ pub(crate) fn fd_state(server: bool, secure: bool, fd: i32) -> u32 {
     const POLL_OUT: u32 = 0x400;
     const LINGER_RISK: u32 = 0x10000;
     let notes = hap_net::fd_notes(fd);
-    let mut state = if notes.read_full {
-        READY_R
-    } else {
-        ACTIVE_R
-    };
+    let mut state = if notes.read_full { READY_R } else { ACTIVE_R };
     state |= if notes.write_blocked {
         ACTIVE_W
     } else {

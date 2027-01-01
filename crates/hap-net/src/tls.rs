@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker, ready};
 
+use crate::fd::Fd;
 use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
 use rustls::{
@@ -21,7 +22,6 @@ use rustls::{
 };
 use socket2::Socket;
 use tokio::io::ReadBuf;
-use crate::fd::Fd;
 use tokio::sync::Notify;
 
 use crate::meter;
@@ -583,11 +583,7 @@ impl Tls {
 
     /// Exchanges what is left of a handshake of early data, as a write has to:
     /// nothing may be sent before it.
-    fn poll_handshake(
-        &mut self,
-        cx: &mut Context<'_>,
-        io: &Fd,
-    ) -> Poll<io::Result<()>> {
+    fn poll_handshake(&mut self, cx: &mut Context<'_>, io: &Fd) -> Poll<io::Result<()>> {
         match self.exchange_rest(cx, io) {
             Poll::Ready(Err(e)) => {
                 self.end_handshake(Outcome::Failed(None));
@@ -607,11 +603,7 @@ impl Tls {
         }
     }
 
-    fn exchange_rest(
-        &mut self,
-        cx: &mut Context<'_>,
-        io: &Fd,
-    ) -> Poll<io::Result<()>> {
+    fn exchange_rest(&mut self, cx: &mut Context<'_>, io: &Fd) -> Poll<io::Result<()>> {
         while let Some(pending) = &mut self.pending {
             pending.write = Some(cx.waker().clone());
             ready!(self.poll_flush(cx, io, false))?;
