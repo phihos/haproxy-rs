@@ -11,7 +11,8 @@ in microseconds, how many there were, MB a second of the bulk and the proxy's CP
 the medians. Builds take turns. A round whose bulk figure is far below the others' says nothing.
 
 BULK= says what the heavy connections speak, the small requests stay clear HTTP/1: `h1` (default), `h2` (HTTP/2 client),
-`h2be` (HTTP/2 server), `tls` (HTTP/1 over TLS from the client), `tcp` (a `mode tcp` proxy)."""
+`h2be` (HTTP/2 server), `tls` (HTTP/1 over TLS from the client), `tcp` (a `mode tcp` proxy). FILTERS= gives the heavy
+ones' frontend filter lines, separated by `;;` (with `-H accept-encoding: gzip` from HZ=gzip)."""
 import os, socket, subprocess, sys, tempfile, time, statistics, shutil, resource
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
@@ -35,7 +36,9 @@ open(d + "/p.cfg", "w").write(H % T + f"frontend f\n bind 127.0.0.1:{F}\n{own} d
 bind = {"h2": f"127.0.0.1:{B} proto h2", "tls": f"127.0.0.1:{B} ssl crt {crt} alpn http/1.1"}.get(BULK, f"127.0.0.1:{B}")
 server = f"127.0.0.1:{O2} proto h2" if BULK == "h2be" else f"127.0.0.1:{O}"
 mode = " mode tcp\n" if BULK == "tcp" else ""
-open(d + "/p.cfg", "a").write(f"frontend fbulk\n{mode} bind {bind}\n default_backend bbulk\nbackend bbulk\n{mode} server s {server}\n")
+# FILTERS="filter x ...;;http-response ...": lines of the heavy connections' frontend.
+filters = "".join(f" {line}\n" for line in os.environ.get("FILTERS", "").split(";;") if line)
+open(d + "/p.cfg", "a").write(f"frontend fbulk\n{mode} bind {bind}\n{filters} default_backend bbulk\nbackend bbulk\n{mode} server s {server}\n")
 if os.environ.get("SMALL") == "tcp":
     open(d + "/p.cfg", "a").write(f"frontend fsmall\n mode tcp\n bind 127.0.0.1:{S}\n default_backend bsmall\nbackend bsmall\n mode tcp\n server s 127.0.0.1:{O}\n")
 open(d + "/body", "wb").write(os.urandom(1 << 20))
@@ -65,6 +68,7 @@ try:
                     listens(F)
                     listens(B)
                     bulk = ["h2load", "-c", os.environ.get("HC", "8"), "-D", "7"] + ([] if BULK == "h2" else ["--h1"])
+                    bulk += ["-H", "accept-encoding: " + os.environ["HZ"]] if os.environ.get("HZ") else []
                     big = f"{'https' if BULK == 'tls' else 'http'}://127.0.0.1:{B}/?s="
                     bulk += ["-d", d + "/body", big + "100"] if kind == "up" else [big + "1m"]
                     heavy = subprocess.Popen(pin("2", bulk), stdout=subprocess.PIPE, stderr=null, text=True)

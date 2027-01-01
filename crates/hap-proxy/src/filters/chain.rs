@@ -780,18 +780,28 @@ impl Chain {
             })
     }
 
+    /// Whether the call of [`Chain::payload`] which follows a write would find nothing and do nothing:
+    /// nothing is held back or waits to be written, and no filter minds an empty window.
+    pub fn idle_behind_write(&self, direction: Direction) -> bool {
+        {
+            let flow = &self.state.borrow().flows[side(direction)];
+            if flow.body.len() > 0 || flow.sends.holds() {
+                return false;
+            }
+        }
+        self.idles(direction, &self.data_filters(direction))
+    }
+
     /// After a write of the request's body: whether its filters are to be called again, for the room it has
     /// made. Where that call would find nothing and do nothing, it counts as made and is spared.
     pub fn again(&self, direction: Direction) -> bool {
         if !self.moved(direction) || self.sent_end(direction) {
             return false;
         }
-        let list = self.data_filters(direction);
-        let idle = self.idles(direction, &list);
-        let flow = &mut self.state.borrow_mut().flows[side(direction)];
-        if !idle || flow.body.len() > 0 || flow.sends.holds() {
+        if !self.idle_behind_write(direction) {
             return true;
         }
+        let flow = &mut self.state.borrow_mut().flows[side(direction)];
         flow.moved = false;
         flow.sends.rest();
         false
