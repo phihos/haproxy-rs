@@ -1,5 +1,5 @@
 title = "What a stream costs for each piece of an answer"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["bulk-turns-rest", "fcgi-many"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/session/"]
