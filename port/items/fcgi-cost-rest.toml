@@ -1,5 +1,5 @@
 title = "What a FastCGI request still costs more than in C"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["fcgi-cost", "h2-download", "request-lines"]
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/server/"]
