@@ -1004,6 +1004,13 @@ HTTP/2 the cache's and the statistics applets write past the stream once the hea
 an empty one for END_STREAM (`H2Response::body_room`).
 `cache_hits.py` with a `GLOBAL=` which turns fast-forwarding off shows one or two rounds which C has against itself too.
 
+`hitbytes.py BINARY [-- GLOBALLINE]` (diff of both) shows `%B` and `bout` of hits and statistics pages: C's applet hands
+its third and later writes past the stream (its second finds the buffer still full, or the end), and a response ended so
+counts one byte more (`htx_set_eom` on an empty message). `halfhit.py` shows clients which half-close behind a hit
+(`KEPT=1`, `PIPE=n`), `hitmany.py` compares bodies of many hits at once over h2c, TLS and filters. To see which of its
+writes C's applet forwarded, send `trace applet sink stderr`, `level developer`, `verbosity minimal`, `start now` to its
+stats socket: `pctx_fastfwd()` lines are the forwarded ones.
+
 `cachecost.py hits|misses|many|full|store|vary|footprint <binary>...` measures the cache at size (release builds);
 `NOCACHE=1` tells what the proxying under it costs, `THREADS=1` steadies the figures. `CALLGRIND=PREFIX` counts each
 load's instructions, ours and C's (`icount.py sum`; callgrind writes nothing and `callgrind_control` hangs without
