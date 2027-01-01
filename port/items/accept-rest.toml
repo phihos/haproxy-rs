@@ -1,6 +1,6 @@
 title = "Accept order with several threads, descriptors which wait to write"
 status = "ready"
-priority = 14
+priority = 9
 depends_on = ["accept-last"]
 touches = ["crates/hap-proxy/src/listener/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/cli/", "crates/hap-net/src/transport.rs"]
 subsystems = []
@@ -11,4 +11,5 @@ Left by accept-last (`reconnect.py`, `fdstate.py` of compare-http-exchanges).
 1. The connection which has just ended is still counted at the accept of the next more often than in C: 4 threads, `[2/1]`, HTTP/2 13 to 23% in C and 27 to 35 in ours, kept 18 and 30, HTTP/1 7 to 11 and 12 to 23; one thread under load HTTP/1 57 and 96, HTTP/2 65 and 88. Ruled out: the lock of the accepts, a queue for local accepts, the choice of the thread, `behind_what_is_ready()`. `maxconn 1` with 4 threads: `src_conn_cur` 2 in 2 to 8% of ours, never in C.
 2. `show fd`, `show sess all`: a client which does not read is `11` or `111` and its server `10122` in C, `21`, `121`, `10121` in ours, which notes nothing of waits to write (cases `bigunread`, `bighalf`).
 accept-last built the accept without the lock and took it back: 28.8 us a connection at 4 threads against 24.6 with it (C 23.8), as threads woken for nothing wait on it and are awake for the next connection. Do not try that again. `perfcount.sh` counts it.
+From request-thin: new connections in the clear at one thread cost 17.7 us in C and 20.9 in ours (shipped builds, `newconn.py`). First of all.
 """
