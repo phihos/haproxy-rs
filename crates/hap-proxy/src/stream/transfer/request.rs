@@ -645,8 +645,11 @@ async fn forward_body(
                     };
                     let held = filters.held(Direction::Request) + entry;
                     message = Message::new(limit.saturating_sub(held));
-                    // A fault is met again by the read which follows.
-                    let _ = take_in(client, &mut message).await;
+                    // A fault is met again by the read which follows. The filters are not asked
+                    // about what came with it.
+                    if take_in(client, &mut message).await.is_err() {
+                        message = Message::new(limit.saturating_sub(held));
+                    }
                     progress
                         .received
                         .set(progress.received.get() + log::payload(&message));

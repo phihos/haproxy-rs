@@ -143,3 +143,58 @@ fn an_unannounced_body_from_http2_ends_behind_a_filter() {
         got.extend_from_slice(&part[..n]);
     }
 }
+
+#[test]
+fn a_server_gets_nothing_of_a_body_which_a_filter_meets_as_bad() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = server.local_addr().unwrap().port();
+    let port = free_port();
+    let config =
+        std::env::temp_dir().join(format!("haproxy-bad-body-{}-{port}.cfg", std::process::id()));
+    std::fs::write(
+        &config,
+        format!(
+            "defaults\n mode http\n timeout client 5s\n timeout connect 5s\n timeout server 5s\n\
+             listen l\n bind 127.0.0.1:{port}\n filter trace quiet\n server s 127.0.0.1:{to}\n"
+        ),
+    )
+    .unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_haproxy"))
+        .args(["-db", "-f"])
+        .arg(&config)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _proxy = Proxy(child);
+    let received = thread::spawn(move || {
+        let (mut conn, _) = server.accept().unwrap();
+        let mut part = [0; 4096];
+        let mut received = 0;
+        loop {
+            match conn.read(&mut part) {
+                Ok(0) | Err(_) => return received,
+                Ok(n) => received += n,
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client = loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(client) => break client,
+            Err(error) => assert!(Instant::now() < deadline, "{error}"),
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    std::fs::remove_file(&config).unwrap();
+    // More than one read takes, less than two: the second one meets the fault.
+    let mut request =
+        b"POST / HTTP/1.1\r\nhost: h\r\ntransfer-encoding: chunked\r\n\r\n3c8c\r\n".to_vec();
+    request.extend_from_slice(&[b'a'; 0x3c8c]);
+    request.extend_from_slice(b"\r\nzz\r\n");
+    client.write_all(&request).unwrap();
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 400 "), "{line}");
+    assert_eq!(received.join().unwrap(), 0);
+}
