@@ -302,3 +302,5 @@ So the gap is in user space and in no single part. An own event loop can save at
 | 4 threads, 400 | 17.4 | 19.3 | 18.7 | 17.0 |
 | HTTP/2 client, 1 thread | 16.2 | 15.7 | 15.5 | 14.7 |
 | HTTP/2 client, 4 threads | 15.4 | 16.5 | 16.1 | 15.2 |
+
+1 January 2027, `checks-cost`, ms of CPU a second for 1000 servers, builds with one profile, C / before / after / a copy of before: tcp every 100 ms at one thread 143 / 194 / 156 / 206, http 262 / 307 / 256 / 291, at four threads tcp 222 / 214 / 191 / 201, http 462 / 375 / 368 / 411; TLS every 2 s 334 / 182 / 175 / 191. Every 2 s in the clear nothing beyond the spread. The future of a check was 11 kB and is 3.4. Left: `checks-rest`.

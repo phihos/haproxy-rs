@@ -1,0 +1,15 @@
+title = "Agent checks, and the wake-ups of many checks"
+status = "ready"
+priority = 14
+depends_on = ["checks-cost"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-net/src/transport.rs"]
+subsystems = []
+upstream = ["src/check.c: process_chk_conn()"]
+vtc = []
+details = """
+Left by checks-cost, 1 January (`syscalls.py` of compare-checks).
+1. Agent checks every 100 ms, 1000 servers, one thread: 256 ms a second in C, 329 and 336 in ours. Cause unknown.
+2. 100 servers every 100 ms, one thread: 31 to 33 `epoll_wait` a second in C, 121 to 160 in ours. One sleep a thread which falls behind as C's does was tried and did not gather them: the skill says so.
+3. A check makes one `getsockname` (`checks/run.rs`, `connecting.local_address()`) and one `recv` with EAGAIN at its end (`Run::close`; C's `conn_sock_drain` asks first whether the descriptor is ready) which C does not make.
+4. p99 of light requests beside 1000 servers every 100 ms at one thread: 2.4 ms in C, 3.7 in ours before and after.
+"""
