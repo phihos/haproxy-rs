@@ -16,7 +16,7 @@ pub(crate) use front::{streams_events, unread};
 pub(crate) use h1s::H1s;
 pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};
-pub(crate) use reader::{back_of_queue, exchange_passed, read_lent};
+pub(crate) use reader::{back_of_queue, exchange_passed, next_turn, read_lent};
 
 use crate::filters::load;
 

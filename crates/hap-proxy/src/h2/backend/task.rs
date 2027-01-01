@@ -22,7 +22,7 @@ use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::super::{ReadTurn, read_room};
 use super::State;
-use crate::h1::back_of_queue;
+use crate::h1::next_turn;
 use crate::h1::split::{WriteHalf, split};
 use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::runtime::{Shared, ThreadInfo};
@@ -804,7 +804,7 @@ async fn run(
             }
             () = wake.notified() => Event::Woken,
             () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
-            () = back_of_queue(), if reads.spent => Event::Turn,
+            () = next_turn(), if reads.spent => Event::Turn,
             read = limited.read_buf(&mut demux.buffer), if reading => {
                 if let Err(error) = &read {
                     let mut conn = link.borrow_mut();

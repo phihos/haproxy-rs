@@ -36,7 +36,7 @@ use tokio::time::Instant;
 
 use crate::Owner;
 use crate::h1::split::split;
-use crate::h1::{back_of_queue, read_lent};
+use crate::h1::{next_turn, read_lent};
 use crate::log;
 use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::runtime::{Shared, State, discard_arrived};
@@ -632,7 +632,7 @@ fn serve(
                     }
                     // Frames are left over: the rest of the thread gets a turn first.
                     () = yield_now(), if yielded && !reads.spent => Event::Woken,
-                    () = back_of_queue(), if reads.spent => Event::Turn,
+                    () = next_turn(), if reads.spent => Event::Turn,
                     read = noting_waits(read_lent(&mut reader, &mut demux.buffer, room, limit), &mut waited), if reading => {
                         if read.is_err() {
                             link.borrow_mut().broken = true;

@@ -51,6 +51,19 @@ fn small_ones_wait() -> bool {
             .is_some_and(|at| crate::clock::now().saturating_duration_since(at) < LIGHT_MEMORY)
 }
 
+/// Waits for the next turn of a connection which has read its share: behind what is
+/// queued, and, where small exchanges wait ([`exchange_passed`]), behind a look for
+/// events too. Without that a connection which has more to read comes back at once,
+/// and several which do so keep the thread from its sockets for the runtime's whole
+/// turn of tasks.
+pub(crate) async fn next_turn() {
+    if small_ones_wait() {
+        yield_now().await;
+    } else {
+        back_of_queue().await;
+    }
+}
+
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
