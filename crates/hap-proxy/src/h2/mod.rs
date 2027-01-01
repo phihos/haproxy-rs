@@ -803,7 +803,9 @@ fn serve(
 /// may fill, held twice what C's buffers do, which are freed as they are sent.
 fn join_output(link: &Link, output: &mut Vec<u8>, written: &mut usize) {
     let mut conn = link.borrow_mut();
-    if conn.out.is_empty() {
+    // Not where little waits: a write which was only put off, for the other
+    // tasks, says nothing of the client.
+    if conn.out.is_empty() || conn.pending() <= conn.config.bufsize {
         return;
     }
     output.drain(..std::mem::take(written));

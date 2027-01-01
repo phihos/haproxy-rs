@@ -606,15 +606,19 @@ fn output_which_waits_is_kept_in_one_buffer() {
     let link = std::rc::Rc::new(std::cell::RefCell::new(Conn::new(config())));
     let mut output = b"written and waiting".to_vec();
     let mut written = 8;
-    // Nothing new: the buffer stays as it is.
+    link.borrow_mut().writing = 11;
+    // Nothing new, and then little which waits: the buffers stay as they are.
+    super::join_output(&link, &mut output, &mut written);
+    link.borrow_mut().out.extend_from_slice(b" more");
     super::join_output(&link, &mut output, &mut written);
     assert_eq!(
         (output.as_slice(), written),
         (&b"written and waiting"[..], 8)
     );
-    link.borrow_mut().out.extend_from_slice(b" more");
+    link.borrow_mut().out.resize(16384, b'x');
     super::join_output(&link, &mut output, &mut written);
-    assert_eq!((output.as_slice(), written), (&b"and waiting more"[..], 0));
+    assert_eq!((output.len(), written), (11 + 16384, 0));
+    assert!(output.starts_with(b"and waitingx"));
     let conn = link.borrow();
-    assert_eq!((conn.out.len(), conn.pending()), (0, 16));
+    assert_eq!((conn.out.len(), conn.pending()), (0, 11 + 16384));
 }
