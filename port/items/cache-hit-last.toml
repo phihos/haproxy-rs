@@ -1,0 +1,15 @@
+title = "Cache hits of several streams, counters of large statistics pages"
+status = "ready"
+priority = 13
+depends_on = ["cache-hit-rest"]
+touches = ["crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/h2/stream.rs", "crates/hap-proxy/src/services/stats/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_nego_ff(), h2_done_ff()", "src/mux_h1.c: h1_done_ff()", "src/cache.c: http_cache_fastfwd()"]
+vtc = []
+details = """
+Left by cache-hit-rest, 1 January.
+1. Ten streams of 40 kB of one HTTP/2 connection: 26.6 and 23.3 us of user CPU a hit, 24.5 and 21.1 before (twin 22.5 and 20.7), 30.5 in C; system calls equal. Repeat with shipped builds, then profile.
+2. `h1_bytes_out` of a statistics page larger than a buffer, 10 backends: 137,145 in C, 147,290 in ours, measured before the chunk sizes were padded.
+3. Stalled hits hold more than C's over HTTP/2 (`hitmem.py`): see also `stalled-memory`.
+4. Not measured: failed system calls and wake-ups at 2 and 4 threads, bodies above 5 MB, DATA sizes behind filters over TLS.
+"""

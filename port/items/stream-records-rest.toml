@@ -1,0 +1,16 @@
+title = "What a record of a multiplexed body costs in the stream"
+status = "ready"
+priority = 11
+depends_on = ["stream-records"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-http/src/message/store.rs"]
+subsystems = []
+upstream = ["src/mux_fcgi.c: fcgi_strm_handle_stdout()", "src/stconn.c: sc_conn_recv()", "src/http_ana.c: http_response_forward_body()"]
+vtc = []
+details = """
+Left by stream-records, 1 January (`icount.py` with MPX=1 and SIZE=). A FastCGI record 9,495 instructions, 6,476 in C; a frame of an HTTP/2 server 12,250 and 11,306; 1 MB of FastCGI 1,283k and 889k. Count again with a build of main first.
+1. The loop over the body shares its future with the phase of the head: split, an estimate of 1,500 to 2,000 instructions a record. First, as a crude build, and go on only if it shows.
+2. The copy into the message and the `realloc` of the store.
+3. Look-ups in the multiplexer, about 590, and the timer, about 200.
+4. A stalled FastCGI request holds 17.8 kB, 5.1 in C.
+5. Storing into the cache: `receive_response` is the largest part which is ours, about 261k instructions a MB (`bodycost.py ir miss`).
+"""
