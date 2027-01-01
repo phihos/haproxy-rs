@@ -77,6 +77,13 @@ pub fn chunk_size(len: u64, out: &mut Vec<u8>) {
     let _ = write!(out, "{len:X}\r\n");
 }
 
+/// A chunk size in the eight digits which are reserved ahead of data of a length not yet known
+/// (`h1_prepend_chunk_size` into the room of `h1_nego_ff`).
+pub fn padded_chunk_size(len: u64, out: &mut Vec<u8>) {
+    // writing to a Vec cannot fail
+    let _ = write!(out, "{len:08X}\r\n");
+}
+
 /// A block of data, as one chunk if `chunked`.
 pub fn data(data: &[u8], chunked: bool, out: &mut Vec<u8>) {
     if chunked {
@@ -164,5 +171,12 @@ mod tests {
             b"OPTIONS * HTTP/1.0\r\nHTTP/1.1 503 Service Unavailable\r\nX-A: v\r\nx-b: \r\n\
               1A\r\nxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"
         );
+    }
+
+    #[test]
+    fn a_chunk_size_not_told_takes_eight_digits() {
+        let mut out = Vec::new();
+        padded_chunk_size(0x1b48, &mut out);
+        assert_eq!(out, b"00001B48\r\n");
     }
 }

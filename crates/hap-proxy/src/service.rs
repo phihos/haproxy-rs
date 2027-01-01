@@ -55,6 +55,12 @@ pub(crate) trait Service {
         false
     }
 
+    /// Of a service which [forwards](Service::forwards): whether it knows the length of its body
+    /// from the start (`appctx->to_forward`).
+    fn knows_length(&self) -> bool {
+        false
+    }
+
     /// Of a service which [forwards](Service::forwards): the bytes of the body it has not written yet. C
     /// announces them to the client's multiplexer, so that one chunk holds them all.
     fn to_forward(&self) -> u64 {

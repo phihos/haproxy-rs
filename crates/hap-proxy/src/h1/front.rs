@@ -1021,6 +1021,10 @@ impl Response for H1Response<'_> {
         }
     }
 
+    fn forwards_unsized(&mut self, unsized_output: bool) {
+        self.writer.pad_chunk_size = unsized_output;
+    }
+
     // Not `async fn`, which would hold the arguments twice in the future of every response.
     #[expect(clippy::manual_async_fn)]
     fn send(

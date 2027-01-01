@@ -516,6 +516,10 @@ impl Service for Delivery {
         b"<CACHE>"
     }
 
+    fn knows_length(&self) -> bool {
+        true
+    }
+
     fn to_forward(&self) -> u64 {
         let sent = self.sent.unwrap_or(0);
         (self.hit.stored.body().len() - sent) as u64

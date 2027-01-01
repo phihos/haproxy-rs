@@ -299,6 +299,10 @@ pub trait Response {
     /// (C's zero-copy forwarding), which HTTP/3 shows on the wire.
     fn fast_forwards(&mut self) {}
 
+    /// Whether what [`Response::send`] is given next is handed past the stream by a service which
+    /// does not know its length, which shows in how HTTP/1 writes a chunk size.
+    fn forwards_unsized(&mut self, _unsized: bool) {}
+
     /// Where the body goes and how many bytes of it may be written there past
     /// this writer, which has none left to send. Only HTTP/1 has any.
     fn splice_to(&self) -> Option<(SpliceHandle, u64)> {

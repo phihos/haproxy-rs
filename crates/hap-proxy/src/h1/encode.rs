@@ -217,6 +217,9 @@ pub struct Writer {
     held: bool,
     /// What is being written goes past the stream ([`Passage::Forwarded`]).
     forwarded: bool,
+    /// What is being written is handed past the stream by a sender which does not know how much:
+    /// C reserves a chunk size of eight digits for it (`h1_nego_ff` without an exact size).
+    pub pad_chunk_size: bool,
 }
 
 impl Writer {
@@ -249,6 +252,7 @@ impl Writer {
             more: None,
             held: false,
             forwarded: false,
+            pad_chunk_size: false,
         }
     }
 
@@ -417,10 +421,13 @@ impl Writer {
         out: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
         let Some(side) = self.trace.clone() else {
-            return self.encode(ex, message, announced, stopping, out);
+            let written = self.encode(ex, message, announced, stopping, out);
+            self.pad_chunk_size = false;
+            return written;
         };
         let sending = side.sending(self, message);
         let written = self.encode(ex, message, announced, stopping, out);
+        self.pad_chunk_size = false;
         side.sent(sending, self, ex);
         written
     }
@@ -906,7 +913,10 @@ impl Writer {
                     out.extend_from_slice(b"\r\n");
                 }
                 self.chunk_left = data.len() as u64 + announced;
-                serialize::chunk_size(self.chunk_left, out);
+                match self.pad_chunk_size {
+                    true => serialize::padded_chunk_size(self.chunk_left, out),
+                    false => serialize::chunk_size(self.chunk_left, out),
+                }
             }
             let take = usize::try_from(self.chunk_left)
                 .unwrap_or(usize::MAX)

@@ -359,6 +359,10 @@ impl Page {
                 self.at = self.proxy_from(at + 1);
             }
             At::End => {
+                // C looks whether the buffer is almost full before each proxy of its list, and
+                // behind those which are shown it still has its own (`<HTTPCLIENT>`), so that the
+                // end waits like a proxy. C: stats_dump_proxies, stats_is_full
+                self.may_wait = true;
                 if self.emptied && !html {
                     self.chunk.data.clear();
                 }

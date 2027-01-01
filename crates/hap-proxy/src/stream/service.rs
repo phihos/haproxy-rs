@@ -606,6 +606,8 @@ pub(super) async fn run<C: Client>(
                 }
             }
             let mut step = None;
+            // Whether what the service writes now goes past the stream in C, its length not told.
+            let mut unsized_output = false;
             // Past the first buffer, the body goes from where it lies to the client's socket.
             let passed = match passes {
                 Some(most) if out.passes(stream, &io) => {
@@ -660,6 +662,13 @@ pub(super) async fn run<C: Client>(
                             crate::trace::applet::ended(shared, service.name(), true, how);
                         }
                     }
+                    unsized_output = fast_forwards
+                        && global.tune.fast_forward
+                        && runs >= 2
+                        && !service.knows_length()
+                        && !filters
+                            .as_ref()
+                            .is_some_and(|f| f.filters_data(Direction::Response));
                     runs += u32::from(now != Step::Yield);
                     step = Some(now);
                 }
@@ -683,6 +692,7 @@ pub(super) async fn run<C: Client>(
                     true => service.to_forward(),
                     false => 0,
                 };
+                response.forwards_unsized(unsized_output);
                 let delivered = out
                     .deliver(
                         shared,
