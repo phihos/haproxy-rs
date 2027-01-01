@@ -665,7 +665,9 @@ impl Stream<'_> {
             if let Some(server) = self.server {
                 let state = &self.shared.states[self.backend];
                 let load = state.balancer.load();
-                if load.waits_after_release() {
+                // With the slot taken again nothing can move, and the
+                // lock is not asked for.
+                if load.waits_after_release() && load.has_slot(server) {
                     let group = self.session.thread.group;
                     let mut queues = state.queues.lock();
                     // `maxconn` by `minconn` goes by the streams it counts.
