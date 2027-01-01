@@ -708,6 +708,11 @@ async fn run(
                 output = std::mem::take(&mut conn.out);
                 written = 0;
                 conn.writing = output.len();
+            } else if output.len() - written <= DEFERRED && !conn.out.is_empty() {
+                // What was queued while the window updates below waited goes
+                // with them: nothing else asks for it once they have left.
+                output.append(&mut conn.out);
+                conn.writing = output.len() - written;
             }
             let parked = take_parked(conn);
             if let Some(state) = conn.server.as_mut() {
@@ -733,6 +738,10 @@ async fn run(
                     active = true;
                     wrote(&link, n, &mut output, &mut written);
                     stalled = None;
+                    // And what was queued behind more than a few of them.
+                    if output.is_empty() && !link.borrow().out.is_empty() {
+                        continue;
+                    }
                 }
                 Some(result) => {
                     failed = true;
