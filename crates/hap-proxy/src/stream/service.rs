@@ -105,7 +105,7 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     if stream.response.is_empty()
         && !stream.response.eom()
         && !io.response.is_empty()
-        && stream.response.capacity() == capacity
+        && (stream.response.capacity() == capacity || io.past_stream)
         && io.response.free_data() >= reserve
     {
         stream.response = std::mem::replace(&mut io.response, Message::new(capacity));
@@ -633,6 +633,14 @@ pub(super) async fn run<C: Client>(
                     io.taken_whole = filters
                         .as_ref()
                         .is_none_or(|f| !f.filters_data(Direction::Response));
+                    // C hands on what its applet writes the third time and later without the stream.
+                    let past = fast_forwards
+                        && global.tune.fast_forward
+                        && runs >= 2
+                        && !filters
+                            .as_ref()
+                            .is_some_and(|f| f.filters_data(Direction::Response));
+                    io.past_stream = past && !response.multiplexed();
                     let mut now = {
                         let _pieces = service
                             .made_in_pieces()
@@ -662,13 +670,7 @@ pub(super) async fn run<C: Client>(
                             crate::trace::applet::ended(shared, service.name(), true, how);
                         }
                     }
-                    unsized_output = fast_forwards
-                        && global.tune.fast_forward
-                        && runs >= 2
-                        && !service.knows_length()
-                        && !filters
-                            .as_ref()
-                            .is_some_and(|f| f.filters_data(Direction::Response));
+                    unsized_output = past && !service.knows_length();
                     runs += u32::from(now != Step::Yield);
                     step = Some(now);
                 }

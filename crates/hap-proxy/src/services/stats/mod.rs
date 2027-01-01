@@ -14,9 +14,7 @@ use tokio::time::Instant;
 
 use hap_config::proxy::Caps;
 use hap_config::proxy::stats::{DEFAULT_REALM, Show, StatsPage};
-use hap_http::message::{
-    BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, LineFlags, Message, StatusLine,
-};
+use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
 use hap_http::uri;
 use hap_sample::{Context, opt};
@@ -145,6 +143,8 @@ struct Page {
     /// It is a listener, a server or the head of a proxy, before which C looks
     /// whether what it holds is almost full (`stats_is_full`).
     may_wait: bool,
+    /// A piece has gone past the stream.
+    passed_pieces: bool,
 }
 
 /// The service for a request which [`wants`] the page of the proxy at `owner`,
@@ -197,6 +197,7 @@ pub(crate) fn service(
         carried: 0,
         emptied: false,
         may_wait: false,
+        passed_pieces: false,
     })
 }
 
@@ -415,10 +416,16 @@ impl Page {
             true => 0,
             false => BLOCK_OVERHEAD,
         };
-        let limit = response
-            .capacity()
-            .saturating_sub(BUFFER_HEADER_SIZE + max_rewrite);
+        // The capacity is a buffer's without its header already.
+        let limit = response.capacity().saturating_sub(max_rewrite);
         limit.saturating_sub(used + block)
+    }
+
+    /// The room of C's buffer of the client's side behind the room for a chunk's size line and,
+    /// from the second such piece on, for the end of the chunk before it (`h1_nego_ff`).
+    fn room_past_stream(&self) -> usize {
+        let line = if self.passed_pieces { 12 } else { 10 };
+        (self.shared.global.tune.bufsize as usize).saturating_sub(line)
     }
 
     /// Writes as much of the page as there is room for, so that no more than a
@@ -430,18 +437,22 @@ impl Page {
                     // C adds a piece as a whole, to be sent with what is
                     // there unless it has to wait for the next turn.
                     let response = &io.response;
-                    if io.http && self.written == 0 && !response.is_empty() {
-                        // With the head, C's applet writes to a message, whose
-                        // buffer has a header too; then to the multiplexer's.
-                        let header = match response.status_line() {
-                            Some(_) => BUFFER_HEADER_SIZE,
-                            None => 0,
-                        };
-                        let capacity = response.capacity().saturating_sub(header);
-                        let free = response.free().saturating_sub(header);
-                        let full = self.may_wait && free < capacity / 4;
-                        let data = response.free_data().saturating_sub(header);
-                        if full || self.chunk.data.len() > data {
+                    if io.past_stream && self.written == 0 && !response.is_empty() {
+                        let room = self.room_past_stream();
+                        let data = response.data_len();
+                        // `buffer_almost_full`, then what no longer fits.
+                        if self.may_wait && data >= room * 3 / 4
+                            || self.chunk.data.len()
+                                > room.saturating_sub(data).min(response.free_data())
+                        {
+                            self.chunk.data.drain(..std::mem::take(&mut self.carried));
+                            return Step::Wait(None);
+                        }
+                    } else if io.http && self.written == 0 && !response.is_empty() {
+                        // Both are the room of one message, without its buffer's
+                        // header (`htx_almost_full`, `htx_free_data_space`).
+                        let full = self.may_wait && response.free() < response.capacity() / 4;
+                        if full || self.chunk.data.len() > response.free_data() {
                             self.chunk.data.drain(..std::mem::take(&mut self.carried));
                             return Step::Wait(None);
                         }
@@ -507,6 +518,14 @@ impl Service for Page {
     }
 
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step {
+        let step = self.answer(io, stream);
+        self.passed_pieces |= io.past_stream && !io.response.is_empty();
+        step
+    }
+}
+
+impl Page {
+    fn answer(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step {
         if let Task::Form = self.task {
             // The form has to fit in one buffer with the head of the request.
             // Measured against the reference: its buffer takes that much less
@@ -533,6 +552,12 @@ impl Service for Page {
             Task::Dump => {
                 // The body is forwarded as it is, with no room kept in it.
                 io.reserve = 0;
+                // Past the stream C writes into a buffer which has no message's header.
+                if io.past_stream {
+                    let bufsize = self.shared.global.tune.bufsize as usize;
+                    // The room of the message is not what limits it there.
+                    io.response.grow(bufsize + 2 * BLOCK_OVERHEAD);
+                }
                 self.dump(io)
             }
             _ => Step::Done,

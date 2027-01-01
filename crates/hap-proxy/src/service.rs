@@ -105,6 +105,9 @@ pub(crate) struct Io {
     pub reserve: usize,
     /// No filter looks at the response's body, so the stream takes all that the response holds at once.
     pub taken_whole: bool,
+    /// What the service writes in this turn goes, in C, past the stream into the buffer of a
+    /// client of HTTP/1, whose room and fill are a buffer's and not a message's (`h1_nego_ff`).
+    pub past_stream: bool,
     /// What a TCP service has written, and how much more of it there is room for.
     pub output: Vec<u8>,
     pub room: usize,
@@ -125,6 +128,7 @@ impl Io {
             response: Message::new(capacity),
             reserve: capacity.saturating_sub(limit),
             taken_whole: false,
+            past_stream: false,
             output: Vec::new(),
             room: 0,
             http,
