@@ -153,7 +153,8 @@ struct State {
 
 pub(crate) struct Chain {
     entities: Rc<Entities>,
-    filters: RefCell<Vec<Slot>>,
+    /// A proxy rarely has more than a few, and each stream makes its list.
+    filters: RefCell<SmallVec<[Slot; 2]>>,
     state: RefCell<State>,
     /// A script's filter is among them: its callbacks need the stream.
     scripted: Cell<bool>,
@@ -474,21 +475,15 @@ impl Chain {
                 filters.len() - 1
             }));
         }
-        let of = |order: &[usize]| {
-            order
-                .iter()
-                .filter_map(|&i| attached.get(i).copied().flatten())
-                .collect::<Order>()
-        };
         let mut state = self.state.borrow_mut();
+        let made = |i: &usize| attached.get(*i).copied().flatten();
         // The backend's come after for the request and before for the response.
-        let request = of(&proxy.filters.request);
-        if !request.is_empty() {
-            state.order[0].extend(request);
+        for at in proxy.filters.request.iter().filter_map(made) {
+            state.order[0].push(at);
         }
-        let response = of(&proxy.filters.response);
-        if !response.is_empty() {
-            state.order[1].insert_many(0, response);
+        let response = proxy.filters.response.iter().filter_map(made);
+        for (before, at) in response.enumerate() {
+            state.order[1].insert(before, at);
         }
         Ok(())
     }
@@ -509,21 +504,41 @@ impl Chain {
     }
 
     fn order(&self, direction: Direction) -> Order {
-        self.state.borrow().order[side(direction)].clone()
+        Order::from_slice(&self.state.borrow().order[side(direction)])
     }
 
-    /// Calls `f` for the filters `list` from where the last call stopped; a filter which waits is where the
-    /// next one starts.
+    /// The place of the filter which `direction` passes `number`th. Who goes through them this way copies
+    /// no list; nothing changes the order while a filter runs.
+    fn nth(&self, direction: Direction, number: usize) -> Option<usize> {
+        self.state.borrow().order[side(direction)].get(number).copied()
+    }
+
+    /// The filters in the order of `direction`, none of them borrowed.
+    fn in_order(&self, direction: Direction) -> impl Iterator<Item = Slot> {
+        (0..)
+            .map_while(move |number| self.nth(direction, number))
+            .filter_map(|at| self.filter(at))
+    }
+
+    /// Calls `f` for the filters `list` from where the last call stopped, the order of `direction` if there
+    /// is no list; a filter which waits is where the next one starts.
     fn resumable(
         &self,
         direction: Direction,
-        list: &[usize],
+        list: Option<&[usize]>,
         mut f: impl FnMut(&mut dyn Filter, usize) -> Result<Step, Failed>,
     ) -> Result<Step, Failed> {
         let side = side(direction);
         let from = self.state.borrow().flows[side].resume;
         self.entities.resume_filters();
-        for (number, &at) in list.iter().enumerate().skip(from) {
+        for number in from.. {
+            let at = match list {
+                Some(list) => list.get(number).copied(),
+                None => self.nth(direction, number),
+            };
+            let Some(at) = at else {
+                break;
+            };
             let Some(filter) = self.filter(at) else {
                 continue;
             };
@@ -548,38 +563,43 @@ impl Chain {
             Which::Response => Direction::Response,
             _ => Direction::Request,
         };
-        let order = self.order(direction);
-        let frontend = self.state.borrow().frontend;
-        let (list, first, ends): (Order, usize, u32) = match which {
-            Which::Frontend if order.iter().all(|&at| at < frontend) => {
-                (order, 0, ana::REQ_FLT_END)
-            }
+        let (frontend, count, of_frontend) = {
+            let state = self.state.borrow();
+            let order = &state.order[side(direction)];
+            let of_frontend = order.iter().filter(|&&at| at < state.frontend).count();
+            (state.frontend, order.len(), of_frontend)
+        };
+        let part = |wanted: fn(usize, usize) -> bool| {
+            let order = self.order(direction);
+            order.into_iter().filter(move |&at| wanted(at, frontend))
+        };
+        // `None` for the direction's whole order, which is all there is to it as a rule.
+        let (list, first, ends): (Option<Order>, usize, u32) = match which {
             Which::Frontend => {
-                let list = order.iter().copied().filter(|&at| at < frontend).collect();
+                let list = (of_frontend < count).then(|| part(|at, fe| at < fe).collect());
                 (list, 0, ana::REQ_FLT_END)
             }
             Which::Backend => {
-                let list = order.iter().copied().filter(|&at| at >= frontend).collect();
+                let list = (of_frontend > 0).then(|| part(|at, fe| at >= fe).collect());
                 (list, 0, ana::REQ_FLT_END)
-            }
-            // Without filters of the backend's own the two passes are one.
-            Which::Response if frontend > 0 && order.iter().all(|&at| at < frontend) => {
-                self.connected();
-                let first = order.len();
-                (order, first, ana::RES_FLT_END)
             }
             Which::Response => {
                 self.connected();
-                let backend = order.iter().copied().filter(|&at| at >= frontend);
-                let all = order.iter().copied().filter(|_| frontend > 0);
-                let first = all.clone().count();
-                (all.chain(backend).collect(), first, ana::RES_FLT_END)
+                // Without filters of the backend's own the two passes are one.
+                if frontend > 0 && of_frontend == count {
+                    (None, count, ana::RES_FLT_END)
+                } else if frontend > 0 {
+                    let list = part(|_, _| true).chain(part(|at, fe| at >= fe)).collect();
+                    (Some(list), count, ana::RES_FLT_END)
+                } else {
+                    (None, 0, ana::RES_FLT_END)
+                }
             }
         };
         self.info.analysers.add(ends);
         let mut called = 0;
         let resumed = self.state.borrow().flows[side(direction)].resume;
-        let step = self.resumable(direction, &list, |filter, _| {
+        let step = self.resumable(direction, list.as_deref(), |filter, _| {
             // The response's filters are all told, and then the backend's once more.
             if resumed + called == first {
                 self.info.analysers.remove(ana::RES_FLT_START_FE);
@@ -623,10 +643,7 @@ impl Chain {
             0 => Direction::Request,
             _ => Direction::Response,
         };
-        let list = self.order(direction);
-        self.resumable(direction, &list, |filter, _| {
-            filter.pre_analyze(bit, target)
-        })
+        self.resumable(direction, None, |filter, _| filter.pre_analyze(bit, target))
     }
 
     /// The stream ends while filters may wait.
@@ -666,8 +683,7 @@ impl Chain {
                 Some(framing) => framing,
                 None => Framing::Length,
             });
-        let list = self.order(direction);
-        let step = self.resumable(direction, &list, |filter, _| {
+        let step = self.resumable(direction, None, |filter, _| {
             filter.headers(direction, facts, target)
         })?;
         if step == Step::Done {
@@ -680,10 +696,8 @@ impl Chain {
     }
 
     pub fn request_selected(&self, request: &mut Message) {
-        for &at in self.order(Direction::Request).iter() {
-            if let Some(filter) = self.filter(at) {
-                filter.borrow_mut().request_selected(request);
-            }
+        for filter in self.in_order(Direction::Request) {
+            filter.borrow_mut().request_selected(request);
         }
     }
 
@@ -692,17 +706,15 @@ impl Chain {
         response: &mut Message,
         mut facts: Facts,
     ) -> Result<(), Failed> {
-        for &at in self.order(Direction::Response).iter() {
-            if let Some(slot) = self.filter(at) {
-                let mut filter = slot.borrow_mut();
-                if let Err(failed) = filter.analyze_response(response, facts) {
-                    drop(filter);
-                    self.entities.interrupted(entity(&slot));
-                    return Err(failed);
-                }
-                filter.response_received(response, facts);
-                facts.compressing |= filter.response_compression().is_some();
+        for slot in self.in_order(Direction::Response) {
+            let mut filter = slot.borrow_mut();
+            if let Err(failed) = filter.analyze_response(response, facts) {
+                drop(filter);
+                self.entities.interrupted(entity(&slot));
+                return Err(failed);
             }
+            filter.response_received(response, facts);
+            facts.compressing |= filter.response_compression().is_some();
         }
         Ok(())
     }
@@ -1169,7 +1181,7 @@ impl Chain {
             return Ok(Step::Done);
         }
         let list = self.data_filters(direction);
-        let step = self.resumable(direction, &list, |filter, _| {
+        let step = self.resumable(direction, Some(&list), |filter, _| {
             filter.http_end(direction, target)
         })?;
         self.state.borrow_mut().flows[side(direction)].done = step == Step::Done;
@@ -1195,8 +1207,7 @@ impl Chain {
             Direction::Response => ana::RES_FLT_END,
         };
         self.info.analysers.keep(side(direction), ends);
-        let list = self.order(direction);
-        self.resumable(direction, &list, |filter, _| {
+        self.resumable(direction, None, |filter, _| {
             filter.end_analyze(direction, target)
         })
     }
@@ -1207,10 +1218,8 @@ impl Chain {
     }
 
     pub fn completed(&self, direction: Direction, assigned: bool) {
-        for &at in self.order(direction).iter() {
-            if let Some(filter) = self.filter(at) {
-                filter.borrow_mut().completed(direction, assigned);
-            }
+        for filter in self.in_order(direction) {
+            filter.borrow_mut().completed(direction, assigned);
         }
     }
 
@@ -1222,7 +1231,7 @@ impl Chain {
         f: impl FnOnce(&mut cache::CacheFilter),
     ) {
         let filters = self.filters.borrow().clone();
-        for filter in filters {
+        for filter in &filters {
             let mut filter = filter.borrow_mut();
             if let Some(found) = filter.as_cache()
                 && found.is(proxy, cache)
