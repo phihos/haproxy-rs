@@ -1,7 +1,7 @@
 title = "One place in hap-net through which all code reaches the event loop"
 status = "ready"
 priority = 8
-depends_on = ["request-lines", "h1-bulk", "h2-download-rest"]
+depends_on = []
 touches = ["crates/"]
 subsystems = []
 upstream = ["src/ev_epoll.c: _do_poll()", "src/task.c: process_runnable_tasks()"]
