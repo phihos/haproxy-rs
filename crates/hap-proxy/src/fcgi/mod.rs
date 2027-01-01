@@ -291,7 +291,7 @@ impl Conn {
 
     /// How many streams the identifiers still allow. C: `fcgi_streams_left`,
     /// which keeps to fifteen bits: a connection carries 16384 requests. There a
-    /// stream has its identifier as soon as it is attached; here it may wait
+    /// stream sends its head as soon as it is attached, as a rule; here it may wait
     /// for it, and then both it will use are kept for it.
     fn ids_left(&self) -> u32 {
         let begun = u32::try_from(self.streams.len()).unwrap_or(u32::MAX);
