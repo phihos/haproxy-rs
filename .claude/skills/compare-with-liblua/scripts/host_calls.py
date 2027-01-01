@@ -8,7 +8,8 @@ Each case is an action (or a service) which makes a call 100 times. Prints the C
 difference from the same loop without the call. `start` is an action which returns at once against no action, and
 `base` the empty loop of 100, both per request. The least of `rounds` rounds, binaries in turns (run it under
 quiet.sh). With `--instructions` it counts instructions of one call under callgrind instead (slow: a minute or two
-for each binary; binaries with symbols then say where they go with `--keep DIR`, which leaves the callgrind files)."""
+for each binary; binaries with symbols then say where they go with `--keep DIR`, which leaves the callgrind files for
+`cg_parts.py`, and `--lines` by source line too)."""
 import argparse, glob, os, shutil, socket, subprocess, sys, tempfile, time
 
 N = 100
@@ -191,7 +192,7 @@ def counted(args, binaries, names, where):
     for i, (label, path) in enumerate(binaries):
         out = f"{where}/cg{i}"
         os.mkdir(out)
-        wrap = ["valgrind", "--tool=callgrind", f"--callgrind-out-file={out}/out", "--dump-instr=no"]
+        wrap = ["valgrind", "--tool=callgrind", f"--callgrind-out-file={out}/out", f"--dump-instr={'yes' if args.lines else 'no'}"]
         proxy = Proxy(path, where, args.port + i, wrap)
         control = ["callgrind_control"]
         try:
@@ -227,6 +228,7 @@ def main():
     parser.add_argument("--port", type=int, default=29600)
     parser.add_argument("--instructions", action="store_true")
     parser.add_argument("--keep")
+    parser.add_argument("--lines", action="store_true")
     args = parser.parse_args()
     binaries = [(n, os.path.abspath(p)) for n, p in (b.split("=", 1) for b in args.binaries)]
     cases = args.only.split(",") if args.only else [*ACTIONS, *[s for s in SERVICES if s != "svc_base"]]

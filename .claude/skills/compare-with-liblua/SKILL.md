@@ -234,6 +234,10 @@ change of layout does not move it. A library function which makes many objects m
 (`Lua::collect_if_due`) and drop its pins: C's collector steps at each allocation of the API, and ours only between
 instructions. A new field or a key kind of a table costs millions of times: `table.rs` asserts the sizes.
 
+What stays after a peak: a full collection cuts an arena back to its last object when more than half of it is free
+(`Arena::cut`, from 256k slots), so one survivor at the end keeps it all, and cycles in steps never cut (it would be
+one step of some 10 ms a million slots). Boxes which glibc holds stay, as liblua's do.
+
 `table.get_int` and `set` are inlined into their callers as long as they stay short: what was added to the hash
 part's side cost `table.sort` 2% until it was moved out of line.
 
@@ -304,6 +308,14 @@ a list of them, and `diff` the answers of both binaries: faster than reading a b
 configuration cannot, so ask with NUL bytes, huge numbers and names of proc variables. C's rules: a `str` argument
 keeps the bytes after a NUL and who reads it as a C string stops there (but `chunk_strcmp` compares the whole
 length).
+
+For the parts of one call: build `haproxy` with `CARGO_PROFILE_QUICK_STRIP=false
+CARGO_PROFILE_QUICK_DEBUG=line-tables-only cargo build --profile quick` (7 minutes), run `host_calls.py --instructions
+--lines --keep DIR`, then `cg_parts.py DIR/NAME.c_add.callgrind DIR/NAME.base.callgrind 10000` (per function), with
+`--fn execute` per source line. A function which leaves `execute` for the run loop (`Action::Hosted`) costs some 190
+instructions more than one which is answered there (`call_host` in `vm/exec.rs`): keep what needs the host on that way.
+liblua's parts are named by address only; an empty `lua-run` script is not enough for a figure of it, so take the
+difference of two iteration counts under callgrind for both.
 
 `host_calls.py --instructions ... --keep DIR` leaves callgrind files whose names `callgrind_annotate` cannot sort out
 (it prints one line for `clone`): sum the self costs of the `fn=` blocks yourself, less those of `base`, and count
