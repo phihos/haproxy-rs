@@ -14,7 +14,7 @@ import hashlib, os, random, re, socket, subprocess, sys, tempfile, threading, ti
 resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 REF = os.environ.get("REF", "/home/user/upstream/ref/haproxy")
-SIZES = [0, 1, 1000, 8000, 15000, 16000, 16383, 16384, 16385, 32768, 40000, 100000, 1000000, 5000000]
+SIZES = [0, 1, 1000, 8000, 15000, 16000, 16383, 16384, 16385, 32768, 40000, 100000, 1000000, 5000000, 10000000]
 
 
 def body_of(name, version, size):
@@ -99,7 +99,7 @@ listen l
  server s 127.0.0.1:{origin.port}
 cache c
  total-max-size 64
- max-object-size 6000000
+ max-object-size 11000000
  max-age 60
 """
         gate = f"""global
@@ -257,6 +257,22 @@ def slow(side, path, change, pause_first):
     return blank(head) + b"|%d|" % len(body) + hashlib.sha1(body).hexdigest().encode()
 
 
+def leaving(side, path, how, d):
+    """A client which goes away in the middle of a hit (it must not spoil the next one), or reads it slowly."""
+    if how == "h1":
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s.settimeout(20)
+        s.connect(("127.0.0.1", side.h1))
+        s.sendall(b"GET %s HTTP/1.1\r\nhost: a\r\n\r\n" % path)
+        s.recv(1000)
+        s.close()
+        return
+    port, extra = (side.h2, ["--http2-prior-knowledge"]) if how == "h2" else (side.gate, [])
+    subprocess.run(["curl", "-s", "--limit-rate", "200k", "--max-time", "0.2", "-o", "/dev/null", *extra,
+                    f"http://127.0.0.1:{port}{path.decode()}"], capture_output=True)
+
+
 def round_of(rng, number, side, d):
     size = rng.choice(SIZES)
     shape = rng.choice([b"clen", b"clen", b"chunked", b"trailers"])
@@ -271,8 +287,19 @@ def round_of(rng, number, side, d):
                          rng.choice([b"1.1"] * 6 + [b"1.0"])))
     seen = h1(side, requests)
     text = path.decode()
-    how = rng.choice(["h2", "h3", "h3", "h2", "replaced", "expired", "none"])
-    if how == "h2":
+    how = rng.choice(["h2", "h3", "h3", "h2", "replaced", "expired", "left", "slow", "none"])
+    if how == "left":
+        for protocol in ("h1", "h2", "h3"):
+            leaving(side, path, protocol, d)
+        seen += h1(side, [(b"GET", path, b"", b"1.1")])
+        seen.append(curl(side.h2, text, ["--http2-prior-knowledge"], d))
+        seen.append(curl(side.gate, text, [], d))
+    elif how == "slow":
+        # A rate at which the largest object takes a second.
+        seen.append(curl(side.h1, text, ["--limit-rate", "10M"], d))
+        seen.append(curl(side.h2, text, ["--http2-prior-knowledge", "--limit-rate", "10M"], d))
+        seen.append(curl(side.gate, text, ["--limit-rate", "10M"], d))
+    elif how == "h2":
         for extra in ([], ["--head"], ["-H", 'if-none-match: "v1"']):
             seen.append(curl(side.h2, text, ["--http2-prior-knowledge", *extra], d))
     elif how == "h3":

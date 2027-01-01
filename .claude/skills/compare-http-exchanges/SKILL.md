@@ -1039,7 +1039,7 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/deb
 ```
 
 `cache_hits.py SEED [ROUNDS]` compares hits of every size byte for byte, chunk borders included, over HTTP/1, 2 and 3,
-with slow readers whose entry is replaced or expires (`GLOBAL="tune.…"` for the settings which change the chunks); 60
+sizes 0 to 10 MB, with clients which leave in the middle and readers which are slow or whose entry is replaced or expires (`GLOBAL="tune.…"` for the settings which change the chunks); 60
 rounds take half a minute and the reference agrees with itself on all of them. `bodycost.py ir|cpu
 hit,file,errorfile,stats,comp SIZES <binary>...` gives instructions or CPU a request by size. What C does with a hit:
 the first buffer goes through the stream, then what it had kept free for rules (`tune.maxrewrite`) as a chunk of its
@@ -1060,6 +1060,11 @@ objects up to 8 MB and prints how many of the timed requests were hits.
 From the third piece on C hands an applet's output to the HTTP/1 multiplexer without the stream, and without a known
 length (statistics pages) the chunk size is then eight digits with zeros in front (`h1_nego_ff`): compare chunk size
 lines with `curl --raw`, not lengths of bodies.
+
+What an applet hands past the stream (the third piece of it on) counts a second time in `h1_bytes_out` (`show stat`):
+`h1_bytes_out` less the bytes on the wire is the forwarded payload. A first request of a process has `bit rate = 0.000`
+on the statistics page only if nothing was sent before it: a script which waits for a port by connecting to it makes the
+proxy answer 400, so sleep instead for that figure.
 
 `hitbytes.py BINARY [-- GLOBALLINE]` (diff of both) shows `%B` and `bout` of hits and statistics pages: C's applet hands
 its third and later writes past the stream (its second finds the buffer still full, or the end), and a response ended so
