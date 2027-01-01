@@ -1,0 +1,15 @@
+title = "Memory of stalled transfers, and the pieces of 1 MB sent at once"
+status = "ready"
+priority = 10
+depends_on = ["bulk-turns-rest"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_fastfwd()", "src/mux_h2.c: h2s_rxbuf", "src/dynbuf.c"]
+vtc = []
+details = """
+Left by bulk-turns-rest, 1 January (`stall_memory.py`, `down_sends.py` of compare-http-exchanges). Figures of stalled transfers move with the machine: compare runs of the same minute only, and take a shipped build of the starting commit as base.
+1. Stalled HTTP/1 transfers, kB each, C and ours: paused 5.5 and 10.2, upload paused 5.7 and 11.7, upload unread 21.3 and 36.4. The box of `serve_request` is 4720 bytes, all alive at the wait: `Stream` 1456, the future of `forward` 2784. An unread upload also holds the piece of 16 kB (`lend_request`).
+2. Stalled HTTP/2 clients: 63.3 and 79.6 kB a connection with the window shut, 72.6 and 115.6 unread, one run each. 15387 of the 16448 bytes of the server's read buffer are in use and C receives the same two reads, so the buffer is not it: the kept rest (`h2::stream::keep_rest`) and the futures are left. Find it with `DHAT=`.
+3. 1 MB sent at once by a server, `two 16000 16000`: C sends 15275, 778, 15550, 458, 7, ours 15275, 778, 786, 15229 (`top_up`, `top_up_for` in stream/upstream.rs).
+4. Not measured yet: small requests beside large transfers with 4 threads, and beside HTTP/2 or TLS downloads to clients (`h1mixed.py`); CPU a GB of `mode tcp` downloads rose from 384 to 425 ms, 484 in C.
+"""
