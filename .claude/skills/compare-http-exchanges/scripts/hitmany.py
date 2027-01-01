@@ -48,12 +48,26 @@ try:
             bad += got != body[n]
         shutil.rmtree(out)
         if bad or r.returncode: print(k, n, count, label, "bad", bad, "status", r.returncode)
+    def leave(k, n, count):
+        """Clients which read slowly and then go: what they got is the beginning of the body."""
+        kk = "tls" if k == "tls1" else k
+        out = f"{d}/out"; os.makedirs(out, exist_ok=True)
+        args = ["curl", "-s", "--parallel", "--parallel-max", "40", "--limit-rate", "100k", "--max-time", "2"] + opts(k)
+        for i in range(count): args += ["-o", f"{out}/{i}", url(kk, n)]
+        subprocess.run(args, timeout=100, capture_output=True)
+        files = [open(f"{out}/{f}", "rb").read() for f in os.listdir(out)]
+        bad = sum(not body[n].startswith(got) for got in files)
+        shutil.rmtree(out)
+        if bad: print(k, n, count, "leaving: bad", bad)
     keys = os.environ.get("KEYS", "h1 h2 tls tls1 comp bw trace").split()
     for k in keys if not os.environ.get("ONLYLOAD") else []:
         for n in sizes:
             check(k, n, 2)
             check(k, n, 40 if n < 2000000 else 10)
         check(k, 1000000, 8, ["--limit-rate", "3M"], "slow")
+        if k != "comp":
+            leave(k, 5000000, 20)
+            check(k, 5000000, 4, label="after leavers")
         print("done", k, flush=True)
     for k, opt in (("h2", ["-c", "50", "-m", "10"]), ("tls", ["-c", "50", "-m", "10"]), ("h2", ["-c", "100", "-m", "1", "-w", "14", "-W", "15"])):
         for n in (40000, 1000000):
