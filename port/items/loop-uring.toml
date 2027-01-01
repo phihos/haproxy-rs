@@ -1,5 +1,6 @@
 title = "io_uring beneath the event loop where the kernel permits it"
-status = "ready"
+status = "superseded"
+note = "send-order"
 priority = 8
 depends_on = ["loop-own"]
 touches = ["crates/hap-net/", "crates/hap-proxy/src/runtime/"]
