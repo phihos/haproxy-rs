@@ -1433,6 +1433,9 @@ saving of instructions counts more than once, and a gap in CPU time is larger th
 `CARGO_INCREMENTAL=1` rebuilds in 4 minutes instead of 13 on a loaded machine and executes some 4% more instructions than one
 without: count both sides with the same kind.
 
+Leave `TMPDIR` alone for VTC runs (`vtc.py`): below a long path, as the scratchpad's, every test fails with `'stats socket' :
+socket path ... too long`.
+
 ## A large body: count a frame, not a request
 
 `SIZE=1m TLS=1 counts.py ...` counts for a download; C does one read and one write a frame of 16 kB in one wake-up of the
