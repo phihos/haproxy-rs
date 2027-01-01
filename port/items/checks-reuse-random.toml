@@ -1,0 +1,14 @@
+title = "Random health check cases with reused connections which differ more often than C from itself"
+status = "ready"
+priority = 11
+depends_on = ["checks-pace"]
+touches = ["crates/hap-proxy/src/checks/"]
+subsystems = []
+upstream = ["src/check.c", "src/tcpcheck.c", "src/server.c"]
+vtc = []
+details = """
+From checks-pace, 1 January: `cases_reuse_random.py` of compare-checks, seed 71203, 80 cases, at load 12: ours differs from C in 26, C from itself in 16. Differing with ours and not in the one run of C against itself: r71204, 71206, 71218, 71221, 71223, 71227, 71228, 71230, 71248, 71249, 71250, 71265, 71279. In the first one C had marked the server DOWN before the first request and ours not yet.
+1. Repeat these 13 ten times each, ours and C against itself, a few side by side only as long as C against itself stays equal: which differ more often with ours?
+2. Sort those by cause and mend each, with a regression test. The moment of the first checks after the start is the first suspect: when does C make them (`start_checks()`, spread over the interval), and when is a server's first result there, against ours?
+3. `cases_timing.py` alone under quiet.sh: it was not run after the change of pacing (checks-idle).
+"""

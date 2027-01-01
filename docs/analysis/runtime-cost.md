@@ -360,3 +360,9 @@ So the gap is in user space and in no single part. An own event loop can save at
 1 January 2027, `h3-beside-bulk`: C sends one buffer of a stream a connection and loop, ours more. Passing the loop after a buffer brought ours to C's figure and answered small requests beside downloads no sooner, so it was not taken. The cause with four threads is open (`h3-small-rest`).
 
 1 January 2027, `short-kept`: the 13 us a connection with five requests which `new-connections` named are the machine's: two copies of one shipped build differ by up to 16 us, and four comparisons had ours once above C and three times below or within that. One `epoll_ctl` more than C before the close stays (0.25 us): under tokio 1.55 a registration whose descriptor is closed first is never given back. Waiting for room to write is registered from the accept on and reports at once, one `epoll_wait` a connection where they come one at a time. HTTP/2 with one request: 50.1k instructions, 37.9k in C, no difference in time.
+
+**checks-pace, 1 January 2027: built and not taken.** Checks paced by each thread's own connections instead of the process's.
+With one idle client and 100 servers checked every 100 ms nothing changed beyond what two equal builds differ by, at 1, 2 and 4
+threads. With 1000 servers: 352 to 288 context switches a second at 2 threads and 439 to 363 at 4 (C 1079 and 1966), for 138 to
+155 and 145 to 158 ms of CPU a second (C 147 and 149). The figures of an older build, which seemed to show a gain, were from
+before checks-idle.
