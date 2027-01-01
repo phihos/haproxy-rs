@@ -6,8 +6,13 @@
 //! otherwise (PHP-FPM sends some 8000).
 //! On a `h1:` port it is an HTTP/1 server which does the same, to show what of a
 //! proxy's cost is FastCGI's own.
+//! An `m:` port takes many requests on a connection at once (`FCGI_MPXS_CONNS=1`, `FCGI_MAX_REQS=65535`), sends
+//! one record of each in turn, as a busy application does, and takes the size from `?n=BYTES` of a request
+//! which has one. It says on standard error how many connections it was given.
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
 use std::thread;
 
 fn record(out: &mut Vec<u8>, kind: u8, id: u16, data: &[u8]) {
@@ -51,6 +56,88 @@ fn serve(stream: TcpStream, size: usize, record_size: usize) -> std::io::Result<
     }
 }
 
+/// The size the query asks for, if it does: the parameter's name and value lie together.
+fn asked(params: &[u8]) -> Option<usize> {
+    let name = b"QUERY_STRINGn=";
+    let at = params.windows(name.len()).position(|w| w == name)? + name.len();
+    let digits = params[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    std::str::from_utf8(&params[at..at + digits]).ok()?.parse().ok()
+}
+
+fn serve_multiplexed(stream: TcpStream, size: usize, record_size: usize) -> std::io::Result<()> {
+    stream.set_nodelay(true)?;
+    let mut input = BufReader::with_capacity(1 << 16, stream.try_clone()?);
+    let mut output = stream;
+    let (jobs, queued) = mpsc::channel::<(u16, Vec<u8>)>();
+    let mut direct = output.try_clone()?;
+    thread::spawn(move || {
+        // Each request's records still to be sent: its id, the answer and how far it is.
+        let mut active: VecDeque<(u16, Vec<u8>, usize)> = VecDeque::new();
+        let mut out = Vec::new();
+        loop {
+            if active.is_empty() {
+                let Ok((id, body)) = queued.recv() else { return };
+                active.push_back((id, body, 0));
+            }
+            while let Ok((id, body)) = queued.try_recv() {
+                active.push_back((id, body, 0));
+            }
+            out.clear();
+            while out.len() < (1 << 16) {
+                let Some((id, body, at)) = active.pop_front() else { break };
+                let end = (at + record_size).min(body.len());
+                record(&mut out, 6, id, &body[at..end]);
+                if end < body.len() {
+                    active.push_back((id, body, end));
+                } else {
+                    record(&mut out, 6, id, b"");
+                    record(&mut out, 3, id, &[0; 8]);
+                }
+            }
+            if output.write_all(&out).is_err() {
+                return;
+            }
+        }
+    });
+    let (mut head, mut content) = ([0u8; 8], vec![0u8; 1 << 17]);
+    let mut wanted: HashMap<u16, usize> = HashMap::new();
+    let (mut begun, mut highest) = (0, 0);
+    loop {
+        if input.read_exact(&mut head).is_err() {
+            eprintln!("closed after {begun} requests, the highest id {highest}");
+            return Ok(());
+        }
+        let id = u16::from_be_bytes([head[2], head[3]]);
+        let len = usize::from(u16::from_be_bytes([head[4], head[5]]));
+        input.read_exact(&mut content[..len + usize::from(head[6])])?;
+        match head[1] {
+            1 => {
+                begun += 1;
+                highest = highest.max(id);
+            }
+            9 => {
+                let mut answer = Vec::new();
+                record(&mut answer, 10, 0, b"\x0f\x01FCGI_MPXS_CONNS1\x0d\x05FCGI_MAX_REQS65535");
+                direct.write_all(&answer)?;
+            }
+            4 => {
+                if let Some(n) = asked(&content[..len]) {
+                    wanted.insert(id, n);
+                }
+            }
+            5 if len == 0 => {
+                let size = wanted.remove(&id).unwrap_or(size);
+                let mut body = format!("Content-Type: text/plain\r\nContent-Length: {size}\r\n\r\n").into_bytes();
+                body.resize(body.len() + size, b'x');
+                if jobs.send((id, body)).is_err() {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn serve_h1(stream: TcpStream, size: usize) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
     let mut input = BufReader::with_capacity(1 << 16, stream.try_clone()?);
@@ -87,13 +174,21 @@ fn main() {
     for arg in std::env::args().skip(1) {
         let (port, size) = arg.split_once('=').expect("PORT=BYTES");
         let (port, h1) = port.strip_prefix("h1:").map_or((port, false), |p| (p, true));
+        let (port, multiplexed) = port.strip_prefix("m:").map_or((port, false), |p| (p, true));
         let listener = TcpListener::bind(("127.0.0.1", port.parse::<u16>().expect("port"))).expect("bind");
         let (size, record_size) = size.split_once('/').unwrap_or((size, "32768"));
         let size: usize = size.parse().expect("size");
         let record_size: usize = record_size.parse().expect("record size");
         listeners.push(thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let _ = thread::Builder::new().stack_size(1 << 16).spawn(move || if h1 { serve_h1(stream, size) } else { serve(stream, size, record_size) });
+            for (count, stream) in listener.incoming().flatten().enumerate() {
+                if multiplexed {
+                    eprintln!("connection {} of the multiplexed port", count + 1);
+                }
+                let _ = thread::Builder::new().stack_size(1 << 16).spawn(move || match (h1, multiplexed) {
+                    (true, _) => serve_h1(stream, size),
+                    (_, true) => serve_multiplexed(stream, size, record_size),
+                    _ => serve(stream, size, record_size),
+                });
             }
         }));
     }

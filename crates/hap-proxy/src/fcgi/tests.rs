@@ -195,3 +195,17 @@ fn buffers_keep_their_bytes() {
         model_rx.drain(..taken);
     }
 }
+
+/// The reference stops giving a connection streams once identifier 32767 is
+/// used, and counts those which have none yet.
+#[test]
+fn a_connection_has_identifiers_up_to_32767() {
+    let mut conn = conn(false);
+    conn.limit = 100;
+    conn.attached = 1;
+    for (max_id, waiting, left) in [(-1, 0, 32767), (32765, 0, 1), (32767, 0, 0), (32761, 2, 3)] {
+        conn.max_id = max_id;
+        conn.attached = 1 + waiting;
+        assert_eq!(conn.ids_left(), left, "{max_id} {waiting}");
+    }
+}

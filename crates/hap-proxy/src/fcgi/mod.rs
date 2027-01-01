@@ -286,9 +286,15 @@ impl Conn {
         }
     }
 
-    /// Identifiers not used yet.
+    /// How many streams the identifiers still allow, each which has none yet
+    /// counted as one. C: `fcgi_streams_left`, which takes an identifier for
+    /// one stream although every second is used, and keeps to fifteen bits:
+    /// a connection carries 16384 requests.
     fn ids_left(&self) -> u32 {
-        (i32::from(u16::MAX) - self.max_id).unsigned_abs() / 2
+        let begun = u32::try_from(self.streams.len()).unwrap_or(u32::MAX);
+        let reserved = self.attached.saturating_sub(begun);
+        u32::try_from(i32::from(i16::MAX) - self.max_id - 1)
+            .map_or(0, |left| left.saturating_sub(reserved))
     }
 
     /// How many more streams it takes (`fcgi_avail_streams`).
