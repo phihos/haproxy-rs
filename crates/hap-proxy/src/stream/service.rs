@@ -678,7 +678,7 @@ pub(super) async fn run<C: Client>(
                 // `abortonclose` behind its first request. What has arrived of a new connection's
                 // is heard of with its first turn, for which the response would wait anyway. A
                 // later request whose end comes with it is found before the service is reached.
-                let first_response = !out.sent && stream.first && service.forwards();
+                let first_response = !out.sent && stream.first;
                 if first_response && request.complete() && !response.multiplexed() {
                     tokio::task::yield_now().await;
                     out.left = tokio::select! {
