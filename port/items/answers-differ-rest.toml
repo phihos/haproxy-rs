@@ -1,0 +1,18 @@
+title = "Answers which still differ: status 000, resets a server sees, broken chunks over HTTP/3, the first read"
+status = "ready"
+priority = 11
+depends_on = ["answers-differ"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/h1_htx.c: h1_postparse_res_hdrs()", "src/mux_h1.c"]
+vtc = []
+details = """
+Left by answers-differ, which has the tools and the figures (its section in the skill compare-http-exchanges).
+1. `random_filters.py` seed 46939000 case 2 (`bodies remove - both`), every run: a first read is made without asking the poller, so tokio does not know yet that the socket is readable. When it filled the 15360 bytes asked for, the next read in the same turn says that nothing waits, and a filter is handed 68 bytes where C hands 1007. Likely cure: `Transport::poll_read` (`transport.rs`) keeps `fresh` set while a read returns all that was asked for. Measure the system calls and CPU of a kept small request and of an upload before and after.
+2. Status `000`: C logs 0 and closes the client; ours logs -1 and uses 0 as "no status" (`stream/context.rs`), and the next request can end in a 504. In C `txn->status` starts at -1.
+3. The server sees a reset from ours where C sends a FIN or nothing: status cases `cl0 ...`, `cl2 10`, `chunk 10`, and 12 response cases of a Lua action which is cut off. Before answers-differ too; not traced to a line.
+4. HTTP/3 clients only (HTTP/1 and HTTP/2 equal C): `exchanges.py random 99101000 16` of compare-quic-interop. Case 5: `OPTIONS` answered with a broken chunk right behind the head; case 1: chunked PUT of 70,000 bytes to `/badchunk`: C 200 `PD`, ours 502 `PH`. Case 13: the logged bytes in, 15280 in C and 12131 in ours.
+5. The statistics page on a first request: `bit rate = 0.000 kbps` in ours where C has a figure; sizes of its DATA frames for HTTP/2 and HTTP/3 clients were never compared.
+6. `qmux_pairs.py` with ours as the client: `abort0` and `abort20000` answer 502 or 503 now and then.
+7. `h2frames.py cases_h2_random.py` with SEED=19202000 N=25, case r018: RST_STREAM of stream 3 has code 7 in ours and 0 in C, 11 of 12 runs; C differs from itself in 3 of 12.
+"""
