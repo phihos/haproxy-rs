@@ -1,0 +1,16 @@
+title = "What is left of cache hits and answers the proxy makes itself"
+status = "ready"
+priority = 11
+depends_on = ["cache-forward-h2", "bulk-turns"]
+touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/cache.c: http_cache_io_handler(), cache_store_http_payload()", "src/mux_h2.c: h2_frt_transfer_data()"]
+vtc = []
+details = """
+Left by cache-forward-h2, 1 January (`bodycost.py`, `hitbytes.py`, `hitsizes.py` of compare-http-exchanges).
+1. Storing a response of 1 MB costs 1.63M instructions, 1.04M in C; of 20 kB 100k and 75k (`bodycost.py ir miss`).
+2. A hit of 1 MB over HTTP/2: 408 and 325 us in C, 458 and 425 in ours, two runs. With a window of 65535 the DATA frames after the first window are split otherwise (`hitsizes.py h2`, C `226 16375`, ours `226 16149` or `16375 16375`), from run to run.
+3. The statistics page with `BACKENDS=0` differs by a byte or a few in its length.
+4. Not compared yet: sizes of DATA frames over TLS, clients which close half of the connection over TLS, or while a Lua service or the Prometheus exporter answers.
+5. `timeline.py cases_timeline_random.py` seed 40961000, `204 [option httpclose] GET 1.1 cl nextSHUT`: differs around `SEND OSError` at +3.0, on `main` too; not the cache's.
+"""
