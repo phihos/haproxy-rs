@@ -256,6 +256,14 @@ with `CLIENT=`, of the reference, and keeps `show quic full` and the logs of bot
 - Key updates come only near the confidentiality limit: build once with a `limit` of a few hundred in
   `OneRtt::check_limit` (hap-tls, `quic/keyphase.rs`) and use that binary on both ends.
 
+- One run of a seed says little: the same seed gives other counts each time. `runtime/stall_seeds.py BIN DIR
+  61-76 CUT=5` runs many, two at a time, and gives totals; run both builds over the same seeds.
+- Which end gave a connection up, and why: put `eprintln!`s for a while into `Connection::close()`, `drain()` and
+  the timed-out branch of `on_timeout()` (side, code, probe count, window, bytes in flight) and count the lines of
+  `server.log` and `gateway.log`. `timedout` with many probes is a peer which acknowledged nothing of them;
+  `code: 1` is the sender's own limit; `code: 0` and `256` are the ordinary ends of `REUSE=never` and of a purge.
+- To learn what share of the failures hangs on one rule of the transport, switch the rule off in a scratch build and
+  run all seeds, before reading much code. Never commit that build.
 - `quic_transp_err_internal_error` under this load is the sender giving up after
   `tune.quic.*.cc.max-frame-loss` losses of one frame, in both programs. A C backend does not show
   `quic_ncbuf_gap_limit`: its figure is kept with the proxy's frontend counters.
