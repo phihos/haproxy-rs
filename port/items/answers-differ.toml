@@ -1,5 +1,5 @@
 title = "Answers which still differ: chunks of the statistics page, statuses below 100, clients which shut early at a Lua service, QMux aborts"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["ends-told"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/service", "crates/hap-proxy/src/lua/"]
