@@ -597,31 +597,42 @@ async fn request_rules<'a, C: Client>(
     // When the client has been silent for `timeout client`, while a function waits for it.
     let mut client_deadline = None;
     loop {
-        match http_rules::run(sets, name, Phase::Request, stream, &mut at) {
+        let verdict = match http_rules::run(sets, name, Phase::Request, stream, &mut at) {
             Verdict::Wait(Wait::Lua(wake)) => {
-                let woken = rarely(lua_wait(stream, client, wake, &mut client_deadline)).await?;
-                let termination = match woken {
+                match rarely(lua_wait(stream, client, wake, &mut client_deadline)).await? {
                     Woken::Turn => continue,
+                    // C cuts the function off and goes on with the rules, which the client
+                    // will not see the answer of (`hlua_action`'s `err_yield`). With the
+                    // connection in error they no longer name what waits.
                     Woken::Gone => {
+                        let complete = client.split().0.complete();
+                        stream.abandoned_by_client(complete);
                         at.refuse(Refusal::Unable);
-                        *b"CR"
+                        let (_, waiting) = stream.entities.save();
+                        let verdict =
+                            http_rules::run(sets, name, Phase::Request, stream, &mut at);
+                        let (last, _) = stream.entities.save();
+                        stream.entities.restore((last, waiting));
+                        verdict
                     }
                     // The function has one more turn, and may still say what happens.
-                    Woken::Late => *b"cR",
-                };
-                // With the client gone or late C's function still counts as
-                // the one which waits.
-                let entities = stream.entities.save();
-                let verdict = http_rules::run(sets, name, Phase::Request, stream, &mut at);
-                stream.entities.restore(entities);
-                if woken == Woken::Late
-                    && let Some(end) = intercept(verdict, Phase::Request)
-                {
-                    return Err(end);
+                    Woken::Late => {
+                        // C's function still counts as the one which waits.
+                        let entities = stream.entities.save();
+                        let verdict =
+                            http_rules::run(sets, name, Phase::Request, stream, &mut at);
+                        stream.entities.restore(entities);
+                        if let Some(end) = intercept(verdict, Phase::Request) {
+                            return Err(end);
+                        }
+                        stream.record.request = stream.elapsed();
+                        return Err(Intercept::Abort(*b"cR"));
+                    }
                 }
-                stream.record.request = stream.elapsed();
-                return Err(Intercept::Abort(termination));
             }
+            verdict => verdict,
+        };
+        match verdict {
             Verdict::Wait(Wait::Resolve(wake)) => {
                 let (mut request, _) = client.split();
                 tokio::select! {

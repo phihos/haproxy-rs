@@ -1144,6 +1144,15 @@ pub(super) fn receive_response<'r>(
                 }
                 progress.script_waits.set(rules.lua().is_some());
                 if progress.client_left.get().is_some() {
+                    // C goes on with the rules behind a function it has cut off: what they
+                    // decide is counted and logged, and reaches nobody.
+                    if let Err(end) = result {
+                        stream.client_left = true;
+                        return Err(ResponseError::Rule(end));
+                    }
+                    if let Some(line) = stream.response.status_line().filter(|_| rules.done) {
+                        stream.status = line.status;
+                    }
                     return Err(ResponseError::Rule(Intercept::Abort(*b"CL")));
                 }
                 // What came behind the head of a tunnel is in the same message
