@@ -351,6 +351,12 @@ impl Queues {
         }
     }
 
+    /// A stream of `group` has joined the backend's queue and left it for a
+    /// server at once, which those waiting there count as gone before them.
+    pub fn passed_through(&mut self, group: usize) {
+        self.groups[group].backend.passed += 1;
+    }
+
     /// The server which said so, forgotten from here on, if it is still idle.
     pub fn take_ready(&mut self, load: &Load) -> Option<usize> {
         self.ready.take().filter(|&server| load.served(server) == 0)

@@ -515,6 +515,9 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         }
         let mut queues = queues.unwrap_or_else(|| state.queues.lock());
         if let Some(server) = queues.take_ready(load) {
+            // C joins the queue and then leaves it for the server.
+            queues.passed_through(group);
+            stream.count_queued(None, load.backend_queued() + 1);
             stream.server = Some(server);
             balancer.take(server);
             stream.slot = Some(Slot::new(shared, backend, server, thread, &stream.kill));
@@ -638,6 +641,16 @@ impl Stream<'_> {
     /// `strict-maxconn` it keeps the slot until it is gone itself, by when
     /// its connection is closed or idle.
     pub(crate) fn release_server(&mut self) {
+        self.release(false);
+    }
+
+    /// [`Stream::release_server`] for a stream which ends: the backend counts
+    /// it no more (`beconn`) when `stream_free` looks at the queue.
+    pub(crate) fn release_server_at_end(&mut self) {
+        self.release(true);
+    }
+
+    fn release(&mut self, ending: bool) {
         self.count_disconnection();
         let strict = self.server.is_some_and(|server| {
             self.shared.proxies[self.backend].servers[server]
@@ -650,9 +663,15 @@ impl Stream<'_> {
             // move all the same (`stream_free`).
             if let Some(server) = self.server {
                 let state = &self.shared.states[self.backend];
-                if state.balancer.load().waits_after_release() {
+                let load = state.balancer.load();
+                if load.waits_after_release() {
                     let group = self.session.thread.group;
-                    dequeue_after(state, &mut state.queues.lock(), server, group);
+                    let mut queues = state.queues.lock();
+                    // `maxconn` by `minconn` goes by the streams it counts.
+                    let less = u32::from(ending && self.assigned);
+                    load.streams.fetch_sub(less, Ordering::Relaxed);
+                    dequeue_after(state, &mut queues, server, group);
+                    load.streams.fetch_add(less, Ordering::Relaxed);
                 }
             }
         } else if !strict {

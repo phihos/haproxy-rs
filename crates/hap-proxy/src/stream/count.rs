@@ -770,7 +770,7 @@ impl Stream<'_> {
         if backend_bytes.is_some() || times.is_some() {
             self.server_counters(answer);
         }
-        self.release_server();
+        self.release_server_at_end();
     }
 
     /// Tells the counters what has passed of `total` since they were last
