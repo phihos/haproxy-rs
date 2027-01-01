@@ -1129,7 +1129,8 @@ fn new_conn(shared: &Arc<Shared>, place: Place, mut wire: Wire<host::Host>) -> C
         },
     );
     let totals = shared.quic.totals(place.backend, true);
-    let account = matches!(wire, Wire::Quic(_)).then(|| Account::new(totals.clone()));
+    let account = matches!(wire, Wire::Quic(_))
+        .then(|| Account::new(totals.clone()).gaps_to(shared.quic.totals(place.backend, false)));
     let quic = matches!(wire, Wire::Quic(_));
     let origin = Origin::server(place.backend, place.server, quic);
     let tracing = crate::trace::quic::wanted(shared).then(|| origin.tracing(shared));

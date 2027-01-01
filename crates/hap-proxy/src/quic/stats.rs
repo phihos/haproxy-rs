@@ -107,6 +107,8 @@ pub(super) struct Account {
     counters: Counters,
     lost: u64,
     gap_limit: u64,
+    /// Where the frames refused for their gap are counted.
+    gaps: Arc<Totals>,
     failed: bool,
     /// The proxy has the figures already.
     added: bool,
@@ -115,6 +117,7 @@ pub(super) struct Account {
 impl Account {
     pub(super) fn new(totals: Arc<Totals>) -> Account {
         Account {
+            gaps: totals.clone(),
             totals,
             counters: Counters::default(),
             lost: 0,
@@ -122,6 +125,14 @@ impl Account {
             failed: false,
             added: false,
         }
+    }
+
+    /// Counts the frames refused for their gap in `totals`: for a connection
+    /// to a server C puts them with the frontend's figures of the proxy, of
+    /// which a `backend` shows none.
+    pub(super) fn gaps_to(mut self, totals: Arc<Totals>) -> Account {
+        self.gaps = totals;
+        self
     }
 
     /// A send which failed for no reason C knows to pass over.
@@ -137,7 +148,7 @@ impl Account {
         self.counters = quic.counters();
         self.lost = quic.recovery().lost_packets();
         let gap_limit = quic.streams_ref().gap_limit();
-        self.totals
+        self.gaps
             .add(column::GAP_LIMIT, gap_limit.saturating_sub(self.gap_limit));
         self.gap_limit = gap_limit;
         if !self.failed && quic.tls_error().is_some() && quic.state() < State::Complete {

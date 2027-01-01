@@ -134,7 +134,7 @@ try:
     for side in ("fe", "be"):
         rows = [l.split(",") for l in cli(side, "show stat").splitlines() if l]
         seen = {k: v for row in rows[1:] for k, v in zip(rows[0], row) if k.startswith("quic_") and v not in ("", "0")
-                and any(w in k for w in ("gap", "lost", "dropped_parsing", "reordered", "transp_err", "glitch"))}
+                and any(w in k for w in ("gap", "lost", "dropped_parsing", "bufoverrun", "reordered", "transp_err", "glitch"))}
         print(side, seen)
     for name in ("origin", "server", "gateway"):
         for line in open(f"{W}/{name}.log").read().splitlines():

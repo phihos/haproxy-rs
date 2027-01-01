@@ -239,6 +239,13 @@ with `CLIENT=`, of the reference, and keeps `show quic full` and the logs of bot
 - Key updates come only near the confidentiality limit: build once with a `limit` of a few hundred in
   `OneRtt::check_limit` (hap-tls, `quic/keyphase.rs`) and use that binary on both ends.
 
+- `quic_transp_err_internal_error` under this load is the sender giving up after
+  `tune.quic.*.cc.max-frame-loss` losses of one frame, in both programs. A C backend does not show
+  `quic_ncbuf_gap_limit`: its figure is kept with the proxy's frontend counters.
+- Where a stream stands at its release: gdb on the reference with breakpoints at `qcs_destroy` and
+  `qcc_recv_reset_stream` (a shell script which execs `gdb -batch -x ... --args` haproxy serves as `CLIENT=`),
+  `eprintln!` in `Mux::destroy` and `receive_reset` for ours (`gateway.log` of the run's `W`).
+
 ## CPU and memory of a listener
 
 - `runtime/qcg.py BIN [N]`: instructions per request over real UDP (callgrind, the difference of two runs) split by crate,
