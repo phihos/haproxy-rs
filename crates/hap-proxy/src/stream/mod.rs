@@ -280,6 +280,9 @@ pub struct Stream<'a> {
     pub(crate) server_cut: bool,
     /// The server's close is what ends the response.
     pub(crate) until_close: bool,
+    /// The server's head had a status below 100 and a body of a length or in chunks. No
+    /// multiplexer of C waits for another head then: the connections go on as after any answer.
+    pub(crate) low_status_framed: bool,
     /// The server ended a response short of its length, which the mux of a
     /// client of HTTP/1 refuses to send.
     pub(crate) short_of_length: bool,
@@ -421,6 +424,7 @@ impl<'a> Stream<'a> {
             cached: None,
             server_cut: false,
             until_close: false,
+            low_status_framed: false,
             short_of_length: false,
             ends: Default::default(),
             unlogged: false,

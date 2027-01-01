@@ -356,6 +356,7 @@ pub(super) fn forward<C: Client>(
         // Nor is there one behind a `101` which a rule made up, and a connection
         // which has had a made-up `1xx` alone carries no other request.
         let made_up = stream.status < 200
+            && !stream.low_status_framed
             && stream.status != 0
             && stream.record.server_status != Some(101)
             && written.method != Method::Connect;

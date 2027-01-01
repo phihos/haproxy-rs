@@ -954,6 +954,10 @@ pub(super) fn receive_response<'r>(
                 };
                 let (status, flags) = (line.status, line.flags);
                 stream.until_close = !flags.has(LineFlags::XFER_LEN);
+                stream.low_status_framed = status < 100
+                    && facts.method != Method::Head
+                    && (flags.has(LineFlags::CHNK)
+                        || flags.has(LineFlags::CLEN) && !flags.has(LineFlags::BODYLESS));
                 stream.ends.response_apart =
                     Some(!source.is_done() && !stream.until_close || !progress.request_done.get());
                 // `observe` sees every status, before anything is made of it. A stream of HTTP/2 which has
