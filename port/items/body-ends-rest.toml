@@ -1,6 +1,6 @@
 title = "Faulty request bodies: HTTP/2 and HTTP/3 clients, waits of the connect, what filters leave"
 status = "ready"
-priority = 7
+priority = 10
 depends_on = ["body-ends", "cache-forward-h2"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs"]
 subsystems = []
