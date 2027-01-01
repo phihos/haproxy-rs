@@ -799,6 +799,22 @@ fn muxed(shared: &Shared, known: &Known, shown: &Shown, start: usize, out: &mut 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_flags_of_a_state_are_spelled_out_as_c_does() {
+        assert_eq!(
+            super::render_state(0x121),
+            "0x000121(cl heopI W:sRa R:srA)"
+        );
+        assert_eq!(
+            super::render_state(0x10122),
+            "0x010122(cL heopI W:sRa R:sRa)"
+        );
+        assert_eq!(
+            super::render_state(0x111),
+            "0x000111(cl heopI W:srA R:srA)"
+        );
+    }
+
     use super::*;
 
     fn wanted(words: &[&str]) -> Result<Wanted, &'static str> {

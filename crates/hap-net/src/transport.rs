@@ -1191,4 +1191,23 @@ mod tests {
         assert_eq!(read.expect("read"), 1);
         assert!(transport.io.is_registered());
     }
+
+    #[tokio::test]
+    async fn a_write_which_finds_no_room_and_a_read_which_fills_its_room_are_noted() {
+        let (mut transport, mut peer) = pair();
+        let fd = transport.as_raw_fd();
+        let data = [0; 65536];
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        transport.writable().await.expect("writable");
+        while transport.poll_send(&mut cx, &data, false).is_ready() {}
+        assert!(fd_notes(fd).write_blocked);
+        peer.write_all(b"ab").expect("written");
+        transport.readable().await.expect("readable");
+        let mut got = [0; 1];
+        assert_eq!(transport.try_read(&mut got).expect("read"), 1);
+        assert!(fd_notes(fd).read_full);
+        let mut got = [0; 8];
+        assert_eq!(transport.try_read(&mut got).expect("read"), 1);
+        assert!(!fd_notes(fd).read_full);
+    }
 }
