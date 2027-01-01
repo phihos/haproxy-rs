@@ -521,6 +521,14 @@ reaches which server, `qcur` after every step, counters and log lines must be id
 limits the algorithms (`leastconn` and `random` have draws and are left out). Run it after any change to slots, queues or
 server states. It found that C serves no queue when a server leaves drain or gets a new weight.
 
+- What a queued request costs (item queue-cost): `SCENARIO=queue saturate.py` and `icount.py BINARY queue ir` with
+  `CONNS=40` against `keep`. At one thread a request under `maxconn 8` executes hardly more instructions than one
+  which finds its server free (+340), yet costs 11 us against 4 more than C: the proxy works in batches of 4 requests
+  in place of 17, and each stream is polled once more, both of which show in time only. The stream waits for a turn of
+  the driver after a grant (0.06 `epoll_wait` a request, 0.8 us): without it, or with `back_of_queue`, `%sc` of the
+  log line of the stream which gave the slot already counts the next one, which `queues.py` shows.
+- A queue orders by 20 bits of C's millisecond counter, which wraps 20 s after boot: emptied, it goes by the bits as
+  they are, so scripts with `set-priority-offset` see another order than the one it serves in.
 - Streams woken from a queue at once must each see the connections of those before gone (`%ac`, `%fc`): higher numbers
   than the reference's mean that something waits between the log line and the end of the session. `tokio::time::timeout`
   of `Duration::ZERO` around a read waits for a turn of the runtime; `Transport::try_read` does not.
