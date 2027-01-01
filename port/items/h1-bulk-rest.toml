@@ -1,5 +1,5 @@
 title = "Light requests beside bulk transfers, first pieces, memory of stalled transfers"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["h1-bulk", "request-thin", "h2-download-rest"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/runtime/", "crates/hap-net/src/"]

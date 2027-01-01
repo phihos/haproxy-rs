@@ -1,5 +1,5 @@
 title = "Clients which close, reset or send trailers before the server is reached"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["h2-last-reset"]
 touches = ["crates/hap-proxy/src/h2/"]

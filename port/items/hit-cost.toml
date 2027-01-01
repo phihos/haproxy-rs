@@ -1,5 +1,5 @@
 title = "CPU of an answer from the cache at one thread"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["request-thin", "thread-load"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/session/"]
