@@ -365,6 +365,13 @@ asked, which the runtime does only every `tune.runqueue-depth` (280) tasks, so e
 for milliseconds. Loops which can go on for ever wait with `h1::next_turn`, which also looks for events while small
 exchanges are about. p50 beside HTTP/2 uploads went from 13 to 7.4 ms (C 5.1) on a loaded machine, CPU a GB down 8%.
 
+January 2027 (item bulk-turns-rest): a loop which yields to nothing but the runtime's budget looks the same as long
+turns. `mode tcp` is `tcp/pipe.rs`, not `stream/tunnel.rs` (which is for upgraded HTTP), and an HTTP/2 server
+connection read up to 13 buffers a turn. Count it before reading code: `perf record` with `sys_enter_epoll_wait`,
+`sys_exit_epoll_wait` and `sys_enter_recvfrom`/`sendto` for a fixed number of transfers, with and without a light load
+beside (`LIGHT`), and give the time from exit to enter, time-weighted, and the sizes of the sends. Shorter turns of
+HTTP/2 doubled the WINDOW_UPDATE writes until these waited for what follows them.
+
 `stall_memory.py` figures move with the machine, for the reference too: on one day `h2-unread` of C gave 68 and, ninety
 minutes later, 167 kB a connection, ours 83 and 189. Compare only runs of the same minute, C among them.
 

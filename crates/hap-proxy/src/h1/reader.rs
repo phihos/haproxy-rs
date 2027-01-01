@@ -610,4 +610,20 @@ mod tests {
             assert!(pin!(reader.fill_now()).poll(&mut context).is_ready());
         }
     }
+
+    #[tokio::test]
+    async fn an_exchange_of_bytes_passed_on_ends_where_the_client_speaks_again() {
+        use super::{LIGHT, Talk};
+        let mut talk = Talk::default();
+        LIGHT.set(None);
+        talk.passed(100, false);
+        talk.passed(100, true);
+        talk.passed(100, true);
+        assert!(LIGHT.get().is_none());
+        talk.passed(1, false);
+        assert!(LIGHT.take().is_some());
+        talk.passed(1 << 20, true);
+        talk.passed(1, false);
+        assert!(LIGHT.get().is_none());
+    }
 }
