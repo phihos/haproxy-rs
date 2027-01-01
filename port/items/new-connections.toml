@@ -1,0 +1,15 @@
+title = "Instructions of a new connection, and new connections of HTTP/2"
+status = "ready"
+priority = 9
+depends_on = ["accept-rest", "bulk-turns", "cache-forward-h2"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/listener/", "crates/hap-proxy/src/h2/", "crates/hap-http/src/message/store.rs"]
+subsystems = []
+upstream = ["src/listener.c: listener_accept()", "src/session.c: session_accept_fd()", "src/mux_h2.c: h2_init()"]
+vtc = []
+details = """
+Left by accept-rest, 1 January (compare-http-exchanges).
+1. HTTP/2 connections with one request in the clear (`KINDS=h2 newconn.py`): 26 us in C, 27 to 30 in ours with 1 to 4 threads; with five requests 10 to 20 us more at 2 threads. Repeat with the shipped build of the day.
+2. Instructions of a connection which is answered and closed (`icount.py retclose`): 26.5k in C, 34.6k in ours, about 25 allocations: `session::http1` 4, `listener::start` 3, `errors::Sources::reply` 3; `VecDeque<Slot>` in hap-http's message/store.rs grows three times.
+3. `[2/1]` in the log at one thread (`reconnect.py`, 2000 rounds, C and ours): HTTP/1 50 and 56%, kept 74 and 77, HTTP/2 62 and 73; runs differ by 10 points.
+4. The pinned `return` p99 at saturation was measured at a load of 18 only, which says nothing: once more on a quiet machine with `thread_waits.py`.
+"""
