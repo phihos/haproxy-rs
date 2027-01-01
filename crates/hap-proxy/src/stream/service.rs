@@ -381,9 +381,6 @@ impl Outgoing<'_> {
     }
 }
 
-/// The longest body piece of a service's which goes past the stream in one.
-const LARGEST_PASSED: usize = 16 * 1024;
-
 /// Writes the next of the service's body past the stream, where the client's side takes it and more
 /// is left behind it: the end of a response goes through the stream. How many bytes went, and how.
 async fn pass_body(
@@ -534,9 +531,8 @@ pub(super) async fn run<C: Client>(
     // twice by the time any of it leaves.
     let mut runs = 0u32;
     let mut bare_end = false;
-    // How much goes past the stream at a time: what C's buffer of the client's side takes. A larger
-    // one than a stored piece is filled through the stream.
-    let passes = (fast_forwards && bufsize <= LARGEST_PASSED).then_some(bufsize);
+    // How much goes past the stream at a time: what C's buffer of the client's side takes.
+    let passes = fast_forwards.then_some(bufsize);
     // When the client has been silent for `timeout client`.
     let mut active = Instant::now();
     let mut chunk = Message::new(capacity);
