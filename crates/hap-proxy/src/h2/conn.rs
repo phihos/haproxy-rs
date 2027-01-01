@@ -1216,6 +1216,10 @@ impl Conn {
         let connection_failed = self.connection_failed();
         if let Some(stream) = self.streams.get_mut(&sid) {
             stream.gone = true;
+            // C's haterm is not answered by a reset where the end of the input
+            // comes with data which it has not taken, or behind empty frames
+            // only (see `stream::turn`).
+            stream.data_framed &= stream.rx.length != 0 || stream.data_read == 0;
             // Also once an answer of ours has closed it.
             stream.errored |= connection_failed && stream.state != State::Closed;
             if self.config.back {
