@@ -1,5 +1,5 @@
 title = "What HTTP/3 costs beside C, in the shipped build"
-status = "ready"
+status = "active"
 priority = 8
 depends_on = []
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
