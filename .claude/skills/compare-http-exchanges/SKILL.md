@@ -894,6 +894,10 @@ behaviour before writing it. Run the files with `cases.sh` (below).
   thread, a few in 100 with two, when the machine is quiet).
 - A server end that reads until eof closes then: to see a half-close timeout, make the silent end sleep instead.
 
+`log/log_backend.vtc` failing about half its runs, on every build and C too: somebody's proxy still listens on its
+port 1514 and gets a share of the connections (`SO_REUSEPORT`). There is no `ss`: take the inode from the line with
+`:05EA` and state `0A` of `/proc/net/tcp`, then `ls -l /proc/*/fd | grep 'socket:\[INODE\]'`.
+
 A reference test that fails only on a part that is not yours (a `log` line, a fetch) still proves the rest: copy it, delete
 that part (`sed '/^syslog/,/^} -start/d; /^\s*log\b/d'`) and run `HAPROXY_PROGRAM=target/debug/haproxy
 ../upstream/bin/vtest -t 8 COPY.vtc` (exit 0 passed, 77 skipped), then the same with the reference.
