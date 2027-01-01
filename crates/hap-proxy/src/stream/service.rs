@@ -394,11 +394,20 @@ async fn pass_body(
 ) -> Option<(u64, Result<(), SendError>)> {
     let room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
     let piece = service.body();
-    let count = piece.len().min(most).min(room);
-    if count == 0 || count as u64 >= service.to_forward() {
+    let left = usize::try_from(service.to_forward()).unwrap_or(usize::MAX);
+    let count = left.min(most).min(room);
+    if piece.is_empty() || count == 0 || count >= left {
         return None;
     }
-    let written = client.send_body(&piece[..count], timeout).await;
+    let written = match piece.get(..count) {
+        Some(piece) => client.send_body(piece, timeout).await,
+        // C fills its buffer from as many stored blocks as it takes.
+        None => {
+            let mut together = Vec::with_capacity(count);
+            service.gather(count, &mut together);
+            client.send_body(&together, timeout).await
+        }
+    };
     service.passed(count);
     Some((count as u64, written))
 }

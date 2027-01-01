@@ -67,6 +67,10 @@ pub(crate) trait Service {
         &[]
     }
 
+    /// Appends the next `count` bytes of the body to `into`, where [`Service::body`] has not as many
+    /// together.
+    fn gather(&self, _count: usize, _into: &mut Vec<u8>) {}
+
     /// That many of [`Service::body`] have gone to the client without the stream's response.
     fn passed(&mut self, _count: usize) {}
 

@@ -526,6 +526,18 @@ impl Service for Delivery {
             .map_or(&[], |sent| self.hit.stored.body().piece(sent))
     }
 
+    fn gather(&self, count: usize, into: &mut Vec<u8>) {
+        let mut left = count;
+        for piece in self.hit.stored.body().from(self.sent.unwrap_or(0)) {
+            let take = left.min(piece.len());
+            into.extend_from_slice(&piece[..take]);
+            left -= take;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+
     fn passed(&mut self, count: usize) {
         self.sent = self.sent.map(|sent| sent + count);
     }
