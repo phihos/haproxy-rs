@@ -1,5 +1,5 @@
 title = "How checks share a thread with requests"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["checks-rest"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/", "crates/haproxy/tests/"]
