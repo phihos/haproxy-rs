@@ -223,6 +223,22 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
 - `bulk_streams.py` (compare-http-exchanges) makes a new QUIC connection for every request of HTTP/3: a handshake is
   in each MB, about half a millisecond of CPU.
 
+## Transfers which stand still: `runtime/stall.py`
+
+`stall.py BIN SEED [SECONDS]` (its docstring has the settings) runs many checked transfers through a gateway of ours or,
+with `CLIENT=`, of the reference, and keeps `show quic full` and the logs of both ends for one which makes no progress.
+`REUSE=never` makes a connection for each request.
+
+- Count `FAIL` lines and `failed` of `DONE`. A `STALL` which later ends is a turn in a queue: 400 bodies on a loaded
+  machine, or 50 uploads through a window of 16k, wait more than 6 s with either binary.
+- Run the same seed and settings with the other pairings of the two, side by side, and compare counts of many runs, not single ones.
+- At the stalled end read `tx.inflight`, the stream's `rxoff` against what is expected, and the `quic_*` counters of `show stat`.
+- To see every frame, build once with an `eprintln!` of each STREAM frame in `streams/rx.rs` (offset, length) and of each
+  1-RTT packet's number and outcome in `connection/rx.rs`: 100 MB of `server.log` a run, which holds the whole history
+  (the trace rings have long wrapped by then). Reproduces within a few runs.
+- Key updates come only near the confidentiality limit: build once with a `limit` of a few hundred in
+  `OneRtt::check_limit` (hap-tls, `quic/keyphase.rs`) and use that binary on both ends.
+
 ## CPU and memory of a listener
 
 - `runtime/qcg.py BIN [N]`: instructions per request over real UDP (callgrind, the difference of two runs) split by crate,
