@@ -21,7 +21,7 @@ use super::count::{Forwarding, Mux, counting};
 use super::ends::{Step, Steps};
 use super::transfer::Parting;
 use super::{Outcome, Stream};
-use crate::h1::{ReadError, Reader, write_all};
+use crate::h1::{ReadError, Reader, exchange_passed, write_all};
 use crate::h2::backend::Taken;
 use crate::log;
 use crate::runtime::Shared;
@@ -100,6 +100,9 @@ struct Activity {
     steps: Cell<Steps>,
     client_socket: Option<Probe>,
     server_socket: Option<Probe>,
+    /// What has passed since the client began to speak, and whether the server has
+    /// answered since.
+    spoken: Cell<(u64, bool)>,
 }
 
 impl Activity {
@@ -132,7 +135,24 @@ impl Activity {
             steps: Cell::default(),
             client_socket: None,
             server_socket: None,
+            spoken: Cell::new((0, false)),
         }
+    }
+
+    /// `n` bytes of the client or, with `server`, of the server have passed. A
+    /// tunnel has no requests: where the client speaks again behind an answer,
+    /// what has passed since it spoke last counts as an exchange
+    /// ([`exchange_passed`]).
+    fn passed(&self, n: usize, server: bool) {
+        if n == 0 {
+            return;
+        }
+        let (mut bytes, mut answered) = self.spoken.get();
+        if answered && !server {
+            exchange_passed(bytes);
+            (bytes, answered) = (0, false);
+        }
+        self.spoken.set((bytes + n as u64, answered || server));
     }
 
     fn step(&self, step: Step) {
@@ -353,6 +373,7 @@ async fn up(
                     client.pass_body(n as u64);
                     bytes.set(bytes.get() + n as u64);
                     splice.received(shared, n);
+                    activity.passed(n, false);
                     activity.touch();
                     let (front, back) = (splice.proxies.0, splice.proxies.1);
                     shared.states[front].front.lock().spliced[0] += n as u64;
@@ -400,6 +421,7 @@ async fn up(
             forwarding.read(read, left);
         }
         splice.received(shared, read);
+        activity.passed(read, false);
         match received {
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
@@ -488,6 +510,7 @@ async fn down(
                     client.pass_body(n as u64);
                     bytes.set(bytes.get() + n as u64);
                     splice.received(shared, n);
+                    activity.passed(n, true);
                     activity.arrived();
                     shared.states[splice.proxies.1].back.lock().spliced[0] += n as u64;
                     shared.states[splice.proxies.1].h1_back.received(n as u64);
@@ -519,6 +542,7 @@ async fn down(
                     forwarding.read(n, left);
                 }
                 splice.received(shared, n);
+                activity.passed(n, true);
                 activity.arrived();
             }
             Err(ReadError::Closed) => {
@@ -543,7 +567,9 @@ async fn down_stream(
     loop {
         match stream.take(&mut message, true, shared.payload_limit()) {
             Taken::Something => {
-                bytes.set(bytes.get() + log::payload(&message));
+                let n = log::payload(&message);
+                bytes.set(bytes.get() + n);
+                activity.passed(n as usize, true);
                 client
                     .send(&mut message, 0, None)
                     .await

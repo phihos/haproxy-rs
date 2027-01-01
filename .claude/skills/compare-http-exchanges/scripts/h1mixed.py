@@ -6,7 +6,7 @@
 20 connections of 25 requests a second each for 5 s (THREADS= of the proxy, 1), beside `HC` (8) connections of h2load which
 move all they can, KINDS=down,up. The origin is the reference (`mode haterm`) on core 1, the proxy is on core 0 (with
 THREADS above 1 on all; SMALL=return has the proxy
-answer the small ones itself), the heavy client on 2, the light one on 3. A line a run: p50, p99 and p999 of the small requests
+answer the small ones itself, SMALL=tcp sends them through a `mode tcp` proxy, where no request is ever seen), the heavy client on 2, the light one on 3. A line a run: p50, p99 and p999 of the small requests
 in microseconds, how many there were, MB a second of the bulk and the proxy's CPU a GB of it (the small requests included); then
 the medians. Builds take turns. A round whose bulk figure is far below the others' says nothing.
 
@@ -18,7 +18,7 @@ REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 d = tempfile.mkdtemp(prefix="h1mixed-")
 def port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
-O, F, O2, B = port(), port(), port(), port()
+O, F, O2, B, S = port(), port(), port(), port(), port()
 BULK = os.environ.get("BULK", "h1")
 crt = d + "/crt.pem"
 if BULK == "tls":
@@ -36,6 +36,8 @@ bind = {"h2": f"127.0.0.1:{B} proto h2", "tls": f"127.0.0.1:{B} ssl crt {crt} al
 server = f"127.0.0.1:{O2} proto h2" if BULK == "h2be" else f"127.0.0.1:{O}"
 mode = " mode tcp\n" if BULK == "tcp" else ""
 open(d + "/p.cfg", "a").write(f"frontend fbulk\n{mode} bind {bind}\n default_backend bbulk\nbackend bbulk\n{mode} server s {server}\n")
+if os.environ.get("SMALL") == "tcp":
+    open(d + "/p.cfg", "a").write(f"frontend fsmall\n mode tcp\n bind 127.0.0.1:{S}\n default_backend bsmall\nbackend bsmall\n mode tcp\n server s 127.0.0.1:{O}\n")
 open(d + "/body", "wb").write(os.urandom(1 << 20))
 def pin(cpus, cmd): return ["taskset", "-c", cpus] + cmd
 null = subprocess.DEVNULL
@@ -48,7 +50,7 @@ def ticks(pid):
     f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
     return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
 o = subprocess.Popen(pin("1", [REF, "-db", "-f", d + "/o.cfg"]), stdout=null, stderr=null)
-url = f"http://127.0.0.1:{F}/?s="
+url = f"http://127.0.0.1:{S if os.environ.get('SMALL') == 'tcp' else F}/?s="
 KINDS = os.environ.get("KINDS", "down,up").split(",")
 res = {}
 try:
