@@ -13,12 +13,11 @@ use hap_core::slots::Slots;
 use smallvec::SmallVec;
 use tokio::sync::oneshot;
 
+use super::state::Warming;
 use crate::runtime::counters::Clock;
 
 /// The time the queues go by, from the start on, as C's counter is one for all.
 static CLOCK: LazyLock<Clock> = LazyLock::new(Clock::new);
-
-use super::state::Warming;
 
 /// The limits of one server, of which commands change `maxconn`.
 #[derive(Debug, Default)]
