@@ -844,7 +844,8 @@ says which functions and which callers the instructions are (`sum`). What it has
   they differ). Chunk framing and how a half-closed upload ends follow arrival times, so some seeds differ in any build:
   give the build from before as a second binary and repeat a single seed (`--cases 1`) before reading one as yours.
 - `scripts/stall_memory.py BINARY 300` gives the memory of a transfer which stands still, in each direction: a buffer
-  kept past its send shows here (16 kB a stream) and in no other figure.
+  kept past its send shows here (16 kB a stream) and in no other figure. Measure the shipped build, with 900 transfers:
+  a debug build with 300 showed 38 kB where that shows 30, and C 21.
 - `scripts/upload_cpu.py BINARY` gives the CPU per GB of bodies uploaded over HTTP/2: what a copy of a body costs
   (handing a piece on instead of copying it into the HTTP/1 output was 0.06 of 0.41 s/GB of user CPU).
 - `scripts/server_kept.py BINARY` says for each rule which ends a stream whether the server connection serves the

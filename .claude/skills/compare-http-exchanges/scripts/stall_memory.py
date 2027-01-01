@@ -3,7 +3,8 @@
 pauses, uploads which the server does not read or the client pauses. Run it for the reference too. Each kind has a proxy
 of its own: one which has had another kind holds freed buffers, and the next one seems to cost nothing.
 
-`stall_memory.py BINARY N KIND...` runs only those. With `MASSIF=FILE` the proxy runs under valgrind's massif, which writes
+`stall_memory.py BINARY N KIND...` runs only those. `SMAPS=1` says by kind of mapping where it went: at N=300 ours has 4 to
+6 kB of code pages first run then, which are no memory of a transfer; take 900. With `MASSIF=FILE` the proxy runs under valgrind's massif, which writes
 FILE.KIND when it ends (`massif_peak.py FILE.KIND`: who holds what); take a build with symbols and a small N."""
 import socket,subprocess,sys,time,threading,tempfile,shutil,resource
 resource.setrlimit(resource.RLIMIT_NOFILE,(20000,20000))
