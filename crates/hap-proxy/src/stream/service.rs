@@ -389,11 +389,11 @@ async fn pass_body(
     most: usize,
     timeout: Option<Duration>,
 ) -> Option<(u64, Result<(), SendError>)> {
-    let mut room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
     let left = usize::try_from(service.to_forward()).unwrap_or(usize::MAX);
     if left == 0 || service.body().is_empty() {
         return None;
     }
+    let mut room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
     // A multiplexed client's side says how much of it one frame takes now, once it takes any: what
     // the windows leave of a frame is not made up by a second one. C: h2_nego_ff
     let multiplexed = client.multiplexed();
@@ -551,6 +551,9 @@ pub(super) async fn run<C: Client>(
     // twice by the time any of it leaves.
     let mut runs = 0u32;
     let mut bare_end = false;
+    // What of the body C hands to an HTTP/1 client's multiplexer without the stream, which
+    // counts it a second time in `h1_bytes_out` (C: h1_done_ff).
+    let mut past_bytes = 0u64;
     // How much goes past the stream at a time: what C's buffer of the client's side takes.
     let passes = fast_forwards.then_some(bufsize);
     // When the client has been silent for `timeout client`.
@@ -621,6 +624,9 @@ pub(super) async fn run<C: Client>(
                 io.consume(unread);
                 stream.record.bytes_out += count;
                 stream.sent.res_out += count;
+                if !response.multiplexed() {
+                    past_bytes += count;
+                }
                 if written.is_err() {
                     break Some(End::Broken);
                 }
@@ -641,12 +647,20 @@ pub(super) async fn run<C: Client>(
                             .as_ref()
                             .is_some_and(|f| f.filters_data(Direction::Response));
                     io.past_stream = past && !response.multiplexed();
+                    // Behind data which C's HTTP/2 multiplexer took from the applet itself the
+                    // end of the response is a frame of its own. Only that client notes it.
+                    if past && response.multiplexed() {
+                        let _ = response.body_room();
+                    }
                     let mut now = {
                         let _pieces = service
                             .made_in_pieces()
                             .then(crate::watchdog::InPieces::new);
                         service.run(&mut io, stream)
                     };
+                    if io.past_stream {
+                        past_bytes += log::payload(&io.response);
+                    }
                     let none = !out.head_done && io.response.status_line().is_none();
                     if matches!(now, Step::Done | Step::Failed) && none {
                         internal_error(shared, &mut io);
@@ -846,9 +860,7 @@ pub(super) async fn run<C: Client>(
             }
         }
     };
-    if service.forwards() && !client.split().1.multiplexed() {
-        stream.count_applet_forwarding();
-    }
+    stream.count_applet_forwarding(past_bytes);
     if bare_end && end.is_none() {
         stream.record.bytes_out += 1;
         stream.sent.res_out += 1;

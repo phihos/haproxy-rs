@@ -223,24 +223,13 @@ impl Stream<'_> {
         Forwarding::new(&shared.global, producer, consumer)
     }
 
-    /// What `h1_bytes_out` counts twice of an applet's response: all but the
-    /// first buffer, which goes through the stream.
-    pub(crate) fn count_applet_forwarding(&self) {
-        let global = &self.shared.global;
-        let filtered = self
-            .filters
-            .as_ref()
-            .is_some_and(|f| f.filters_data(Direction::Response));
-        let front = &self.shared.states[self.session.frontend].h1_front;
-        if !filtered
-            && global.tune.applet_zero_copy
-            && Forwarding::new(global, front, Consumer::H1(front)).is_some()
-        {
-            let first = global
-                .tune
-                .bufsize
-                .saturating_sub(global.tune.max_rewrite.max(0).unsigned_abs());
-            front.sent(self.record.bytes_out.saturating_sub(first.into()));
+    /// What `h1_bytes_out` counts twice of an applet's response: what went
+    /// to an HTTP/1 client without the stream.
+    pub(crate) fn count_applet_forwarding(&self, bytes: u64) {
+        if bytes > 0 {
+            self.shared.states[self.session.frontend]
+                .h1_front
+                .sent(bytes);
         }
     }
 
