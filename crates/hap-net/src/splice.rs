@@ -329,6 +329,13 @@ impl SpliceHandle {
         self.0.upgrade().is_some_and(|io| !io.is_registered())
     }
 
+    /// [`Transport::register`](crate::Transport::register), for who has only this.
+    pub fn register(&self) {
+        if let Some(io) = self.0.upgrade() {
+            let _ = io.polled();
+        }
+    }
+
     /// Waits until the peer has closed or reset, also behind bytes which nobody takes. It looks through a
     /// descriptor of its own, so that what the connection's reader waits for is left alone.
     pub async fn hung_up(&self) -> io::Result<()> {

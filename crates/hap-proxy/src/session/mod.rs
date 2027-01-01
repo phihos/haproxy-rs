@@ -37,6 +37,7 @@ use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::runtime::{Shared, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stick;
+use crate::stream::client::Client as _;
 use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
 use crate::trace::h1 as h1t;
@@ -969,6 +970,7 @@ fn complete(
     if mux == Mux::Http2 {
         count_mux(&shared, &session, 2);
         session.note(Stands::H2);
+        transport.register();
         return Some(Stage::Serving(Box::pin(h2::run(
             shared,
             session,
@@ -1012,6 +1014,7 @@ async fn passed_on(
         drop((next.record, next.captured, next.listing));
         return Some(if next.h2 {
             session.note(Stands::H2);
+            transport.register();
             Box::pin(h2::run(shared, session, transport, (received, handshaken)))
         } else {
             Box::pin(crate::quic::qmux::upgraded(
@@ -1209,6 +1212,7 @@ async fn finish(mut conn: Box<Connection>, end: Request) {
             // The connection is HTTP/1's no longer.
             transport.set_meter(None);
             session.note(Stands::H2);
+            transport.register();
             rarely(h2::run(shared, session, transport, (received, false))).await;
             return;
         }
@@ -1330,6 +1334,12 @@ fn serve_request(
             true => None,
             false => front.left_already().await,
         };
+        // A connection which stays is going to be waited on; one which does not may end without ever being.
+        if front.keeps_alive()
+            && let Some(socket) = &front.socket.splice
+        {
+            socket.register();
+        }
         // The stream is made in the future which runs it, and changed there:
         // it is large.
         let make = {

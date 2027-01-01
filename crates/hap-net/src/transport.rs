@@ -713,7 +713,7 @@ impl Transport {
             written?
         } else {
             let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
-            let mut unwaited = std::mem::take(&mut self.unwritten) && !self.io.is_registered();
+            let mut unwaited = std::mem::take(&mut self.unwritten);
             loop {
                 // The poller says nothing of a connection before it was asked to, so the first write is tried
                 // as it is, as C does.
@@ -760,6 +760,14 @@ impl Transport {
     /// A read which filled its room leaves the socket ready: there may be more.
     fn note_full(&self, full: bool) {
         Notes::set(self.as_raw_fd(), Notes::READ_FULL, full);
+    }
+
+    /// Asks the runtime about the socket now, for a connection which will be waited on. Its events then come in
+    /// the order in which they happen: the end of a connection which a client closes is seen before the next
+    /// connection of that client, which a registration made at the wait can be too late for.
+    pub fn register(&self) {
+        // A failure shows at the wait.
+        let _ = self.io.polled();
     }
 
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
