@@ -1,5 +1,5 @@
 title = "CPU of many requests multiplexed on a FastCGI connection"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["fcgi-body-copies"]
 touches = ["crates/hap-proxy/src/fcgi/"]
