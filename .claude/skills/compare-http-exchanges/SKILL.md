@@ -1433,7 +1433,8 @@ Callgrind of a whole start is ended by the watchdog after the parse, which it sh
 
 ## An answer the proxy makes itself: cache hit, `http-request return`, stats page
 
-`SCENARIO=cache|return|stats saturate.py` and `icount.py BINARY cache|ret|stats ir`. The cache of `icount.py cache` needs an
+`SCENARIO=cache|return|stats saturate.py` and `icount.py BINARY cache|ret|stats ir`. Only a build of `scripts/release/build.sh`
+(with the profile) tells a gap in time: a plain release build took 16 us for a hit where that took 10 and C 9. The cache of `icount.py cache` needs an
 origin which says how long its answer is fresh, which it starts from the reference: with the usual origin nothing was stored
 and the figure was that of a forward, which only `connect_server` in C's functions gave away. Read CPU time with the
 instructions: 44,000 against 37,000 a hit was 22 against 10 us. In `perf record` the samples of `_raw_spin_unlock_irqrestore`
