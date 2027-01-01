@@ -38,7 +38,7 @@ line end) is no such thing: a future which returns for it starts the caller's ti
 
 **Several files or builds:** `scripts/cases.sh OUT_DIR "BUILD..." FILE...` runs all of them at the same time and prints per file and build
 which cases differ. 24 files take 3 minutes instead of 17, with the machine at a load below 2. Give it your build and the one you
-started from in one call: what differs in both is not yours. Repeat a case that differs only there alone, by name: a few race.
+started from in one call: what differs in both is not yours. Builds which are both named `haproxy` print alike: compare `OUT_DIR/NAME.1` and `.2`. Repeat a case that differs only there alone, by name: a few race.
 
 `pieces_quic_httpclient.py` does the same for answers from a QUIC server and to the internal HTTP client (Lua's
 `core.httpclient`), with a silent server, pauses over and under `timeout server`, and an early close.
@@ -1048,6 +1048,14 @@ For HTTP/2 clients, `SEED=1 N=100 WORKERS=4 STAT=1 BRIEF=1 python3 -B $S/timelin
 $S/cases_timeline_h2_random.py` (a case with `h2=True` shows one event for each frame). The reference differs from
 itself in about one case in ten: keep only what `ours` has and neither `cc` nor the old build has, then repeat those
 cases alone, `'48 hang'` style. Each seed found something; a run of 100 takes five minutes with three side by side.
+
+- After a `CLOSE` or `RESET` step the client reads nothing more, so a frame missing behind it is chance. Take the
+  case's `send`, put 0.3 s between its parts and leave the end out: what still differs is a rule.
+- What goes by whether an end of the input comes with the bytes before it: run the case with the parts in one
+  write, in two with no pause and with 0.2 s, against C alone (`SHOW=1`). Three answers name the rule.
+- An HTTP/2 connection which is closed too early or too late: print `attached`, `pending()`, `idle_start.elapsed()`
+  and the deadline in `Timers::update` (h2/mod.rs). C takes `idle_start` anew when the last stream's output is sent,
+  not when the stream ends.
 
 What C counts and when, found with it (`bin`, `bout`):
 
