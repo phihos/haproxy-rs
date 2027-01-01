@@ -1199,6 +1199,31 @@ impl Response for H2Response<'_> {
         Some(self.frame_most() as u64)
     }
 
+    async fn body_frame(
+        &mut self,
+        left: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        turn(&self.link, self.sid, true, inactivity).await?;
+        let mut conn = self.link.borrow_mut();
+        let Some(stream) = conn.streams.get(&self.sid) else {
+            return Err(SendError::Gone);
+        };
+        let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
+        let header = hap_http::h2::FRAME_HEADER_SIZE;
+        let take = usize::try_from(left)
+            .unwrap_or(usize::MAX)
+            .min(conn.peer_frame_size as usize)
+            .min(conn.config.bufsize - header)
+            .min(window.max(0) as usize);
+        // C writes each frame as it is made, so none is cut for what still waits: it begins a
+        // buffer of its own, and leaves with the one before.
+        if conn.pending() != 0 && (header + 1..take + header).contains(&conn.tail_room()) {
+            conn.new_buffer();
+        }
+        Ok(Some(take))
+    }
+
     async fn send_body(
         &mut self,
         data: &[u8],

@@ -318,6 +318,17 @@ pub trait Response {
         None
     }
 
+    /// Of a multiplexed client: how many of the `left` bytes of the body the next frame takes, once
+    /// it takes any.
+    /// C: h2_nego_ff
+    async fn body_frame(
+        &mut self,
+        _left: u64,
+        _inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        Ok(None)
+    }
+
     /// Writes bytes of the body from where they lie, no more than [`Response::body_room`].
     /// C: the `fastfwd` of an applet into `h1_nego_ff` and `h1_done_ff`
     async fn send_body(

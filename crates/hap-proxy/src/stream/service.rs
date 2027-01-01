@@ -398,7 +398,7 @@ async fn pass_body(
     // the windows leave of a frame is not made up by a second one. C: h2_nego_ff
     let multiplexed = client.multiplexed();
     if multiplexed {
-        match client.reserve(left as u64, timeout).await {
+        match client.body_frame(left as u64, timeout).await {
             Ok(Some(free)) => room = room.min(free),
             Ok(None) => return None,
             Err(error) => return Some((0, Err(error))),
