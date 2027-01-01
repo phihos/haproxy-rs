@@ -9,7 +9,7 @@ vtc = []
 details = """
 Left by cache-forward (`hitsizes.py`, `bodycost.py`, `cache_hits.py`).
 1. `%B` and the bytes in `show stat` of a hit with Content-Length larger than the first buffer: C has one byte more (1000150 against 1000149; seen from 100 kB on, not with 16 kB; not with `tune.disable-zero-copy-forwarding`). Chunked ones are equal. A log line everybody sees: first. Where does C count it (the end block of the message, which goes through the channel when the applet stops forwarding)?
-2. HTTP/2: C fast-forwards hits into DATA frames of 16375 bytes; ours go through the stream in 16328. The same way past the stream as HTTP/1 has now (`Response::body_room`, `send_body`), measured with `bodycost.py` over HTTP/2 at 100 kB, 1 MB, 5 MB. With zero-copy off and windows of 64k the split frames differ by 8 bytes.
+2. Done by h2-bulk-last, 1 January: hits over HTTP/2 go past the stream in frames of 16375. Open there: over TLS, with filters, on many connections at once (never tried), and `bodycost.py` over HTTP/2 at 100 kB, 1 MB, 5 MB.
 3. The first piece past the stream ends at the border of the stored piece (`15265 1024 200 16384` where C sends `15265 1024 16384`): a short TLS record and one more send a response.
 4. A client which half-closes right behind the request of a 1 MB hit: C sends nothing and logs 15264 bytes, ours delivers the first buffer, then closes.
 5. `tune.bufsize` above 16k still goes through the stream.
