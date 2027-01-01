@@ -33,4 +33,5 @@ From h2-client-ends, 1 January (`timeline.py cases_timeline_h2_random.py`, seeds
 - HTTP/1: C stops reading at a full buffer and does not see the close behind it (mux_h1.c 582, 4413 to 4449, `H1C_F_IN_FULL`); ours `h1/front.rs` `gone()`, `gone_or_idle()`, `stream/transfer/connect.rs` 505 to 530. `overtaken_h1.py`: 63 of 336.
 - `h2tls.py h2close:/silent`: C `{fB,m8m5,...}`, ours `{f3,m8m6,...}`.
 - The comment in `stream/client.rs` which says that HTTP/2 counts a bare end is out of date.
+From the full measurement of 1 January, 06:10 (`OURS= SEED=83541100 N=8 JOBS=4 h2frames.py cases_haterm_h2_random.py`, case 4, every run, older builds too): haterm over HTTP/2, streams 3 (`Expect: 100-continue`) and 5 arrive together; C answers 5 before the 200 of 3, ours 3 before 5.
 """
