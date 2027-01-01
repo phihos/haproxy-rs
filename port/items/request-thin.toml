@@ -1,5 +1,5 @@
 title = "Clock reads, counts, locks and drops of a kept request"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["request-lines"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/fcgi/"]
