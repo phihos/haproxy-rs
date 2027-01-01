@@ -80,15 +80,14 @@ pub(super) fn forward<C: Client>(
         // In a scope of its own: the message has been borrowed, so only the scope's end frees its
         // place in the future.
         let (written, first) = {
-            let (mut message, announced) =
-                outgoing_request(
-                    stream,
-                    client,
-                    to_application(&server),
-                    !reused && matches!(server, Server::H1 { .. }),
-                    replay,
-                )
-                .await;
+            let (mut message, announced) = outgoing_request(
+                stream,
+                client,
+                to_application(&server),
+                !reused && matches!(server, Server::H1 { .. }),
+                replay,
+            )
+            .await;
             let written = match &mut server {
                 Server::H1 { request_writer, .. } => {
                     match replay.as_ref().and_then(|r| r.written.clone()) {
