@@ -365,6 +365,9 @@ asked, which the runtime does only every `tune.runqueue-depth` (280) tasks, so e
 for milliseconds. Loops which can go on for ever wait with `h1::next_turn`, which also looks for events while small
 exchanges are about. p50 beside HTTP/2 uploads went from 13 to 7.4 ms (C 5.1) on a loaded machine, CPU a GB down 8%.
 
+`stall_memory.py` figures move with the machine, for the reference too: on one day `h2-unread` of C gave 68 and, ninety
+minutes later, 167 kB a connection, ours 83 and 189. Compare only runs of the same minute, C among them.
+
 ## What a byte of a large body costs
 
 Count before changing: a shim in your scratch directory (C, never in the tree) which wraps `memcpy`, `memmove`, `recv*`,
