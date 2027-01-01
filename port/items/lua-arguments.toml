@@ -1,0 +1,13 @@
+title = "Arguments of keywords which Lua calls, and filter calls where nothing new has come"
+status = "ready"
+priority = 11
+depends_on = ["lua-call-cost", "filtered-copies"]
+touches = ["crates/hap-sample/", "crates/hap-lua/src/api/", "crates/hap-proxy/src/stream/filtering.rs"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_lua2arg_check()", "src/filters.c: flt_http_payload()"]
+vtc = []
+details = """
+Left by lua-call-cost, 1 January. Instructions a call, C / ours: `c:add` 2142 / 3025, `f:req_hdr` 2583 / 3620; CPU 0.151 / 0.221 and 0.172 / 0.262 us.
+1. Most of the rest is in hap-sample: an owned `Vec` of arguments, `args_from_values`, and a whole `ParseEnv` built for each checked call (`api/samples.rs`, `arguments`; about 480 instructions and 400 of malloc and free). `host_calls.py --instructions --lines` with `cg_parts.py` of compare-with-liblua shows them. The same checks run at the start for a configuration: its messages must not change (strictness).
+2. `random_filters.py` seed 92068000 case 7 (`http bodies forward - both`) and seed 310557000 case 32: ours calls the filter's forward 3 times where C does once, 5 of 5 runs, on main before this too. In which turn does C not call it?
+"""

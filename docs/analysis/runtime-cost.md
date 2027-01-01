@@ -366,3 +366,9 @@ With one idle client and 100 servers checked every 100 ms nothing changed beyond
 threads. With 1000 servers: 352 to 288 context switches a second at 2 threads and 439 to 363 at 4 (C 1079 and 1966), for 138 to
 155 and 145 to 158 ms of CPU a second (C 147 and 149). The figures of an older build, which seemed to show a gain, were from
 before checks-idle.
+
+**lua-call-cost, 1 January 2027.** A function which needs the proxy's data is answered inside the instruction loop of the Lua
+machine, with a frame made and left directly. CPU us a call, C / before / after: converter `add` 0.151 / 0.252 / 0.221, `crc32`
+0.109 / 0.178 / 0.127, the path 0.115 / 0.181 / 0.132, a variable 0.111 / 0.217 / 0.155, adding and deleting a header 0.331 /
+0.444 / 0.321. Cutting the arenas back after a peak (89 to 35 MB after a million tables, liblua 106) was not taken: the full
+collection took 36 ms instead of 16 to 20, in which the thread answers nobody.
