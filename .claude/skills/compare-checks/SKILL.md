@@ -74,6 +74,22 @@ an `async fn(self)` holds it twice. Line tables for `perf`: `RUSTC_WRAPPER` addi
 Tried and left: one sleep a thread for all checks, which falls behind by the work of each turn as C's does. With 100
 servers every 100 ms it did not gather them into fewer batches than tokio's timers do (5 to 8 a 100 ms after 30 s, C 3).
 
+`--kind=agent` of `syscalls.py` (`--check=agent` of `wake.py`) has the reference answer agent checks with a Lua
+service (`agent_server.py`). `scripts/beside.py` gives the latency of requests beside many checks, and
+`scripts/waits.py` splits the returns of `epoll_wait` into events, timers which started checks and timers which
+did nothing: with 100 servers every 100 ms the reference has one batch an interval, ours three, plus about a dozen
+empty returns a second where tokio's wheel hands a timer down a level.
+
+## How C reads a check's connection, and how it ends
+
+One `recv` where it comes back short; an end which the poller has reported by then is taken without another
+(`raw_sock_to_buf`). A close drains only a descriptor the poller calls ready, and one with a reported end is not
+read at all (`sock_drain`): it gets a FIN, the others a reset. Ours does the same with `take_heard_end` and
+`drain_before_close`. `scripts/with_end.py <ref> <ours>` sends answer and end in one packet. Which of reset and
+FIN the reference sends then is chance (up to a third resets in some runs of a case): run a case many times before
+calling it a difference, and never from one run. `connect-several` of `cases_timing.py` differs in about half of the
+runs of any build: its CLI question meets a check under way.
+
 ## `check-reuse-pool`, `show activity` and checks by thread
 
 - `scripts/cases_reuse_random.py` (`SEED=1 N=80`) puts random reuse settings in front of HTTP/1 and HTTP/2 servers, with
