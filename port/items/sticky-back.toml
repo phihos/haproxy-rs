@@ -1,0 +1,14 @@
+title = "A sticky server which comes back: log messages which are dropped"
+status = "ready"
+priority = 6
+depends_on = []
+touches = ["crates/hap-proxy/src/balance/", "crates/hap-proxy/src/log/"]
+subsystems = []
+upstream = ["src/lb_ss.c", "src/log.c: process_send_log_to_server(), _process_send_log_override()", "src/server.c: srv_update_status()"]
+vtc = []
+details = """
+From the sample of 1 January, 08:30: `log_backend.py REF OURS 13202103 1` (compare-logs) differs in every run, on `main` of 06:10 as well.
+Backend of `mode log` with `balance sticky`, one thread, s0 with weight 0 and s1 with weight 2, both by TCP. On the CLI: s0 `state ready`, s1 `state maint`, `disable` s1, s0 `set weight` 3, s0 `health down`, `enable` s1. From there on C delivers the messages to s1, 18 in all, ours delivers them to nobody and counts them as dropped (`DroppedLogs` 3 and 21).
+1. Reduce it to the shortest sequence, say which line of ours and of C decides, and mend it. Is it `balance sticky` alone or any algorithm of a log backend? The same for HTTP and TCP backends with `balance sticky`.
+2. Then a random comparison of such sequences (health, maint, drain, weight 0 and not, backup servers, checks which fail, `set server addr`) for every algorithm, log, TCP and HTTP backends, which reads who gets each message and `act`, `bck`, weight and status after each command; some hundred sequences a minute, so without waits where there need be none.
+"""
