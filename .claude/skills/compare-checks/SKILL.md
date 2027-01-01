@@ -47,6 +47,19 @@ the proxy ended it (answer, silence, close, FIN, garbage, failed verification, v
 `inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
 renewed by what is read or written.
 
+## Cases which differ now and then
+
+`OURS=.. scripts/repeat.py CASES.py r71204,r71218 10 [dir]` runs each case with the reference twice and ours once, in
+turns, and prints how often each comparison differed. Only a case clearly more often different with ours is worth a
+look; 10 rounds leave 2 against 5 open, 30 settle it. Compare with a `quick` or release build: the debug binary reaches
+its first check some 20 ms later, which shifts every case whose requests or CLI questions are timed by the clock.
+
+A layer 4 check of a server is never accepted by a scripted server (`tcp-smart-connect` leaves the last ACK out, and the
+reset removes it): a case which waits for a connection needs a check which sends or expects something.
+
+The first checks are timed from the end of the configuration (`Shared::checks_from`, C's `now_ms` in `start_checks()`),
+not from the start of the loop: what `register_init` takes lets those whose time has passed run at once.
+
 ## What many checked servers cost at rest, and when the checks arrive
 
 `scripts/wake.py <reference> c=<reference> ours=BINARY` gives `epoll_wait` calls, context switches and CPU a second for 100
