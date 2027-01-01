@@ -1624,3 +1624,17 @@ responses: what is left of a chunk which came with the head goes by itself.
 `scripts/repeat_bin.py 400 12 <test binary>` runs it many times side by side. Such a test takes its addresses and limits
 from `tests/common`. A client which is reset although its proxy logged nothing reached a listening socket of the test
 itself, which a child of another test's `spawn` held until its `exec()`: `common` holds one lock over both.
+
+## A client which leaves while something waits
+
+- `client.shutdown(SHUT_WR)` right behind the request is a race in C too: whether the response goes depends on how long
+  the proxy takes to have it. Measure it over gaps from 0 to 16 ms against both (connect, send, busy-wait the gap, shut,
+  read) before calling a difference in the rate a behaviour: ours is often the faster one and answers before the end is
+  there. Only what differs at a gap of 0 with one connection at a time is about what looks at the client's end.
+- A Lua action which waits (`core.msleep`) while the client closes, resets or half-closes is cut off, and C goes on with
+  the rules behind it (`hlua_action`, `err_yield`): vary the rule behind (return, deny, redirect, tarpit, reject, none)
+  and read the counters of `timeline.py` with `STAT=1`, not only the log line.
+- `strace -f` on a haproxy started through a wrapper script leaves the proxy running when the harness kills `strace`, and
+  with it the pipe of the command: find it by the config path (`pgrep -f`) and kill that pid.
+- Ours makes the first read of a connection without asking the poller: a second read in the same turn reports nothing
+  waiting although more is there. Cases whose head fills the read buffer show it in what a data filter is handed.
