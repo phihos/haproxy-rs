@@ -304,3 +304,5 @@ So the gap is in user space and in no single part. An own event loop can save at
 | HTTP/2 client, 4 threads | 15.4 | 16.5 | 16.1 | 15.2 |
 
 1 January 2027, `checks-cost`, ms of CPU a second for 1000 servers, builds with one profile, C / before / after / a copy of before: tcp every 100 ms at one thread 143 / 194 / 156 / 206, http 262 / 307 / 256 / 291, at four threads tcp 222 / 214 / 191 / 201, http 462 / 375 / 368 / 411; TLS every 2 s 334 / 182 / 175 / 191. Every 2 s in the clear nothing beyond the spread. The future of a check was 11 kB and is 3.4. Left: `checks-rest`.
+
+1 January 2027, `hit-cost`: a service's head and answer change hands as whole messages. Instructions of a cache hit 44.0k to 39.5k (C 37.1k), stats page 100.9k to 96.6k (C 101.6k). Release build at 40 connections under some load, us of CPU, C and ours: cache hit 9.0 and 16.0 at one thread, 9.8 and 10.8 at four; `http-request return` 7.1 and 7.7, 8.4 and 9.0; stats page 33.9 and 36.2, 30.5 and 36.0. Why a hit costs 70% more time at one thread with 6% more instructions is not known: `hit-time`.

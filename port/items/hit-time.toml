@@ -1,0 +1,15 @@
+title = "Why a cache hit takes more time than its instructions explain"
+status = "ready"
+priority = 8
+depends_on = ["hit-cost"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/cache.c: http_cache_io_handler()"]
+vtc = []
+details = """
+Left by hit-cost, 1 January (`SCENARIO=cache saturate.py`, `icount.py BINARY cache` of compare-http-exchanges).
+1. One thread, 40 connections: 9.0 us of CPU a hit in C, 13 to 16 in ours, with 37.1k and 39.5k instructions. Both execute some 16k more for a hit than for `http-request return`, which costs C 1.9 us and ours 8.3. At four threads 9.8 and 10.8. So it is not the work: count sleeps, wake-ups and polls a request, requests answered a turn, and cache misses (`valgrind --tool=cachegrind` on both, if `perf stat` has no hardware counters) at 1, 8, 40 and 400 connections before changing code.
+2. The chain of filters of a stream (`filters/chain.rs`): 4k instructions a hit, 1k in C: making, attaching, ordering, calling, dropping.
+3. Stats page at four threads: 30.5 us in C, 36.0 in ours, with fewer instructions than C. `services/stats/html/mod.rs` asks `getpid` at each page; C keeps the pid (ours would have to read it after the fork).
+4. The order of the headers a Lua service adds differs between C and ours (found beside; sorted in the comparison). Is C's order fixed by anything a user can rely on?
+"""
