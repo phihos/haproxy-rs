@@ -1035,6 +1035,16 @@ past the stream's fast-forwarding 16328: C appends by blocks of the cache and ke
 HTTP/2 the cache's and the statistics applets write past the stream once the head is gone, in frames of 16375 and with
 an empty one for END_STREAM (`H2Response::body_room`).
 `cache_hits.py` with a `GLOBAL=` which turns fast-forwarding off shows one or two rounds which C has against itself too.
+`hitsizes.py h1s|h2s` does the same over TLS. With the default window of 65535 the frames of 1 MB differ from run to run
+in C too (how many window updates were read in the middle of a burst); what must not show is a frame cut short where the
+window ended and the rest of the piece behind it. `halfown.py BINARY` is a client which ends its side behind a request
+for a hit, the statistics page, a Lua service or the exporter, over TCP and TLS (`fin`, `notify`, `both`): with
+`DELAY=50` C and ours agree on all of it, with the end in the request's packet which is read first is chance in both.
+`hitmem.py N BINARY...` gives VmRSS of stored objects and of stalled hits. `saturate.py` with `SCENARIO=cache` holds
+objects up to 8 MB and prints how many of the timed requests were hits.
+From the third piece on C hands an applet's output to the HTTP/1 multiplexer without the stream, and without a known
+length (statistics pages) the chunk size is then eight digits with zeros in front (`h1_nego_ff`): compare chunk size
+lines with `curl --raw`, not lengths of bodies.
 
 `hitbytes.py BINARY [-- GLOBALLINE]` (diff of both) shows `%B` and `bout` of hits and statistics pages: C's applet hands
 its third and later writes past the stream (its second finds the buffer still full, or the end), and a response ended so
