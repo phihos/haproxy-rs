@@ -1,5 +1,5 @@
 title = "Kept small requests over HTTP/3, and small ones beside downloads with four threads"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["h3-beside-bulk"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
