@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Memory of idle QUIC connections and of idle request streams, per connection, of one listener (nbthread 1).
+"""Memory of idle QUIC connections and of idle request streams, and of stalled downloads, per connection, of one listener (nbthread 1).
 
     memory.py BINARY... [N=1000]   KIND=idle (each connection has had one request) or stream (each has one which the
-                                   server never answers)
+                                   server never answers; or stalled (each asks for 1 MB, which an origin has to give, and reads none of it).
 EXTRA=lines of `global` and WARM=seconds after the start, for massif (runtime/heap.py).
 The reference is the client, `http-reuse never`, so each TCP connection to it is one QUIC connection. W, BASE as in
 common.py."""
@@ -30,6 +30,12 @@ def measure(binary, n):
     silent.bind(("127.0.0.1", SILENT))
     silent.listen(n + 10)
     answer = "  http-request return status 200 string x content-type text/plain\n"
+    if KIND == "stalled":
+        answer = f"  default_backend o\nbackend o\n  server o 127.0.0.1:{SILENT}\n"
+        silent.close()
+        load = W + "/load"
+        subprocess.run(["rustc", "-O", "--edition", "2021", "-o", load, os.path.dirname(os.path.abspath(__file__)) + "/load.rs"], check=True)
+        origin = subprocess.Popen([load, "serve", str(SILENT)])
     if KIND == "stream":
         answer = f"  default_backend o\nbackend o\n  server o 127.0.0.1:{SILENT}\n"
     cfg = f"""global
@@ -46,6 +52,8 @@ frontend f
   bind quic4@127.0.0.1:{QUIC} ssl crt {W}/s.pem alpn h3
 {answer}"""
     procs = [start(binary, cfg, "mem")]
+    if KIND == "stalled":
+        procs.append(origin)
     held = []
     try:
         client = client_cfg(FRONT, QUIC, reuse="  http-reuse never\n").replace("timeout client 20s", "timeout client 300s") \
@@ -57,7 +65,7 @@ frontend f
 
         def one():
             s = socket.create_connection(("127.0.0.1", FRONT), timeout=10)
-            s.sendall(b"GET /a HTTP/1.1\r\nhost: a\r\n\r\n")
+            s.sendall(b"GET /%s HTTP/1.1\r\nhost: a\r\n\r\n" % (b"1000000" if KIND == "stalled" else b"a"))
             if KIND == "idle":
                 assert b" 200 " in s.recv(4096)
             return s

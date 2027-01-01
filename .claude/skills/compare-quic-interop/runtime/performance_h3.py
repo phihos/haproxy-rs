@@ -10,7 +10,8 @@ OURS and TWIN (a second copy of another build, or of the same, to show the noise
 The load: `load.rs` (one thread a connection, HTTP/1) drives the reference as client, whose `server quic4@` lines speak
 HTTP/3 to the binary under test; the origin is `load.rs serve`. The same for every column. `gen` is the share of the
 full-load run in which a thread of the generator's haproxy was busy (90% of a core and more), `busy` the CPU of the
-binary under test in cores: a rate says nothing of a binary whose `busy` is far below its threads while `gen` is high.
+binary under test in cores, `beside` the MB/s of the large downloads beside the small requests (by the bytes on `lo`;
+the row's `cpu` is then in cores): a rate says nothing of a binary whose `busy` is far below its threads while `gen` is high.
 Figures: `cpu` in us a request (ms a MB in the rows with large bodies), `rate` requests/s (MB/s), p50/p99/p999 in ms at a
 fixed rate which is half of what the first binary does flat out, `sys` system calls a request (a MB) and `dg` datagrams a
 sending call, both from a shorter run under strace. A loss is made by `load relay`, per datagram, seeded.
@@ -154,6 +155,11 @@ def cpu(pid):
     return (int(f[11]) + int(f[12])) / TICK
 
 
+def loopback():
+    """Bytes which have left over `lo`."""
+    return int(next(l for l in open("/proc/net/dev") if l.strip().startswith("lo:")).split(":")[1].split()[8])
+
+
 def load(r, n, rate=0.0, path=None, conns=None, up=None):
     up = r["up"] if up is None else up
     conns = conns or r["conns"]
@@ -262,13 +268,17 @@ def measure(r, binary, nthreads, rate):
             procs.append(beside)
             time.sleep(0.5)
         run(load(r, max(r["conns"], n // 10)))
+        wire = loopback()
         got, used, at_limit = full_load(r, n, gen, proxy)
+        wire = loopback() - wire
         unit = got["bytes"] / 1e6 if big else got["ok"]
         out = {"cpu": used / max(unit, 1e-9) * (1e3 if big else 1e6), "rate": got["ok"] / got["s"] * (max(r["size"], r["up"]) / 1e6 if big else 1),
                "busy": used / got["s"], "gen": at_limit}
         if r["beside"]:
             # The CPU is both loads': per request of the light one it says little.
             out["cpu"] = used / got["s"]
+            # Origin to proxy, proxy to client, client to load: about a third is the large downloads' own.
+            out["beside"] = wire / 3e6 / got["s"]
         pace = rate or got["ok"] / got["s"] / 2
         paced = run(load(r, int(min(n, max(r["conns"] * 2, pace * 2))), rate=pace))
         out.update(p50=paced["p50"], p99=paced["p99"], p999=paced["p999"])

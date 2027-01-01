@@ -192,6 +192,24 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   it again with every request, which comes and goes with the layout of the heap. Large futures made it happen.
 - The kernel part is per datagram and much the same for both; `STRACE=1` shows whether we make more calls.
 
+## The table: `runtime/performance_h3.py`
+
+`performance_h3.py REF OURS [TWIN]` gives the main rows of HTTP/3 (small kept requests, new connections full and resumed,
+a download and an upload of 1 MB) in about a minute on a quiet machine, `--rows all --threads 1,4` every row (0-RTT,
+100 kB and 10 MB, small beside large, 1% loss) in some fifteen; `--out` writes JSON lines as `performance.py` does.
+Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with these in mind:
+
+- Run it under `quiet.sh`, and read the latency of a row only against the twin: one build has given p50 of 1.35 and 2.81 ms
+  in one run, and 0.30 against 0.25 with four rounds.
+- A row whose runs lost requests (printed to stderr, with the generator's log line) gives a rate which says nothing:
+  run it again before reading it. A rate far below the others with `busy` near 0 is such a row.
+- `gen` was 0.00 in every row measured: the generator was not the limit. Its haproxy needs `tune.rcvbuf.backend` and
+  `tune.rcvbuf.server`, or its sockets overflow with large bodies (`RcvbufErrors` in `/proc/net/snmp`) and it is.
+- It takes the ports `BASE` to `BASE+4`.
+- Small requests: most of the difference is the stream engine's (compare with `ret` of `speed.py`), not QUIC's. A megabyte
+  down costs within a few percent of the reference in instructions, half of them the cipher's (`MODE=proxy SIZE=1000000
+  qcg.py BIN 40`).
+
 ## Large bodies
 
 - `runtime/bulk_calls.py BIN down|up`: system calls and their sizes a MB; `TT=1` the gaps. `runtime/loss_bulk.py BIN
