@@ -1,5 +1,5 @@
 title = "What a filter costs: large answers and small ones through bwlim and compression"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["filters-last", "request-lines"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/response.rs"]
