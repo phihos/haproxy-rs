@@ -1,5 +1,5 @@
 title = "The chain of filters, and own answers beside bulk transfers"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["hit-cost", "h1-bulk-rest"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/session/"]
