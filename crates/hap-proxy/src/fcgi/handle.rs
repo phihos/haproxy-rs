@@ -381,7 +381,7 @@ impl Handle {
             status: status::REQUEST_COMPLETE,
             readable: Arc::default(),
         };
-        conn.streams.add(id, stream);
+        conn.streams.insert(id, Box::new(stream));
         conn.max_id = i32::from(id);
         self.ties.sid.set(u32::from(id));
         let at = Some(id);
@@ -482,7 +482,7 @@ impl Handle {
             self.room(inactivity).await?;
             let mut conn = self.link.borrow_mut();
             put_record(conn.queue(), kind::STDIN, id, &[]);
-            if let Some(stream) = conn.streams.get_mut(id) {
+            if let Some(stream) = conn.streams.get_mut(&id) {
                 stream.sent_end = true;
             }
             conn.trace(&ft::SENDING_STDIN_RECORD, Some(id));
@@ -496,7 +496,7 @@ impl Handle {
     fn wanted(&self, id: u16) -> bool {
         let conn = self.link.borrow();
         conn.streams
-            .get(id)
+            .get(&id)
             .is_some_and(|s| !s.closed && !s.sent_end)
     }
 
@@ -527,7 +527,7 @@ impl Handle {
         let conn = &mut *conn;
         // Where the parser was before this call, if anyone is to be told.
         let before = conn.tracing.as_ref().and_then(|_| {
-            let stream = conn.streams.get(id)?;
+            let stream = conn.streams.get(&id)?;
             let waits = !stream.rx.is_empty() && !stream.parser.is_done();
             waits.then(|| stream.parser.state())
         });
@@ -536,7 +536,7 @@ impl Handle {
         }
         let (over, connection, bufsize) = (conn.over(), conn.show_flags(), conn.bufsize);
         let held_up = conn.held_up;
-        let Some(stream) = conn.streams.get_mut(id) else {
+        let Some(stream) = conn.streams.get_mut(&id) else {
             return Taken::Failed;
         };
         // The buffer is being filled up first.
@@ -641,7 +641,7 @@ impl Handle {
     /// will come.
     fn arrived(&self) -> Option<Arc<Notify>> {
         let conn = self.link.borrow();
-        let stream = conn.streams.get(self.id())?;
+        let stream = conn.streams.get(&self.id())?;
         let waiting = !stream.news && !(stream.rx.is_empty() && conn.over());
         waiting.then(|| stream.readable.clone())
     }
@@ -660,7 +660,7 @@ impl Handle {
                 .link
                 .borrow()
                 .streams
-                .get(self.id())
+                .get(&self.id())
                 .map(|s| s.readable.clone());
             match readable {
                 Some(notify) => notify.notified().await,
@@ -676,13 +676,13 @@ impl Handle {
     /// Whether the buffer is about to be filled up again, after which there may be more to take.
     pub fn refills(&self) -> bool {
         let conn = self.link.borrow();
-        !conn.over() && conn.streams.get(self.id()).is_some_and(|s| s.refill)
+        !conn.over() && conn.streams.get(&self.id()).is_some_and(|s| s.refill)
     }
 
     pub fn has_more(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams
-            .get(self.id())
+            .get(&self.id())
             .is_some_and(|s| !s.rx.is_empty() && s.news)
     }
 
@@ -690,7 +690,7 @@ impl Handle {
     pub fn complete(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams
-            .get(self.id())
+            .get(&self.id())
             .is_some_and(|s| s.parser.is_done() && s.rx.is_empty())
     }
 
@@ -706,7 +706,7 @@ impl Handle {
     pub fn hardening(&self) -> (Hardening, Hardening) {
         let conn = self.link.borrow();
         conn.streams
-            .get(self.id())
+            .get(&self.id())
             .map_or_else(Default::default, |s| s.parser.hardening_report())
     }
 }
@@ -777,7 +777,7 @@ impl Drop for Handle {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
-            if let Some((closed, sent_end)) = conn.streams.get(id).map(|s| (s.closed, s.sent_end))
+            if let Some((closed, sent_end)) = conn.streams.get(&id).map(|s| (s.closed, s.sent_end))
                 && !closed
             {
                 conn.trace(&ft::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT, Some(id));
@@ -789,7 +789,7 @@ impl Drop for Handle {
                 conn.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
             }
             self.ties.left.set(conn.seen(id));
-            if let Some(mut stream) = conn.streams.remove(id) {
+            if let Some(mut stream) = conn.streams.remove(&id) {
                 stream.rx.consume(stream.rx.len());
                 spare::give(spare::Use::Read, stream.rx.take_empty());
                 if stream.status == status::CANT_MPX_CONN {
@@ -854,7 +854,7 @@ pub(crate) fn seen(link: &Link, ties: &Ties) -> Option<Seen> {
 
 impl Conn {
     fn seen(&self, id: u16) -> Option<Seen> {
-        let stream = self.streams.get(id)?;
+        let stream = self.streams.get(&id)?;
         let usable = self.phase != Phase::Closed && !self.failed_write && !self.ended;
         Some(Seen {
             ended: stream

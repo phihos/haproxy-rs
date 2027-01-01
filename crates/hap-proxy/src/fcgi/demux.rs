@@ -121,7 +121,7 @@ impl Conn {
             self.close();
             return false;
         }
-        if id != 0 && self.streams.get(id).is_none_or(|s| s.closed) {
+        if id != 0 && self.streams.get(&id).is_none_or(|s| s.closed) {
             return self.ignore(record, input);
         }
         let taking = match kind {
@@ -191,7 +191,7 @@ impl Conn {
                 done
             }
             kind::END_REQUEST => {
-                let Some(stream) = self.streams.get_mut(id) else {
+                let Some(stream) = self.streams.get_mut(&id) else {
                     return self.skip(record, input);
                 };
                 if total <= self.bufsize && input.len() < total {
@@ -209,7 +209,7 @@ impl Conn {
                     };
                     self.trace(site, Some(id));
                     self.trace(&ft::SWITCHING_TO_ERROR, Some(id));
-                    let Some(stream) = self.streams.get_mut(id) else {
+                    let Some(stream) = self.streams.get_mut(&id) else {
                         return false;
                     };
                     // It stays here until the stream has gone.
@@ -228,7 +228,7 @@ impl Conn {
                 stream.readable.notify_one();
                 self.trace(&ft::END_OF_SCRIPT_REPORTED, Some(id));
                 self.trace(&ft::END_REQUEST_RECORD_RCVD, Some(id));
-                if let Some(stream) = self.streams.get_mut(id) {
+                if let Some(stream) = self.streams.get_mut(&id) {
                     stream.closed = true;
                 }
                 self.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
@@ -243,7 +243,7 @@ impl Conn {
     fn stdout(&mut self, record: Record, input: &mut Buffer, whole: bool) -> bool {
         let id = record.header.id;
         let capacity = self.bufsize.saturating_sub(BUFFER_OVERHEAD);
-        let Some(stream) = self.streams.get_mut(record.header.id) else {
+        let Some(stream) = self.streams.get_mut(&record.header.id) else {
             return self.skip(record, input);
         };
         if stream.received_end {
@@ -254,7 +254,7 @@ impl Conn {
                 return false;
             }
             let done = self.skip(record, input);
-            if done && let Some(stream) = self.streams.get_mut(record.header.id) {
+            if done && let Some(stream) = self.streams.get_mut(&record.header.id) {
                 stream.received_end = true;
                 stream.news = true;
                 stream.readable.notify_one();
