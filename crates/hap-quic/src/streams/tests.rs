@@ -169,6 +169,29 @@ fn a_frame_lost_too_often_closes() {
 }
 
 #[test]
+fn the_part_which_a_split_sends_counts_no_loss() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    client.write(id, &[7; 300], false);
+    let (_, mut records) = fill(&mut client, 1000);
+    for _ in 0..8 {
+        assert!(client.lost(records.remove(0)));
+        client.fill_lost(1000, &mut Vec::new(), &mut records);
+    }
+    // The ninth loss, and no room for the whole of it any more.
+    assert!(client.lost(records.remove(0)));
+    let mut head = Vec::new();
+    client.fill_lost(100, &mut Vec::new(), &mut head);
+    let mut rest = Vec::new();
+    client.fill_lost(1000, &mut Vec::new(), &mut rest);
+    // What left first is a frame of its own, the rest is the one which was
+    // lost nine times.
+    assert!(client.lost(head.remove(0)));
+    assert!(!client.lost(rest.remove(0)));
+}
+
+#[test]
 fn a_critical_stream_closes_the_connection() {
     let limits = parameters(100_000, 10_000, 4);
     for frame in [

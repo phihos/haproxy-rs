@@ -621,10 +621,12 @@ impl Mux {
                     });
                     return None;
                 }
-                // Each part is acknowledged by itself.
+                // Each part is acknowledged by itself. The one which leaves
+                // is a new frame with no loss counted yet, what stays keeps
+                // the count (`quic_strm_frm_split()`).
                 records.push(Record {
                     what: what(from, take, false),
-                    losses: record.losses,
+                    losses: 0,
                     acked: Acked::default(),
                 });
                 Some(Record {
