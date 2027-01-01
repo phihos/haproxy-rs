@@ -333,6 +333,8 @@ pub fn run(bufsize: u32, case: &str) -> String {
     });
     let (_, words) = ops.next().expect("a setup");
     let mut peer = setup(bufsize, &words);
+    // The recorded figures are without it: `tests/released.rs` covers it.
+    peer.mux.released.off = true;
     peer.dump();
     for (name, numbers) in ops {
         let mut a = [0; 5];

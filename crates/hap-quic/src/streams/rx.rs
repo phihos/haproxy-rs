@@ -123,7 +123,8 @@ impl Mux {
     fn receive_stream(&mut self, frame: frame::Stream<'_>) -> Result<(), Refused> {
         let id = frame.id;
         if !self.lookup(id, About::Receiving)? {
-            return Ok(());
+            let end = frame.offset.checked_add(frame.data.len() as u64);
+            return self.credit_released(id, end, frame.fin, false);
         }
         let Some(mut stream) = self.streams.get_mut(&id) else {
             return Ok(());
@@ -379,7 +380,7 @@ impl Mux {
             return Err(self.fail(STREAM_STATE_ERROR));
         }
         if !self.lookup(id, About::Receiving)? {
-            return Ok(());
+            return self.credit_released(id, Some(final_size), true, true);
         }
         self.tell(Step::ReceiveReset, Some(id));
         let Some(mut stream) = self.streams.get_mut(&id) else {

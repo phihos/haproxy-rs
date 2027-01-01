@@ -11,6 +11,7 @@
 //!
 //! - `app.rs`: that side.
 //! - `rx.rs`: the frames of the peer.
+//! - `released.rs`: streams released before their end.
 //! - `tx.rs`: the buffers of data to send, kept until acknowledged.
 //! - `send.rs`: building the frames, losses and acknowledgements.
 //!
@@ -25,6 +26,7 @@ mod watch;
 pub use dump::{Buffers, Descriptor, Received, Sent, StreamDump};
 pub use watch::{Step, Watch};
 mod elasticity;
+mod released;
 mod rx;
 mod segments;
 mod send;
@@ -325,6 +327,8 @@ pub struct Mux {
     purge: Queue,
     /// Streams forgotten so far.
     freed: u64,
+    /// Those of them of which more may be counted for the connection.
+    released: released::Released,
     /// How much of the connection's credit [`Mux::take_sent`] has told of.
     told: u64,
     events: Queue,
@@ -391,6 +395,7 @@ impl Mux {
             window: 0,
             window_full: false,
             reliable: false,
+            released: released::Released::default(),
             largest_bidi_remote: u64::from(!server),
             largest_uni_remote: if server { 2 } else { 3 },
             next_bidi: u64::from(server),

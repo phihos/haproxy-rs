@@ -318,12 +318,19 @@ impl Mux {
             if !self.is_local(id) {
                 self.release_remote(id);
             }
-            if let Some(stream) = self.streams.get(&id)
-                && !stream.closed_remote()
-                && stream.offset_max > stream.offset
-            {
-                let unread = stream.offset_max - stream.offset;
-                self.account_connection(unread);
+            let send_only = id & 2 != 0 && self.is_local(id);
+            if let Some(stream) = self.streams.get(&id) {
+                let (size_known, reset) = (stream.flags.size_known, stream.flags.received_reset);
+                let unread = match self.released.credits_unread(reset, stream.closed_remote()) {
+                    true => stream.offset_max.saturating_sub(stream.offset),
+                    false => 0,
+                };
+                if !size_known && !send_only {
+                    self.released.keep(id, stream.offset_max, stream.max_data);
+                }
+                if unread != 0 {
+                    self.account_connection(unread);
+                }
             }
         }
         self.free(id);

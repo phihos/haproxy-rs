@@ -245,6 +245,8 @@ with `CLIENT=`, of the reference, and keeps `show quic full` and the logs of bot
 - Where a stream stands at its release: gdb on the reference with breakpoints at `qcs_destroy` and
   `qcc_recv_reset_stream` (a shell script which execs `gdb -batch -x ... --args` haproxy serves as `CLIENT=`),
   `eprintln!` in `Mux::destroy` and `receive_reset` for ours (`gateway.log` of the run's `W`).
+- A released stream is credited to the connection up to its final size (`streams/released.rs`, RFC 9000, 4.5), so
+  MAX_DATA may leave at other moments than C's. The replay of recorded cases turns it off (`released.off`).
 
 ## CPU and memory of a listener
 
