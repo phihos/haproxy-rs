@@ -311,6 +311,12 @@ connection, `recvmsg`). Take three rounds at least when others work on the machi
 of three. December 2026: a turn of one read for all matched C's p50 and cost 15 to 20 % of bulk CPU (the resumption of
 the task), so turns are short only while exchanges of at most 64 kB are among the work (`h1::exchange_passed`).
 
+January 2027, tried and dropped (item h1-bulk-last): keeping the two reads and letting only two, or four, of the large
+transfers back between two looks for events (a queue of the thread released by one task) cut a turn of the loop from
+150 us to 40, and cost 20 to 30% more CPU a GB and 10 to 20% of the throughput without a p50 which the noise of the
+machine did not cover. `trace` of a turn: `/usr/lib/linux-tools-*/perf record -e syscalls:...` works, `perf` in the path
+does not; the reference reads and writes with `recvmsg`/`sendmsg`.
+
 ## What a byte of a large body costs
 
 Count before changing: a shim in your scratch directory (C, never in the tree) which wraps `memcpy`, `memmove`, `recv*`,
