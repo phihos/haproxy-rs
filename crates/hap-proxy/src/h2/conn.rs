@@ -662,9 +662,6 @@ impl Conn {
             Poll::Ready(Ok(0) | Err(_)) => self.send_failed(),
             Poll::Ready(Ok(written)) => {
                 self.out.drain(..written);
-                if self.out.is_empty() {
-                    self.stream_output = false;
-                }
                 self.wake_sender();
             }
             Poll::Pending => {}

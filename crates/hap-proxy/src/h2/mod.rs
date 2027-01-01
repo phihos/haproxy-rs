@@ -596,6 +596,7 @@ fn serve(
                         && conn.pending() == 0
                     {
                         conn.idle_start = Instant::now();
+                        conn.stream_output = false;
                     }
                     timers.stopped = shared.closing(session.frontend);
                     if !std::mem::take(&mut pinged) {
