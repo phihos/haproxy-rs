@@ -982,6 +982,10 @@ impl Target for Stream<'_> {
         self.entities.shared()
     }
 
+    fn resume_entities(&self) {
+        self.entities.resume();
+    }
+
     fn set_log_level(&mut self, level: Option<u8>) {
         self.record.level = Some(level);
     }

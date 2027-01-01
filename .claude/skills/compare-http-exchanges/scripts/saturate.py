@@ -11,7 +11,8 @@ origin answer with that many bytes (then give fewer requests with N=2000). STREA
 connection (h2load -m).
 SCENARIO=track (an entry of a stick table tracked by the source, with a rate), leastconn (20 servers),
 queue (a server with `maxconn 8`), cache (every request a hit), return (`http-request return`) and stats (the statistics
-page) adds what many threads share; N sets the requests of
+page) adds what many threads share; `track-only`, `track-three`, `track-many`, `track-full` and `stickon` are more forms
+of tracking (WARM sets the requests which fill the table first); N sets the requests of
 a load (else 100000). PERF=1 also prints, per request, the system calls, context switches and CPU which
 `perf stat` counts for the proxy (the system calls which failed among them), RECORD=DIR writes a `perf record -e cpu-clock` of each build's last load to
 DIR/NAME-CONNS.data (RECORD_ARGS adds options of `perf record`, as `-g`) (`perf report -i FILE --no-children`, `--sort dso` for the share of the kernel). The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
@@ -36,6 +37,23 @@ FRONTEND, BACKEND, SERVERS, MORE = "", "", f"  server s 127.0.0.1:{SERVER}{H2}\n
 if SCENARIO == "track":
     FRONTEND = ("  stick-table type ip size 100k expire 30s store http_req_cnt,http_req_rate(10s),conn_cur\n"
                 "  http-request track-sc0 src\n  http-request deny if { sc_http_req_rate(0) gt 100000000 }\n")
+elif SCENARIO.startswith("track-") or SCENARIO == "stickon":
+    # What a tracked request costs, in the forms which differ: no rule on the rate, three counters of three key types,
+    # many entries (keys of `rand`, so one more fetch a request in both), a full table which drops the oldest, `stick on`.
+    T = "size 100k expire 30s store http_req_cnt,http_req_rate(10s),conn_cur"
+    if SCENARIO == "track-only":
+        FRONTEND = f"  stick-table type ip {T}\n  http-request track-sc0 src\n"
+    elif SCENARIO == "track-three":
+        FRONTEND = (f"  stick-table type ip {T}\n  http-request track-sc0 src\n"
+                    "  http-request track-sc1 req.hdr(host) table th\n  http-request track-sc2 path table tp\n")
+        MORE = "".join(f"backend {n}\n  stick-table type string len 64 {T}\n" for n in ("th", "tp"))
+    elif SCENARIO in ("track-many", "track-full"):
+        FRONTEND = (f"  stick-table type integer size {'1k' if SCENARIO == 'track-full' else '300k'} expire 60s store http_req_cnt,http_req_rate(10s),conn_cur\n"
+                    "  http-request track-sc0 rand(100000)\n")
+    elif SCENARIO == "stickon":
+        BACKEND = "  stick-table type ip size 100k expire 30s\n  stick on src\n"
+    else:
+        sys.exit(f"no SCENARIO {SCENARIO}")
 elif SCENARIO == "leastconn":
     BACKEND = "  balance leastconn\n"
     SERVERS = "".join(f"  server s{i} 127.0.0.1:{SERVER}{H2}\n" for i in range(20))
@@ -102,7 +120,7 @@ try:
         for name in (list(bins) if i % 2 == 0 else list(bins)[::-1]):
             p = start(bins[name], "proxy.cfg", KEEP, os.environ.get("CPUS", "0-3" if THREADS > 1 else "0"))
             try:
-                load(40, int(os.environ.get("N", 0)) or 4000)
+                load(40, int(os.environ.get("WARM", 0)) or int(os.environ.get("N", 0)) or 4000)
                 for c in CONNS:
                     n = int(os.environ.get("N", 0)) or (20000 if c == 1 else 100000)
                     log = work / "log"

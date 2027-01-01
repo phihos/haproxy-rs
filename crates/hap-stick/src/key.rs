@@ -1,7 +1,6 @@
 //! Keys: the bytes entries are found by.
 //! C: stick_table.c: smp_to_stkey(), stksess_setkey()
 
-use std::borrow::Cow;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::settings::KeyType;
@@ -18,22 +17,61 @@ pub enum KeyValue<'a> {
 }
 
 /// The bytes of a key as a table keeps and compares them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Key<'a>(pub(crate) Cow<'a, [u8]>);
+#[derive(Debug, Clone)]
+pub struct Key<'a>(Bytes<'a>);
+
+/// Where the bytes of a [`Key`] are. Most keys are made of a value which has
+/// gone by the time the key is used, and are short: a request which is tracked
+/// by its address or a number allocates nothing for its key.
+#[derive(Debug, Clone)]
+enum Bytes<'a> {
+    Borrowed(&'a [u8]),
+    Short(u8, [u8; SHORT]),
+    Long(Box<[u8]>),
+}
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Key<'_>) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Key<'_> {}
+
+impl<'a> Bytes<'a> {
+    fn copy(bytes: &[u8]) -> Bytes<'a> {
+        let mut short = [0; SHORT];
+        match short.get_mut(..bytes.len()) {
+            Some(room) => {
+                room.copy_from_slice(bytes);
+                Bytes::Short(bytes.len() as u8, short)
+            }
+            None => Bytes::Long(bytes.into()),
+        }
+    }
+}
 
 impl Key<'_> {
     pub fn bytes(&self) -> &[u8] {
-        &self.0
+        match &self.0 {
+            Bytes::Borrowed(bytes) => bytes,
+            Bytes::Short(len, bytes) => &bytes[..usize::from(*len)],
+            Bytes::Long(bytes) => bytes,
+        }
     }
 
     /// The key without the value it was made from, to use later.
     pub fn into_owned(self) -> Key<'static> {
-        Key(Cow::Owned(self.0.into_owned()))
+        Key(match self.0 {
+            Bytes::Borrowed(bytes) => Bytes::copy(bytes),
+            Bytes::Short(len, bytes) => Bytes::Short(len, bytes),
+            Bytes::Long(bytes) => Bytes::Long(bytes),
+        })
     }
 
     /// The key of the bytes a table keeps, as a peer sends them.
     pub fn from_bytes(bytes: &[u8]) -> Key<'_> {
-        Key(Cow::Borrowed(bytes))
+        Key(Bytes::Borrowed(bytes))
     }
 }
 
@@ -44,14 +82,16 @@ impl Table {
     pub fn key<'a>(&self, value: KeyValue<'a>) -> Option<Key<'a>> {
         let settings = self.settings();
         let size = usize::try_from(settings.key_size).unwrap_or(usize::MAX);
-        let bytes: Cow<'a, [u8]> = match (settings.key_type, value) {
-            (KeyType::Integer, KeyValue::Integer(v)) => v.to_ne_bytes().to_vec().into(),
-            (KeyType::Ip, KeyValue::Ip(a)) => a.octets().to_vec().into(),
-            (KeyType::Ipv6, KeyValue::Ipv6(a)) => a.octets().to_vec().into(),
-            (KeyType::Str, KeyValue::Str(s)) => cut_string(s, size.saturating_sub(1)).into(),
+        let bytes: Bytes<'a> = match (settings.key_type, value) {
+            (KeyType::Integer, KeyValue::Integer(v)) => Bytes::copy(&v.to_ne_bytes()),
+            (KeyType::Ip, KeyValue::Ip(a)) => Bytes::copy(&a.octets()),
+            (KeyType::Ipv6, KeyValue::Ipv6(a)) => Bytes::copy(&a.octets()),
+            (KeyType::Str, KeyValue::Str(s)) => {
+                Bytes::Borrowed(cut_string(s, size.saturating_sub(1)))
+            }
             (KeyType::Binary, KeyValue::Binary(b)) => {
                 if b.len() >= size {
-                    b[..size].into()
+                    Bytes::Borrowed(&b[..size])
                 } else {
                     // C fills a buffer of `tune.bufsize` bytes.
                     if size > settings.bufsize as usize {
@@ -59,7 +99,7 @@ impl Table {
                     }
                     let mut filled = b.to_vec();
                     filled.resize(size, 0);
-                    filled.into()
+                    Bytes::Long(filled.into())
                 }
             }
             _ => return None,

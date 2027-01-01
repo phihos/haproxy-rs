@@ -8,63 +8,88 @@ use hap_stick::{EntryRef, Event};
 use super::now;
 use crate::runtime::counters::Clock;
 
-/// One tracked entry, held until the slot is dropped, which counts the end of
-/// the connection (`conn_cur`).
+/// One tracked entry.
 struct Tracked {
-    /// `None` only while it is being dropped.
-    entry: Option<EntryRef>,
+    entry: EntryRef,
     /// Tracked once another backend than the frontend had the stream
     /// (`STKCTR_TRACK_BACKEND`).
     backend: bool,
-    clock: Clock,
 }
 
-impl Drop for Tracked {
+/// The slots which need no allocation of their own: the default of
+/// `tune.stick-counters`.
+const IN_PLACE: usize = 3;
+
+/// The slots of a session, or those a stream has of its own. Every stream of a
+/// process with a table has them, so as many as there usually are lie in place
+/// (C takes them from a pool). An entry is held until they are dropped, which
+/// counts the end of the connection (`conn_cur`).
+#[derive(Default)]
+pub(crate) struct Slots {
+    count: usize,
+    first: [OnceCell<Tracked>; IN_PLACE],
+    more: Box<[OnceCell<Tracked>]>,
+    /// That of whoever has tracked first; there is one for the process.
+    clock: OnceCell<Clock>,
+}
+
+impl Drop for Slots {
     fn drop(&mut self) {
-        if let Some(entry) = self.entry.take() {
-            let now = now(self.clock);
-            entry.count(Event::ConnectionEnd, now);
-            entry.release(now);
+        let Some(&clock) = self.clock.get() else {
+            return;
+        };
+        for slot in self.first.iter_mut().chain(&mut self.more) {
+            if let Some(Tracked { entry, .. }) = slot.take() {
+                let now = now(clock);
+                entry.count(Event::ConnectionEnd, now);
+                entry.release(now);
+            }
         }
     }
 }
 
-/// The slots of a session, or those a stream has of its own.
-#[derive(Default)]
-pub(crate) struct Slots(Box<[OnceCell<Tracked>]>);
-
 impl Slots {
     pub(super) fn new(count: usize) -> Slots {
-        Slots((0..count).map(|_| OnceCell::new()).collect())
+        Slots {
+            count,
+            more: (IN_PLACE..count).map(|_| OnceCell::new()).collect(),
+            first: Default::default(),
+            clock: OnceCell::new(),
+        }
+    }
+
+    fn slot(&self, number: usize) -> Option<&OnceCell<Tracked>> {
+        match number.checked_sub(IN_PLACE) {
+            _ if number >= self.count => None,
+            None => self.first.get(number),
+            Some(at) => self.more.get(at),
+        }
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.count
     }
 
     pub fn get(&self, number: usize) -> Option<&EntryRef> {
-        self.0.get(number)?.get()?.entry.as_ref()
+        Some(&self.slot(number)?.get()?.entry)
     }
 
     /// Whether the entry of `number` was tracked in the backend.
     fn backend(&self, number: usize) -> bool {
-        let slot = self.0.get(number).and_then(OnceCell::get);
+        let slot = self.slot(number).and_then(OnceCell::get);
         slot.is_some_and(|tracked| tracked.backend)
     }
 
     /// Takes `entry` into slot `number`, which counts a connection; a slot in
     /// use keeps what it has (`stream_track_stkctr`).
     pub(super) fn track(&self, number: usize, entry: EntryRef, backend: bool, clock: Clock) {
-        let Some(slot) = self.0.get(number) else {
+        let Some(slot) = self.slot(number) else {
             return;
         };
         if slot.get().is_none() {
             entry.count(Event::Connection, now(clock));
-            let _ = slot.set(Tracked {
-                entry: Some(entry),
-                backend,
-                clock,
-            });
+            let _ = self.clock.set(clock);
+            let _ = slot.set(Tracked { entry, backend });
         }
     }
 
@@ -131,6 +156,25 @@ mod tests {
         assert_eq!(a.holders(), 3);
         drop((session, stream));
         assert_eq!(read(DataType::ConnCur), Some(0));
+        assert_eq!(a.holders(), 1);
+    }
+
+    #[test]
+    fn a_slot_past_those_in_place_is_tracked_and_let_go() {
+        let mut settings = Settings::new(b"t".to_vec(), KeyType::Str, 10);
+        settings.stores = vec![Store::one(DataType::ConnCur)];
+        let table = Table::new(settings);
+        let key = table.key(KeyValue::Str(b"a")).expect("a key");
+        let entry = || table.entry(&key, 1).expect("room");
+        let slots = Slots::new(5);
+        slots.track(4, entry(), false, Clock::new());
+        slots.track(5, entry(), false, Clock::new());
+        assert!(slots.get(4).is_some() && slots.get(5).is_none());
+        assert!(Slots::new(2).get(2).is_none());
+        let a = entry();
+        assert_eq!(a.values().uint(DataType::ConnCur, 0), Some(1));
+        drop(slots);
+        assert_eq!(a.values().uint(DataType::ConnCur, 0), Some(0));
         assert_eq!(a.holders(), 1);
     }
 }

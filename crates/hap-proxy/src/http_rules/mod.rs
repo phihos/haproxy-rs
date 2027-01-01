@@ -184,6 +184,8 @@ pub trait Target: LogContext {
     fn set_tos(&mut self, server: bool, tos: i32);
     /// Where `last_entity` and `waiting_entity` are kept.
     fn entities(&self) -> &Rc<Entities>;
+    /// Nothing waits any more: every rule says so, which makes nothing.
+    fn resume_entities(&self);
     /// `set-log-level`, `None` being `silent`.
     fn set_log_level(&mut self, level: Option<u8>);
 
@@ -270,7 +272,7 @@ pub fn run<'a>(
                 continue;
             }
             let next = rules.get(at.rule);
-            target.entities().resume();
+            target.resume_entities();
             let verdict = match apply(rule, proxy, phase, target, at, next) {
                 // Nothing of C's waits for what is only sent along.
                 Ok(Some(verdict @ Verdict::Wait(Wait::Interim(_)))) => return verdict,

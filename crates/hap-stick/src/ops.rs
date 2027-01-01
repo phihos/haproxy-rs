@@ -53,6 +53,11 @@ impl EntryRef {
     /// which it changes, and in any case for a new connection; a new session
     /// does not do that.
     pub fn count(&self, event: Event, now: u32) {
+        // Each request counts events of which the table may store nothing,
+        // and those take no lock.
+        if !self.is_counted(event) {
+            return;
+        }
         let mut values = self.values_mut();
         let changed = match event {
             Event::Connection => {
@@ -100,6 +105,22 @@ impl EntryRef {
         drop(values);
         if changed {
             self.touch(now);
+        }
+    }
+
+    /// Whether [`EntryRef::count`] changes a value or keeps the entry alive.
+    fn is_counted(&self, event: Event) -> bool {
+        let stores = |a, b| self.table().stores(a) || self.table().stores(b);
+        match event {
+            Event::Connection => true,
+            Event::ConnectionEnd => self.table().stores(D::ConnCur),
+            Event::Session => stores(D::SessCnt, D::SessRate),
+            Event::HttpReq => stores(D::HttpReqCnt, D::HttpReqRate),
+            Event::HttpErr => stores(D::HttpErrCnt, D::HttpErrRate),
+            Event::HttpFail => stores(D::HttpFailCnt, D::HttpFailRate),
+            Event::Glitches(_) => stores(D::GlitchCnt, D::GlitchRate),
+            Event::BytesIn(_) => stores(D::BytesInCnt, D::BytesInRate),
+            Event::BytesOut(_) => stores(D::BytesOutCnt, D::BytesOutRate),
         }
     }
 
