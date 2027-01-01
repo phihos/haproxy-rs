@@ -389,17 +389,30 @@ async fn pass_body(
     most: usize,
     timeout: Option<Duration>,
 ) -> Option<(u64, Result<(), SendError>)> {
-    let room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
-    let piece = service.body();
+    let mut room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
     let left = usize::try_from(service.to_forward()).unwrap_or(usize::MAX);
+    if left == 0 || service.body().is_empty() {
+        return None;
+    }
+    // A multiplexed client's side says how much of it one frame takes now, once it takes any: what
+    // the windows leave of a frame is not made up by a second one. C: h2_nego_ff
+    let multiplexed = client.multiplexed();
+    if multiplexed {
+        match client.reserve(left as u64, timeout).await {
+            Ok(Some(free)) => room = room.min(free),
+            Ok(None) => return None,
+            Err(error) => return Some((0, Err(error))),
+        }
+    }
+    let piece = service.body();
     let mut count = left.min(most).min(room);
     // A stored block which is nearly what is to go is sent as it lies, without a copy, and what is
-    // left of one brings the next back to its start. Only a short one is filled up. A multiplexed
-    // client's side puts pieces together itself.
-    if client.multiplexed() || piece.len() >= count - count / 8 {
+    // left of one brings the next back to its start. Only a short one is filled up. A frame is as
+    // long as was said, so that one which does not hold all of it is always filled up.
+    if !multiplexed && piece.len() >= count - count / 8 {
         count = count.min(piece.len());
     }
-    if piece.is_empty() || count == 0 || count >= left {
+    if count == 0 || count >= left {
         return None;
     }
     let written = match piece.get(..count) {

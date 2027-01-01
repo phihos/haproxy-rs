@@ -2,10 +2,11 @@
 """In which pieces a cache hit goes out, which `cache_hits.py` shows only of chunked bodies: the sizes of the sends to
 an HTTP/1 client (under strace), or of the DATA frames to an HTTP/2 one with large and with default windows.
 
-    hitsizes.py h1|h2 SIZE BINARY... [-- GLOBALLINE]    name the reference as a BINARY; GLOBALLINE goes into `global`
+    hitsizes.py h1|h2|h1s|h2s SIZE BINARY... [-- GLOBALLINE]    name the reference as a BINARY; GLOBALLINE goes
+                                                        into `global`; `s`: over TLS (of the sends, then, the records')
 
 The first line of each binary and kind is for the second hit, behind the one which stores."""
-import os, re, shutil, socket, struct, subprocess, sys, tempfile, time
+import os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, time
 
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 
@@ -16,7 +17,27 @@ def free_port():
         return s.getsockname()[1]
 
 
+def connect(port, alpn):
+    s = socket.create_connection(("127.0.0.1", port))
+    if not TLS:
+        return s
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    context.set_alpn_protocols([alpn])
+    return context.wrap_socket(s)
+
+
+def certificate(d):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                    "-days", "3", "-subj", "/CN=a", "-keyout", f"{d}/key", "-out", f"{d}/crt"], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(f"{d}/pem", "w").write(open(f"{d}/crt").read() + open(f"{d}/key").read())
+
+
 def configure(d, size, port, up, extra, h2):
+    bind = (" ssl crt " + f"{d}/pem" + (" alpn h2" if h2 else " alpn http/1.1")) if TLS else (" proto h2" if h2 else "")
+    if TLS:
+        certificate(d)
     open(f"{d}/body", "wb").write(b"x" * size)
     open(f"{d}/origin.cfg", "w").write(
         f"global\n tune.bufsize {size + 16384}\ndefaults\n mode http\n timeout client 10s\nfrontend o\n"
@@ -24,13 +45,13 @@ def configure(d, size, port, up, extra, h2):
         f"file {d}/body\n")
     open(f"{d}/cfg", "w").write(
         f"global\n nbthread 1\n {extra}\ndefaults\n mode http\n timeout client 10s\n timeout server 10s\n"
-        f" timeout connect 2s\nlisten l\n bind 127.0.0.1:{port}{' proto h2' if h2 else ''}\n http-request cache-use c\n"
+        f" timeout connect 2s\nlisten l\n bind 127.0.0.1:{port}{bind}\n http-request cache-use c\n"
         f" http-response cache-store c\n server s 127.0.0.1:{up}\ncache c\n total-max-size 64\n"
         f" max-object-size {size + size // 16 + 2000}\n max-age 600\n")
 
 
 def h1(port, trace):
-    s = socket.create_connection(("127.0.0.1", port))
+    s = connect(port, "http/1.1")
 
     def one():
         s.sendall(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
@@ -60,7 +81,7 @@ def literal(name, value):
 
 
 def h2(port, window):
-    s = socket.create_connection(("127.0.0.1", port))
+    s = connect(port, "h2")
     s.settimeout(5)
     large = window != 65535
     s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0, struct.pack(">HI", 4, window) if large else b"")
@@ -121,6 +142,7 @@ if "--" in arguments:
     at = arguments.index("--")
     arguments, extra = arguments[:at], " ".join(arguments[at + 1:])
 kind, size, binaries = arguments[0], int(arguments[1]), arguments[2:]
+TLS, kind = kind.endswith("s"), kind.removesuffix("s")
 for binary in binaries:
     for line in run(kind, size, binary, extra):
         print(f"{binary}: {line}")
