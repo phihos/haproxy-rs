@@ -3,6 +3,7 @@
 //! it.
 //! C: raw_sock.c: raw_sock_to_pipe, raw_sock_from_pipe; pipe.c
 
+use crate::fd::Fd;
 use crate::meter;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -230,7 +231,7 @@ impl Pipe {
                 Poll::Pending => break,
             };
             let count = self.data;
-            match guard.try_io(|io| Ok(splice(&fds.read, None, io.get_ref(), None, count, flags)?))
+            match guard.try_io(|io| Ok(splice(&fds.read, None, io.get_ref().as_fd(), None, count, flags)?))
             {
                 Ok(Ok(0)) => guard.clear_ready(),
                 Ok(Ok(n)) => {
@@ -320,9 +321,14 @@ impl HangUp {
 /// The socket of a plain connection, to splice to or from while others read
 /// or write the other way. It does not keep the connection open.
 #[derive(Debug, Clone)]
-pub struct SpliceHandle(pub(crate) Weak<AsyncFd<Socket>>);
+pub struct SpliceHandle(pub(crate) Weak<Fd>);
 
 impl SpliceHandle {
+    /// Whether nothing has had to be waited for, so that the runtime has not been asked about the socket.
+    pub fn is_unwaited(&self) -> bool {
+        self.0.upgrade().is_some_and(|io| !io.is_registered())
+    }
+
     /// Waits until the peer has closed or reset, also behind bytes which nobody takes. It looks through a
     /// descriptor of its own, so that what the connection's reader waits for is left alone.
     pub async fn hung_up(&self) -> io::Result<()> {

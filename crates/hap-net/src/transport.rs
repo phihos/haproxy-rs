@@ -8,7 +8,7 @@ use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 
 use hap_core::term_events::{Place, event};
@@ -18,10 +18,10 @@ use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use rustls::server::ClientHello;
 use socket2::{SockRef, Socket};
-use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
 use crate::connect::{KeepAlive, PortLease};
+use crate::fd::{Fd, Notes, fd_notes};
 use crate::meter::{self, Meter};
 use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
@@ -59,6 +59,9 @@ pub struct Detached {
     alive: Option<Arc<Ending>>,
     meter: Option<Box<dyn Meter>>,
     polled: bool,
+    unwritten: bool,
+    /// Not registered with a runtime yet.
+    unregistered: bool,
 }
 
 impl Detached {
@@ -75,12 +78,21 @@ impl Detached {
             alive: None,
             meter: None,
             polled: false,
+            unwritten: true,
+            unregistered: true,
         }
     }
 
     /// Registers with the runtime of the calling thread.
     pub fn attach(self) -> io::Result<Transport> {
-        let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);
+        // One which nothing has been done with yet is registered when it first has to wait.
+        let mut transport = if self.unregistered {
+            Transport::accepted(self.socket, self.inet)
+        } else {
+            Transport::new(self.socket, self.inet)?
+        }
+        .with_port(self.port);
+        transport.unwritten = self.unwritten;
         transport.linger_risk = self.linger_risk;
         transport.silent = self.silent;
         transport.unannounced = self.unannounced;
@@ -99,7 +111,9 @@ impl Detached {
 #[derive(Debug)]
 pub struct Transport {
     /// Shared only with a [`SpliceHandle`], which does not keep it open.
-    io: Arc<AsyncFd<Socket>>,
+    io: Arc<Fd>,
+    /// Accepted and nothing written yet: the first write is tried before the poller is asked.
+    unwritten: bool,
     inet: bool,
     /// Closing resets the connection (`FD_LINGER_RISK`), unless the peer has
     /// closed its side.
@@ -127,25 +141,6 @@ pub struct Transport {
     read_all: bool,
 }
 
-/// By descriptor, whether the poller has told of input of the connection
-/// which has it (`FD_POLL_IN`), which `show sess all` and `show fd` print.
-/// Blocks are made as descriptors come into use; a new connection begins anew.
-static POLLED_IN: [OnceLock<Box<[AtomicBool]>>; 4096] = [const { OnceLock::new() }; 4096];
-const PER_BLOCK: usize = 4096;
-
-fn polled_slot(fd: RawFd) -> Option<&'static AtomicBool> {
-    let fd = usize::try_from(fd).ok()?;
-    let block = POLLED_IN.get(fd / PER_BLOCK)?;
-    let block = block.get_or_init(|| (0..PER_BLOCK).map(|_| AtomicBool::new(false)).collect());
-    block.get(fd % PER_BLOCK)
-}
-
-/// Whether input of the connection of descriptor `fd` has had to be waited
-/// for. For TLS it is the handshake which says so, and this is not asked.
-pub fn polled_in(fd: RawFd) -> bool {
-    polled_slot(fd).is_some_and(|slot| slot.load(Ordering::Relaxed))
-}
-
 /// Puts a socket which `silent-drop` closes into repair mode, where `ttl` is 0
 /// and that is allowed. What has arrived is acknowledged first, so that the
 /// peer does not send it again to a closed socket
@@ -157,16 +152,20 @@ pub(crate) fn repair(fd: std::os::fd::RawFd, ttl: u8) -> bool {
 }
 
 impl Transport {
-    /// Takes a non-blocking socket. Must be called within a runtime.
+    /// Takes a non-blocking socket and registers it. Must be called within a runtime.
     pub(crate) fn new(socket: Socket, inet: bool) -> io::Result<Self> {
-        // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
-        // stays open and the same for as long as the `AsyncFd`.
-        let io = unsafe { AsyncFd::register(socket) }?;
-        if let Some(slot) = polled_slot(io.get_ref().as_raw_fd()) {
-            slot.store(false, Ordering::Relaxed);
-        }
-        Ok(Self {
-            io: Arc::new(io),
+        let mut transport = Transport::accepted(socket, inet);
+        transport.unwritten = false;
+        transport.io.polled()?;
+        Ok(transport)
+    }
+
+    /// A connection which was just accepted. It is registered with the runtime which first has to wait for it.
+    pub(crate) fn accepted(socket: Socket, inet: bool) -> Self {
+        Notes::begin(socket.as_raw_fd());
+        Self {
+            io: Arc::new(Fd::new(socket)),
+            unwritten: true,
             inet,
             linger_risk: false,
             silent: false,
@@ -180,7 +179,7 @@ impl Transport {
             missed: false,
             nolinger: false,
             read_all: false,
-        })
+        }
     }
 
     pub(crate) fn with_port(mut self, port: Option<PortLease>) -> Self {
@@ -249,7 +248,8 @@ impl Transport {
         let tls = self.tls.take();
         let alive = self.alive.take();
         let meter = self.meter.take();
-        let polled = polled_in(self.as_raw_fd());
+        let polled = fd_notes(self.as_raw_fd()).polled_in;
+        let (unwritten, unregistered) = (self.unwritten, !self.io.is_registered());
         // `Drop` has nothing left to do, and the descriptor has to outlive the
         // registration.
         let this = std::mem::ManuallyDrop::new(self);
@@ -269,6 +269,8 @@ impl Transport {
             alive,
             meter,
             polled,
+            unwritten,
+            unregistered,
         }
     }
 
@@ -285,11 +287,7 @@ impl Transport {
     /// Something has come which the first read, made before the poller is
     /// asked, did not give.
     fn note_polled(&self) {
-        if let Some(slot) = polled_slot(self.as_raw_fd())
-            && !slot.load(Ordering::Relaxed)
-        {
-            slot.store(true, Ordering::Relaxed);
-        }
+        Notes::set(self.as_raw_fd(), Notes::POLLED_IN, true);
     }
 
     /// From now on `meter` is told what goes through; `None` drops the one
@@ -642,7 +640,7 @@ impl Transport {
     /// Waits until the socket has failed, which a reset still does to one
     /// whose peer has closed its side.
     pub async fn failed(&self) -> io::Result<()> {
-        self.io.ready(Interest::ERROR).await?.retain_ready();
+        self.io.polled()?.ready(Interest::ERROR).await?.retain_ready();
         Ok(())
     }
 
@@ -703,26 +701,34 @@ impl Transport {
         more: bool,
     ) -> Poll<io::Result<usize>> {
         let sent = if let Some(tls) = &mut self.tls {
-            let written = ready!(tls.poll_write(cx, &self.io, buf, more));
+            let written = tls.poll_write(cx, &self.io, buf, more);
+            self.note_blocked(match &written {
+                Poll::Pending => true,
+                Poll::Ready(written) => written.as_ref().is_ok_and(|&n| n < buf.len()),
+            });
+            let written = ready!(written);
             if let Err(error) = &written {
                 self.keep_errno(error);
             }
             written?
         } else {
             let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
+            let mut unwaited = std::mem::take(&mut self.unwritten) && !self.io.is_registered();
             loop {
+                // The poller says nothing of a connection before it was asked to, so the first write is tried
+                // as it is, as C does.
+                if std::mem::take(&mut unwaited) {
+                    match self.socket().send_with_flags(buf, flags) {
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            self.note_blocked(true);
+                        }
+                        result => break self.note_sent(result, buf.len())?,
+                    }
+                }
                 let mut guard = ready!(self.io.poll_write_ready(cx))?;
                 match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
-                    Ok(result) => {
-                        if let Err(error) = &result {
-                            self.keep_errno(error);
-                            self.note(event::SND_ERR);
-                        }
-                        let sent = result?;
-                        meter::count_sent(sent);
-                        break sent;
-                    }
-                    Err(_would_block) => continue,
+                    Ok(result) => break self.note_sent(result, buf.len())?,
+                    Err(_would_block) => self.note_blocked(true),
                 }
             }
         };
@@ -730,6 +736,30 @@ impl Transport {
             meter.sent(sent);
         }
         Poll::Ready(Ok(sent))
+    }
+
+    fn note_sent(&self, result: io::Result<usize>, asked: usize) -> io::Result<usize> {
+        match &result {
+            Ok(sent) => {
+                self.note_blocked(*sent < asked);
+                meter::count_sent(*sent);
+            }
+            Err(error) => {
+                self.keep_errno(error);
+                self.note(event::SND_ERR);
+            }
+        }
+        result
+    }
+
+    /// A write which took less than it was given, or nothing, waits to write until one takes all.
+    fn note_blocked(&self, blocked: bool) {
+        Notes::set(self.as_raw_fd(), Notes::WRITE_BLOCKED, blocked);
+    }
+
+    /// A read which filled its room leaves the socket ready: there may be more.
+    fn note_full(&self, full: bool) {
+        Notes::set(self.as_raw_fd(), Notes::READ_FULL, full);
     }
 
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
@@ -744,6 +774,9 @@ impl Transport {
         let read = result?;
         if read == 0 {
             self.linger_risk = false;
+        }
+        if self.tls.is_none() {
+            self.note_full(read != 0 && read == buf.len());
         }
         self.count_received(read);
         Ok(read)
@@ -770,9 +803,11 @@ impl Transport {
     /// [`Transport::try_read`] without TLS into memory which need not be
     /// written before.
     fn try_receive(&mut self, room: &mut [std::mem::MaybeUninit<u8>]) -> io::Result<usize> {
+        let asked = room.len();
         let result = self.socket().recv(room);
         self.note_missed(&result);
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
+        self.note_full(matches!(result, Ok(n) if n != 0 && n == asked));
         let read = result?;
         if read == 0 {
             self.linger_risk = false;
@@ -906,10 +941,11 @@ impl AsyncRead for Transport {
             }
         }
         let read = loop {
-            let mut guard = ready!(self.io.poll_read_ready(cx))?;
+            let mut guard = ready!(this.io.poll_read_ready(cx))?;
             let asked = buf.remaining();
             match guard.try_io(|io| receive(io.get_ref(), buf)) {
                 Ok(result) => {
+                    this.note_full(matches!(result, Ok(n) if n != 0 && n == asked));
                     // A short read has taken all there was. Whether the peer
                     // has closed since is for the next event to say, as in
                     // the reference; one already reported stays.
@@ -922,7 +958,10 @@ impl AsyncRead for Transport {
                     }
                     break result?;
                 }
-                Err(_would_block) => continue,
+                Err(_would_block) => {
+                    this.note_full(false);
+                    continue;
+                }
             }
         };
         if read == 0 {
@@ -996,7 +1035,7 @@ thread_local! {
 }
 
 /// What of a dropped [`Transport`] keeps its connection open.
-type Dropped = (Arc<AsyncFd<Socket>>, Option<PortLease>);
+type Dropped = (Arc<Fd>, Option<PortLease>);
 
 /// While this lives, the connections its thread drops stay open until what
 /// [`HoldDropped::take`] gives is dropped: for what has to be done between the end of
@@ -1079,6 +1118,7 @@ impl Drop for Transport {
 mod tests {
     use std::io::Write as _;
     use std::os::fd::OwnedFd;
+    use std::future::poll_fn;
     use std::os::unix::net::UnixStream;
 
     use tokio::io::AsyncReadExt as _;
@@ -1098,18 +1138,18 @@ mod tests {
         peer.write_all(b"a").expect("written");
         let mut got = [0; 8];
         assert_eq!(transport.read(&mut got).await.expect("read"), 1);
-        assert!(!polled_in(transport.as_raw_fd()));
+        assert!(!fd_notes(transport.as_raw_fd()).polled_in);
         // The next has to be waited for.
         let (read, ()) = tokio::join!(transport.read(&mut got), async {
             tokio::task::yield_now().await;
             peer.write_all(b"b").expect("written");
         });
         assert_eq!(read.expect("read"), 1);
-        assert!(polled_in(transport.as_raw_fd()));
+        assert!(fd_notes(transport.as_raw_fd()).polled_in);
         // It stays with the connection on another runtime.
         let fd = transport.as_raw_fd();
         let moved = transport.detach().attach().expect("attached");
-        assert!(polled_in(fd) && moved.as_raw_fd() == fd);
+        assert!(fd_notes(fd).polled_in && moved.as_raw_fd() == fd);
     }
 
     #[tokio::test]
@@ -1120,6 +1160,27 @@ mod tests {
         peer.write_all(b"a").expect("written");
         transport.readable().await.expect("readable");
         assert_eq!(transport.try_read(&mut got).expect("read"), 1);
-        assert!(polled_in(transport.as_raw_fd()));
+        assert!(fd_notes(transport.as_raw_fd()).polled_in);
+    }
+
+    #[tokio::test]
+    async fn an_accepted_connection_is_registered_when_it_first_has_to_wait() {
+        let (ours, mut peer) = UnixStream::pair().expect("pair");
+        ours.set_nonblocking(true).expect("nonblocking");
+        let mut transport = Transport::accepted(Socket::from(OwnedFd::from(ours)), false);
+        peer.write_all(b"a").expect("written");
+        let mut got = [0; 8];
+        assert_eq!(transport.read(&mut got).await.expect("read"), 1);
+        poll_fn(|cx| transport.poll_send(cx, b"b", false)).await.expect("sent");
+        assert!(!transport.io.is_registered());
+        // One moved to another thread before that is still not.
+        let mut transport = transport.detach().attach().expect("attached");
+        assert!(!transport.io.is_registered());
+        let (read, ()) = tokio::join!(transport.read(&mut got), async {
+            tokio::task::yield_now().await;
+            peer.write_all(b"c").expect("written");
+        });
+        assert_eq!(read.expect("read"), 1);
+        assert!(transport.io.is_registered());
     }
 }

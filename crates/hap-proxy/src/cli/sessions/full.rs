@@ -323,23 +323,15 @@ impl Described<'_> {
             Stage::Internal(Role::Sink) => 0x1000_0300,
             _ => 0x300,
         };
-        // `FD_POLL_IN`: a TLS client has had to wait for its handshake, others
-        // where their input was not there at once.
-        let polled = fd >= 0 && hap_net::polled_in(fd);
         let mut state = (
-            match back {
-                true if polled => "10121",
-                true => "10421",
-                false if secure || polled => "121",
-                false => "21",
-            },
+            format!("{:x}", crate::cli::fd_state(back, !back && secure, fd)),
             u8::from(view.stage == Stage::Cli),
             1u64 << (thread % 64),
         );
         // The socket is the listener's, or not the connection's to poll.
         let flags = match mux {
             Mux::Quic => {
-                state = ("00", 0, 0);
+                state = ("00".to_owned(), 0, 0);
                 0x0020_0300
             }
             _ => flags,

@@ -425,16 +425,10 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     };
     // Of a stream's connections, and a waiting one, what `show sess all` says.
     let state = match holder {
-        Holder::Front(at, _) if quic_client(shared, at) => NO_STATE,
-        Holder::Front(at, _) if frontend(shared, at).2 || hap_net::polled_in(fd) => {
-            "0x000121(cl heopI W:sRa R:srA)"
-        }
-        Holder::Front(..) => "0x000021(cl heopi W:sRa R:srA)",
-        Holder::Server(..) | Holder::Waiting { .. } if hap_net::polled_in(fd) => {
-            "0x010121(cL heopI W:sRa R:srA)"
-        }
-        Holder::Server(..) | Holder::Waiting { .. } => "0x010421(cL heOpi W:sRa R:srA)",
-        _ => NO_STATE,
+        Holder::Front(at, _) if quic_client(shared, at) => NO_STATE.to_owned(),
+        Holder::Front(at, _) => render_state(crate::cli::fd_state(false, frontend(shared, at).2, fd)),
+        Holder::Server(..) | Holder::Waiting { .. } => render_state(crate::cli::fd_state(true, false, fd)),
+        _ => NO_STATE.to_owned(),
     };
     let _ = write!(
         out,
@@ -834,4 +828,25 @@ mod tests {
         assert_eq!(one(&["1/"]), Ok(None));
         assert_eq!(one(&["3/1"]), Err("Invalid TGID.\n"));
     }
+}
+
+/// The flags of a state as `show fd` spells them out.
+fn render_state(state: u32) -> String {
+    let flag = |bit: u32, set: char, clear: char| if state >> bit & 1 != 0 { set } else { clear };
+    format!(
+        "0x{state:06x}({}{} {}{}{}{}{} W:{}{}{} R:{}{}{})",
+        flag(17, 'C', 'c'),
+        flag(16, 'L', 'l'),
+        flag(12, 'H', 'h'),
+        flag(11, 'E', 'e'),
+        flag(10, 'O', 'o'),
+        flag(9, 'P', 'p'),
+        flag(8, 'I', 'i'),
+        flag(6, 'S', 's'),
+        flag(5, 'R', 'r'),
+        flag(4, 'A', 'a'),
+        flag(2, 'S', 's'),
+        flag(1, 'R', 'r'),
+        flag(0, 'A', 'a'),
+    )
 }

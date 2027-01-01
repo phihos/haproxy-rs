@@ -137,7 +137,7 @@ impl Pending<'_> {
         let inet = self.listener.kind == Kind::Inet;
         Some(self.take(options)?.and_then(|(socket, peer)| {
             Ok(Accepted {
-                transport: Transport::new(socket, inet).map_err(AcceptError::io)?,
+                transport: Transport::accepted(socket, inet),
                 peer,
             })
         }))

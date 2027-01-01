@@ -21,7 +21,7 @@ use rustls::{
 };
 use socket2::Socket;
 use tokio::io::ReadBuf;
-use tokio::io::unix::AsyncFd;
+use crate::fd::Fd;
 use tokio::sync::Notify;
 
 use crate::meter;
@@ -366,7 +366,7 @@ impl Tls {
     pub(crate) fn poll_flush(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         more: bool,
     ) -> Poll<io::Result<()>> {
         self.poll_flush_keeping(cx, io, more, None)
@@ -376,7 +376,7 @@ impl Tls {
     fn poll_flush_keeping(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         more: bool,
         mut sent: Option<&mut Vec<u8>>,
     ) -> Poll<io::Result<()>> {
@@ -586,7 +586,7 @@ impl Tls {
     fn poll_handshake(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
     ) -> Poll<io::Result<()>> {
         match self.exchange_rest(cx, io) {
             Poll::Ready(Err(e)) => {
@@ -610,7 +610,7 @@ impl Tls {
     fn exchange_rest(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
     ) -> Poll<io::Result<()>> {
         while let Some(pending) = &mut self.pending {
             pending.write = Some(cx.waker().clone());
@@ -658,7 +658,7 @@ impl Tls {
     pub(crate) fn poll_read(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         match self.read_records(cx, io, buf) {
@@ -671,7 +671,7 @@ impl Tls {
     fn read_records(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         loop {
@@ -798,7 +798,7 @@ impl Tls {
     pub(crate) fn poll_write(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
@@ -848,7 +848,7 @@ impl Tls {
     fn poll_write_early(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
@@ -1103,7 +1103,7 @@ fn what_is_behind_a_client_hello() {
 /// that the caller does not ask: the handshake then ends with the reads and
 /// writes that follow. C: ssl_sock_io_cb(), ha_ssl_read()
 pub(crate) async fn accept<C: Into<Choice>>(
-    io: &AsyncFd<Socket>,
+    io: &Fd,
     transcript: &mut Transcript,
     reading: Reading,
     choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
@@ -1253,7 +1253,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
 /// The connection of `config`. One which cannot say hello tells the server
 /// with an alert, as OpenSSL does (`hap_tls::client::STILLBORN`).
 fn client_side(
-    io: &AsyncFd<Socket>,
+    io: &Fd,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
 ) -> Result<(ClientConnection, Option<Box<kernel::Wanted>>), HandshakeError> {
@@ -1289,7 +1289,7 @@ fn client_side(
 /// Cancelling it leaves the connection unusable, and in `transcript` what had
 /// passed.
 pub(crate) async fn connect(
-    io: &AsyncFd<Socket>,
+    io: &Fd,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
     transcript: &mut Transcript,
@@ -1309,7 +1309,7 @@ pub(crate) async fn connect(
 /// and `without` says to wait, it is made here as by [`connect`] and the
 /// answer is none; else whether early data can be sent.
 pub(crate) async fn connect_early(
-    io: &AsyncFd<Socket>,
+    io: &Fd,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
     transcript: &mut Transcript,
@@ -1346,7 +1346,7 @@ fn refusal() -> io::Error {
 
 /// Exchanges the rest of the handshake, the tickets included.
 async fn finish(
-    io: &AsyncFd<Socket>,
+    io: &Fd,
     tls: &mut Tls,
     first: Vec<u8>,
     transcript: &mut Transcript,
@@ -1649,7 +1649,7 @@ impl Layer {
     pub(crate) fn poll_read(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         self.hand_over(io.get_ref());
@@ -1678,7 +1678,7 @@ impl Layer {
     pub(crate) fn poll_write(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {

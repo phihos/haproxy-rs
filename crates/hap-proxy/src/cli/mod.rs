@@ -457,6 +457,41 @@ async fn flush<W: AsyncWrite + Unpin>(
     write_all(writer, &out, limit).await
 }
 
+/// `fd.state` of a connection a stream or a wait holds: reads wanted, room to write, and what [`fd_notes`] tells
+/// of it. `secure` is a TLS client, which has had to wait for its handshake.
+///
+/// [`fd_notes`]: hap_net::fd_notes
+pub(crate) fn fd_state(server: bool, secure: bool, fd: i32) -> u32 {
+    const ACTIVE_R: u32 = 1;
+    const READY_R: u32 = 2;
+    const ACTIVE_W: u32 = 0x10;
+    const READY_W: u32 = 0x20;
+    const POLL_IN: u32 = 0x100;
+    const POLL_OUT: u32 = 0x400;
+    const LINGER_RISK: u32 = 0x10000;
+    let notes = hap_net::fd_notes(fd);
+    let mut state = if notes.read_full {
+        READY_R
+    } else {
+        ACTIVE_R
+    };
+    state |= if notes.write_blocked {
+        ACTIVE_W
+    } else {
+        READY_W
+    };
+    if notes.polled_in || secure {
+        state |= POLL_IN;
+    }
+    if server {
+        state |= LINGER_RISK;
+        if !notes.polled_in {
+            state |= POLL_OUT;
+        }
+    }
+    state
+}
+
 /// Where the sockets of a protocol come among C's descriptors: those of its
 /// list of protocols, which has the ones of one file the last first.
 fn protocol_rank(protocol: &str) -> u8 {

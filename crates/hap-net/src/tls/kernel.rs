@@ -23,7 +23,7 @@ use nix::sys::socket::{ControlMessageOwned, MsgFlags, TlsGetRecordType, recvmsg,
 use rustls::crypto::tls13::OkmBlock;
 use rustls::{AlertDescription, ConnectionTrafficSecrets, KeyLog, SupportedCipherSuite};
 use socket2::Socket;
-use tokio::io::unix::AsyncFd;
+use crate::fd::Fd;
 
 use crate::meter;
 
@@ -635,7 +635,7 @@ impl Records {
     pub(super) fn poll_read(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         for _ in 0..CONTROLS {
@@ -665,7 +665,7 @@ impl Records {
     pub(super) fn poll_write(
         &mut self,
         cx: &mut Context<'_>,
-        io: &AsyncFd<Socket>,
+        io: &Fd,
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {

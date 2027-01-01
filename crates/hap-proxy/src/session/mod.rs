@@ -1323,7 +1323,10 @@ fn serve_request(
         // Looked at before there is a stream, which would be held twice over
         // a wait.
         let broken = front.is_broken();
-        let left = match broken {
+        // Where the head came with the first read of the connection, C has not asked its poller yet and does not
+        // see a close behind it: to look for one here would ask for nothing.
+        let unwaited = front.socket.splice.as_ref();
+        let left = match broken || unwaited.is_some_and(|socket| socket.is_unwaited()) {
             true => None,
             false => front.left_already().await,
         };

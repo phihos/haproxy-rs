@@ -5,6 +5,7 @@ mod accept;
 mod code;
 mod connect;
 mod debug;
+mod fd;
 mod inherited;
 mod listen;
 mod meter;
@@ -30,6 +31,7 @@ pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, DetachedConnecting, KeepAlive,
     PortRange, Priority, Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
+pub use fd::{FdNotes, fd_notes};
 pub use debug::{Described, LOADED_OBJECTS, close_in_place, describe, raise};
 pub use inherited::{
     Carried, Ends, InheritedFds, carried, open_descriptors, socket_ends, socket_info,
@@ -59,6 +61,6 @@ pub use tls::{
 };
 pub use transport::{
     ClientOptions, Detached, Held, HoldDropped, ResetDropped, Transport, leave_tcp_info_unasked,
-    leave_unannounced, polled_in,
+    leave_unannounced,
 };
 pub use udp::{Datagrams, Received, UnixDatagrams, segmented_bytes};

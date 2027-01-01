@@ -8,6 +8,8 @@ client on a kept connection asks every 2 ms and notes how long each answer takes
 `nbthread` (`THREADS=1,4`): connections a second, CPU per connection, and p50 and p99 of the light requests,
 alone and beside the load. The builds take turns within each round; the median of the rounds counts. The proxy
 runs on cores 0 (one thread) or 0 to 3, `wrk` on 1 and 2, the light client on 3.
+KINDS=plain,tls are those two; `keep` is HTTP/1 with KEEP requests a connection (5), `h2` and `h2keep` are HTTP/2 in
+the clear with one and KEEP requests, made by `conns.rs` (built once), and the light client stays HTTP/1.
 Give a copy of one binary under a second name as well (`twin=COPY`): what the two differ by is the noise, and only a
 difference beyond it is one. At 4 threads the rate varies by 10% and more between equal builds, the CPU by 3 to 5%.
 """
@@ -35,7 +37,11 @@ def port():
         return s.getsockname()[1]
 
 
-plain, tls = port(), port()
+plain, tls, h2 = port(), port(), port()
+KEEP = int(os.environ.get("KEEP", "5"))
+kinds = os.environ.get("KINDS", "plain,tls").split(",")
+if any(k in ("keep", "h2", "h2keep") for k in kinds):
+    subprocess.run(["rustc", "-O", "--edition", "2024", "-o", work / "conns", Path(__file__).with_name("conns.rs")], check=True)
 subprocess.run(
     f"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=x "
     f"-keyout {work}/k -out {work}/c 2>/dev/null && cat {work}/c {work}/k > {work}/c.pem",
@@ -48,7 +54,7 @@ def config(threads):
     path = work / f"{threads}.cfg"
     path.write_text(
         f"global\n  maxconn 4000\n  nbthread {threads}\ndefaults\n  mode http\n  timeout client 30s\n"
-        f"frontend f\n  bind 127.0.0.1:{plain}\n  bind 127.0.0.1:{tls} ssl crt {work}/c.pem alpn http/1.1\n"
+        f"frontend f\n  bind 127.0.0.1:{plain}\n  bind 127.0.0.1:{tls} ssl crt {work}/c.pem alpn http/1.1\n  bind 127.0.0.1:{h2} proto h2\n"
         f"  http-request return status 200 content-type text/plain string ok\n"
     )
     return str(path)
@@ -98,17 +104,21 @@ def measure(binary, kind, threads):
         rest = light(1)
         url = f"https://127.0.0.1:{tls}/" if kind == "tls" else f"http://127.0.0.1:{plain}/"
         before = cpu(proxy)
-        load = subprocess.Popen(
-            ["taskset", "-c", "1,2", "wrk", "-t2", "-c64", f"-d{SECONDS}s", "-H", "Connection: close", url],
-            stdout=subprocess.PIPE,
-            text=True,
-        )
+        command = ["wrk", "-t2", "-c64", f"-d{SECONDS}s", "-H", "Connection: close", url]
+        if kind in ("keep", "h2", "h2keep"):
+            to, proto = (plain, "h1") if kind == "keep" else (h2, "h2")
+            command = [work / "conns", str(to), proto, str(1 if kind == "h2" else KEEP), "64", str(SECONDS)]
+        load = subprocess.Popen(["taskset", "-c", "1,2", *command], stdout=subprocess.PIPE, text=True)
         time.sleep(0.3)
         beside = light(SECONDS - 0.6)
         out = load.communicate()[0]
         used = cpu(proxy) - before
-        rate = float(out.split("Requests/sec:")[1].split()[0])
-        count = int(out.split(" requests in ")[0].split()[-1])
+        if command[0] == "wrk":
+            rate = float(out.split("Requests/sec:")[1].split()[0])
+            count = int(out.split(" requests in ")[0].split()[-1])
+        else:
+            count = int(out)
+            rate = count / SECONDS
         return rate, used / count, rest[0], rest[1], beside[0], beside[1]
     finally:
         proxy.kill()
@@ -117,7 +127,6 @@ def measure(binary, kind, threads):
 
 try:
     threads = [int(t) for t in os.environ.get("THREADS", "1,4").split(",")]
-    kinds = os.environ.get("KINDS", "plain,tls").split(",")
     results = {}
     for _ in range(rounds):
         for kind in kinds:
@@ -125,9 +134,9 @@ try:
                 for name, binary in bins.items():
                     results.setdefault((kind, n, name), []).append(measure(binary, kind, n))
     print(f"load {os.getloadavg()[0]:.1f}; median of {rounds} rounds")
-    print("kind  t binary      conns/s  cpu/conn  rest p50/p99 us  beside p50/p99 us")
+    print("kind   t binary      conns/s  cpu/conn  rest p50/p99 us  beside p50/p99 us")
     for (kind, n, name), found in results.items():
         m = [statistics.median(column) for column in zip(*found)]
-        print(f"{kind:5} {n} {name:8} {m[0]:9.0f} {m[1]:7.1f}us {m[2]:6.0f} /{m[3]:6.0f}   {m[4]:6.0f} /{m[5]:6.0f}")
+        print(f"{kind:6} {n} {name:8} {m[0]:9.0f} {m[1]:7.1f}us {m[2]:6.0f} /{m[3]:6.0f}   {m[4]:6.0f} /{m[5]:6.0f}")
 finally:
     shutil.rmtree(work)
