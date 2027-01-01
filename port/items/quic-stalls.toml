@@ -1,0 +1,14 @@
+title = "HTTP/3 transfers of ours which come to a stop"
+status = "ready"
+priority = 5
+depends_on = ["quic-cost-now"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/quic_tx.c: qc_send()", "src/quic_rx.c", "src/mux_quic.c: qcc_io_cb()", "src/quic_loss.c", "src/quic_cc.c"]
+vtc = []
+details = """
+From the tables of quic-cost-now, 1 January (`performance_h3.py`): with several large transfers at once on loopback a request now and then ends by a timeout with its body cut short: 2 of ours in `up 1M` and 1 of the twin in two rows of three rounds each; and `1% loss, down 1M` with 4 threads gave 6 MB/s once where the twin gave 177.
+1. First find out whose it is. The generator's client was the reference. Take a client of ours (hap-quic's, `exchanges.py`) against our server, and another QUIC client if one can be had, with the same transfers: 100 kB to 10 MB, up and down, 1 to 50 at once, 1 and 4 threads, with and without 1% loss and reordering, until there are some thousand transfers of each kind. Every one has to end, whole.
+2. For one which stops in our server: the state of both ends at that time (windows of flow and congestion control, what is unacknowledged, which timer is armed, `show quic full`), then the cause, a test which shows it, the fix.
+3. If all of ours end, say how many were run, and what the generator's client had outstanding. Look at our side only.
+"""

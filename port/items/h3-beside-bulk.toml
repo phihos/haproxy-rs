@@ -1,0 +1,14 @@
+title = "Small HTTP/3 requests beside large downloads"
+status = "ready"
+priority = 8
+depends_on = ["quic-stalls", "bulk-turns"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/mux_quic.c: qcc_io_cb(), qcc_io_send()", "src/quic_tx.c: qc_send_mux()"]
+vtc = []
+details = """
+From the tables of quic-cost-now, 1 January (`performance_h3.py`, shipped build, C / ours / twin).
+1. Small requests beside downloads of 10 MB, each with a client of its own: p50 1.05 / 1.81 / 1.75 ms with one thread, .51 / 1.42 / .92 with four; another run .42 / .77 / .66. Look at `Task::turn`, `flush` and the burst of `receive` in quic/conn.rs: how long is one turn of a bulk connection, and how much does C send in one? What bulk-turns found for HTTP/1 and HTTP/2 may be the same.
+2. A kept small request: 83.7k instructions against 63.4k, CPU 20 to 25% above C. 24 allocations, 110 memcpy, 18 clock_gettime (C 13), 5 polls, 2 tasks spawned. Most is the stream engine's. What can go in quic/ itself: the clock, the spawned tasks.
+3. Ours sends 8 to 11 datagrams a call in bulk against 6 to 7, and 1.25 against 1.00 in handshakes: does a peer see other bursts on the wire than with C? If so, as C.
+"""
