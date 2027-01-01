@@ -126,7 +126,9 @@ Without the touch cargo takes the copied artifacts of your own sources for the o
 `--dump-instr=yes`, which `locked.py` needs: make two. `track` of `icount.py` is `track-sc` with a rate, `track3` three
 counters, `stickon` `stick on src`; `saturate.py` has more forms (`SCENARIO=track-*`). `stick_mem.py NAME=BINARY...` gives
 the memory of an entry, `stick_exact.py` the counts under four threads. A whole table of these times 3 threads and 3
-builds takes over 15 minutes, past what a background command gets by default: give it a longer `timeout`. A queue's
+builds takes over 15 minutes, past what a background command gets by default: give it a longer `timeout`.
+The base with a profile, beside your own: `git archive main | tar x -C DIR/src`, and there
+`CARGO_TARGET_DIR=DIR/target scripts/release/build.sh --out FILE`; two such builds at once take 12 minutes, as one does. A queue's
 order shows in `%sc` of the one which gave a slot: one server with `maxconn 1` which answers late, several requests,
 and `log-format "%sc %bq %sq %ST"` beside C.
 
