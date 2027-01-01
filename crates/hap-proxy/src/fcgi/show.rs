@@ -15,15 +15,15 @@ impl Carrier for RefCell<Conn> {
         let stream = match which {
             Which::Id(id) => {
                 let id = u16::try_from(id).ok()?;
-                conn.streams.get_key_value(&id)
+                conn.streams.get(id).map(|stream| (id, stream))
             }
             Which::OfFd => conn.streams.iter().next(),
         };
         Some(Shown {
             mux: Mux::Fcgi,
             fd: -1,
-            of: (0, stream.map_or(0, |(&id, _)| id.into())),
-            stream: stream.map(|(&id, stream)| line(id, stream)),
+            of: (0, stream.map_or(0, |(id, _)| id.into())),
+            stream: stream.map(|(id, stream)| line(id, stream)),
             connection: connection(&conn, std::ptr::from_ref(self).addr()),
         })
     }

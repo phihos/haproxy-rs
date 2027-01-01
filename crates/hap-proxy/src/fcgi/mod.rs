@@ -10,12 +10,12 @@ mod demux;
 mod filter;
 mod handle;
 mod show;
+mod streams;
 mod task;
 #[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,6 +35,7 @@ use crate::server::mux::{Listing, Multiplexed, Server};
 use crate::session::MuxFacts;
 use crate::trace::fcgi::{self as ft, Tracing};
 use buffer::Buffer;
+use streams::Streams;
 
 pub(crate) use filter::attach as attach_filter;
 pub use handle::{Client, Handle, Invalid, Refusal};
@@ -147,7 +148,7 @@ pub struct Conn {
     limit: u32,
     /// The highest identifier used, -1 before the first.
     max_id: i32,
-    streams: BTreeMap<u16, Stream>,
+    streams: Streams,
     /// Streams attached, with a request or not (`nb_sc`).
     attached: u32,
     /// Streams the connection has had (`stream_cnt`).
@@ -219,7 +220,7 @@ impl Conn {
             bufsize,
             phase,
             max_id: -1,
-            streams: BTreeMap::new(),
+            streams: Streams::default(),
             attached: 0,
             stream_count: 0,
             current: -1,
@@ -244,13 +245,13 @@ impl Conn {
     /// Whether the response says where its body ends.
     fn trace_framed(&self, id: u16) -> bool {
         self.streams
-            .get(&id)
+            .get(id)
             .is_some_and(|s| s.parser.flags().has(hap_http::h1::MsgFlags::XFER_LEN))
     }
 
     fn trace_chunked(&self, id: u16) -> bool {
         self.streams
-            .get(&id)
+            .get(id)
             .is_some_and(|s| s.parser.flags().has(hap_http::h1::MsgFlags::CHNK))
     }
 
@@ -261,7 +262,7 @@ impl Conn {
             (Phase::Open, Some(_)) => "RDD",
             (Phase::Closed, _) => "CLO",
         };
-        let stream = id.and_then(|id| self.streams.get(&id));
+        let stream = id.and_then(|id| self.streams.get(id));
         // C's parser stays where it was until a head is all there, and that of
         // the stream which stands for an unknown request was never started.
         let response = match stream.map(|s| s.parser.state()) {
@@ -385,7 +386,7 @@ impl Conn {
         if std::mem::replace(&mut self.aborted, true) {
             return;
         }
-        for (&id, stream) in &self.streams {
+        for (id, stream) in self.streams.iter() {
             if !stream.closed && !stream.received_end {
                 hap_http::fcgi::put_record(
                     &mut self.out,

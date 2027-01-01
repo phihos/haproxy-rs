@@ -385,7 +385,7 @@ async fn run(
             Event::Read(0) => {
                 let mut conn = link.borrow_mut();
                 conn.ended = true;
-                for (&id, stream) in &conn.streams {
+                for (id, stream) in conn.streams.iter() {
                     if !stream.closed {
                         conn.trace(&ft::SWITCHING_TO_HREM, Some(id));
                     }

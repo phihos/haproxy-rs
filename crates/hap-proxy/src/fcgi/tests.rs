@@ -42,7 +42,7 @@ fn conn(get_values: bool) -> Conn {
         status: status::REQUEST_COMPLETE,
         readable: Arc::default(),
     };
-    conn.streams.insert(1, stream);
+    conn.streams.add(1, stream);
     conn
 }
 
@@ -84,7 +84,7 @@ fn records_may_be_split_anywhere() {
         let errors = feed(&mut conn, &bytes, step);
         // A record which is waited for whole gives one line.
         assert_eq!(errors, [b"bad.news".to_vec()], "step {step}");
-        let stream = &conn.streams[&1];
+        let stream = &conn.streams.get(1).expect("stream 1");
         assert_eq!(&*stream.rx, b"A: b\r\n\r\nbody", "step {step}");
         assert!(stream.received_end && stream.closed, "step {step}");
         assert_eq!(conn.phase, Phase::Open);
@@ -119,7 +119,7 @@ fn a_stream_takes_no_more_than_a_buffer() {
     let bytes = record(kind::STDOUT, 1, &[b'x'; 40000]);
     let mut input = super::Buffer::from(bytes);
     conn.demux(&mut input, &mut Vec::new());
-    assert!(conn.streams[&1].rx.len() < BUFSIZE);
+    assert!(conn.streams.get(1).expect("stream 1").rx.len() < BUFSIZE);
     assert!(conn.held_up);
     assert!(input.len() > 40000 - BUFSIZE);
 }
@@ -129,7 +129,7 @@ fn an_end_of_request_which_cannot_be_read_ends_the_connection() {
     let mut conn = conn(false);
     conn.keep_conn = true;
     feed(&mut conn, &record(kind::END_REQUEST, 1, &[0; 2]), 64);
-    assert!(conn.streams[&1].error);
+    assert!(conn.streams.get(1).expect("stream 1").error);
     assert!(!conn.keep_conn);
 }
 
