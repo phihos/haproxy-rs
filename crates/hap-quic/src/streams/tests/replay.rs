@@ -335,6 +335,8 @@ pub fn run(bufsize: u32, case: &str) -> String {
     let mut peer = setup(bufsize, &words);
     // The recorded figures are without it: `tests/released.rs` covers it.
     peer.mux.released.off = true;
+    // Where a frame is cut is the sender's choice: `tests.rs` covers ours.
+    peer.mux.cuts_anywhere = true;
     peer.dump();
     for (name, numbers) in ops {
         let mut a = [0; 5];

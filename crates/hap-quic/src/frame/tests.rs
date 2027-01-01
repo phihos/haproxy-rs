@@ -171,3 +171,18 @@ fn cut_to_fit() {
     assert!(frame.split(100).is_none());
     assert!(Frame::Ping.fit(100).is_none());
 }
+
+#[test]
+fn a_crypto_frame_keeps_both_parts_of_a_cut_at_eight_bytes() {
+    let bytes = [7; 40];
+    for length in 0..bytes.len() {
+        let data = &bytes[..length];
+        let frame = Frame::Crypto { offset: 100, data };
+        for room in 0..=48 {
+            let Some(take) = frame.part(room, length) else {
+                continue;
+            };
+            assert!(take == length || take >= MIN_PART && length - take >= MIN_PART);
+        }
+    }
+}

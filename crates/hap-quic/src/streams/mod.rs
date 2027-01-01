@@ -343,6 +343,10 @@ pub struct Mux {
     /// Frames refused because a gap would be too small.
     gap_limit: u64,
     watch: Option<Watch>,
+    /// Frames are cut wherever the room ends, as in the recorded cases of the
+    /// tests.
+    #[cfg(test)]
+    cuts_anywhere: bool,
 }
 
 impl std::fmt::Debug for Mux {
@@ -415,6 +419,8 @@ impl Mux {
             error: None,
             gap_limit: 0,
             watch: None,
+            #[cfg(test)]
+            cuts_anywhere: false,
             now_ms: 0,
         };
         if let Some(elasticity) = mux.elasticity() {

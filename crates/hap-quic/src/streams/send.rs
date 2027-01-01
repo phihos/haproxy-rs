@@ -127,12 +127,15 @@ fn put(frame: &Frame<'_>, room: usize, out: &mut Vec<u8>) -> bool {
     false
 }
 
-/// Appends as much of a STREAM frame as fits; the bytes of data it took.
+/// Appends as much of a STREAM frame as fits; the bytes of data it took. `data`
+/// is what there is room for of the `length` bytes to be sent. With `framed`,
+/// the frame goes into a packet and a cut is one of [`Frame::part`]'s.
 fn put_stream(
     id: u64,
     offset: u64,
-    data: &[u8],
+    (data, length): (&[u8], u64),
     fin: bool,
+    framed: bool,
     room: usize,
     out: &mut Vec<u8>,
 ) -> Option<usize> {
@@ -143,7 +146,11 @@ fn put_stream(
         with_length: true,
         data,
     });
-    let (_, take) = whole.fit(room)?;
+    let take = if framed {
+        whole.part(room, usize::try_from(length).unwrap_or(usize::MAX))?
+    } else {
+        whole.fit(room)?.1
+    };
     if take < data.len() {
         if take == 0 {
             return None;
@@ -395,6 +402,15 @@ impl Mux {
         }
     }
 
+    /// Whether a cut keeps both parts at [`crate::frame::MIN_PART`] bytes.
+    fn keeps_parts(&self) -> bool {
+        #[cfg(test)]
+        if self.cuts_anywhere {
+            return false;
+        }
+        true
+    }
+
     /// Emits what fits of the planned STREAM frames.
     pub(super) fn send_data(
         &mut self,
@@ -406,6 +422,7 @@ impl Mux {
         if self.pending.is_empty() {
             self.build();
         }
+        let framed = !single && self.keeps_parts();
         for _ in 0..self.pending.len() {
             let Some(mut frame) = self.pending.pop_front() else {
                 break;
@@ -424,7 +441,7 @@ impl Mux {
                 continue;
             };
             let start = out.len();
-            let Some(take) = put_stream(id, offset, data, fin, room, out) else {
+            let Some(take) = put_stream(id, offset, (data, length), fin, framed, room, out) else {
                 self.pending.push_back(frame);
                 continue;
             };
@@ -585,6 +602,7 @@ impl Mux {
         if self.acked_already(&record) {
             return None;
         }
+        let framed = self.keeps_parts();
         match record.what {
             What::Control(frame) => {
                 if !put(&frame.frame(), room, out) {
@@ -604,7 +622,7 @@ impl Mux {
                     Some(desc) if length != 0 => desc.data(from, length, room, &mut self.joined)?,
                     _ => &[],
                 };
-                let Some(take) = put_stream(id, from, data, fin, room, out) else {
+                let Some(take) = put_stream(id, from, (data, length), fin, framed, room, out) else {
                     return Some(record);
                 };
                 let take = take as u64;

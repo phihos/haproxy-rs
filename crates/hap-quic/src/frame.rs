@@ -19,6 +19,10 @@ use crate::packet::PacketType;
 use crate::transport_params::TransportParameters;
 use crate::varint;
 
+/// The shortest part a cut of a CRYPTO or STREAM frame leaves on either side
+/// ([`Frame::part`]). Data which is short as it is, is not cut data.
+pub const MIN_PART: usize = 8;
+
 pub const PADDING: u64 = 0x00;
 pub const PING: u64 = 0x01;
 pub const ACK: u64 = 0x02;
@@ -301,6 +305,20 @@ impl<'a> Frame<'a> {
         }
         let take = payload.min(most);
         Some((header + varint::size(take as u64) + take, take))
+    }
+
+    /// How much data of a CRYPTO or STREAM frame goes into a packet with `room`
+    /// bytes left, when `length` bytes are to be sent: all of them, or a part
+    /// of them, and then the sender keeps both parts of the cut at
+    /// [`MIN_PART`] bytes or more. `None` if the packet takes nothing. The
+    /// frame may hold less than `length`, but no less than `room` bytes.
+    pub fn part(&self, room: usize, length: usize) -> Option<usize> {
+        let (_, take) = self.fit(room)?;
+        if take >= length {
+            return Some(take);
+        }
+        let take = take.min(length.saturating_sub(MIN_PART));
+        (take >= MIN_PART).then_some(take)
     }
 
     /// Cuts a CRYPTO or STREAM frame after `at` bytes of data: the frame to send

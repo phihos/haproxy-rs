@@ -769,7 +769,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 let from = usize::try_from(offset).ok()?;
                 let data = s.crypto_tx.get(from..from.checked_add(length)?)?;
                 let whole = Frame::Crypto { offset, data };
-                let Some((_, take)) = whole.fit(payload.left()) else {
+                let Some(take) = whole.part(payload.left(), length) else {
                     return Some(frame);
                 };
                 if take < length {

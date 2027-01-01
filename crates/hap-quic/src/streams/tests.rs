@@ -191,6 +191,75 @@ fn the_part_which_a_split_sends_counts_no_loss() {
     assert!(!client.lost(rest.remove(0)));
 }
 
+/// The data and the FINs of the STREAM frames of `bytes`, put together. A
+/// frame which is not all of `length` bytes is a part of a cut.
+fn parts_of(bytes: &[u8], length: usize, got: &mut [Option<u8>], fins: &mut Vec<u64>) {
+    for frame in frames(bytes) {
+        let Frame::Stream(s) = frame else {
+            panic!("another frame");
+        };
+        let (from, count) = (s.offset as usize, s.data.len());
+        assert!(
+            count == length || count >= crate::frame::MIN_PART,
+            "{count} of {length} at {from}"
+        );
+        for (at, &byte) in s.data.iter().enumerate() {
+            assert!(got[from + at].replace(byte).is_none_or(|b| b == byte));
+        }
+        if s.fin {
+            fins.push(s.offset + count as u64);
+        }
+    }
+}
+
+#[test]
+fn a_cut_keeps_both_parts_at_eight_bytes() {
+    let limits = parameters(100_000, 10_000, 4);
+    for length in [1, 7, 8, 9, 15, 16, 17, 23, 30, 100, 300] {
+        let body: Vec<u8> = (0..length).map(|i| (i * 7) as u8).collect();
+        for room in 0..=40 {
+            let mut client = mux(Side::Client, &limits, &limits, settings());
+            let id = client.open(true).expect("a stream");
+            assert_eq!(client.write(id, &body, true), length);
+            // First sending, then all of it lost and sent again, each with
+            // `room` and, for what that does not take, with a whole packet.
+            let mut records = Vec::new();
+            for lost in [false, true] {
+                let mut got = vec![None; length];
+                let mut fins = Vec::new();
+                if lost {
+                    for record in std::mem::take(&mut records) {
+                        client.lost(record);
+                    }
+                }
+                for size in [room, 1200] {
+                    for turn in 0.. {
+                        assert!(turn <= length + 1, "no end: {length} in {size}");
+                        let mut bytes = Vec::new();
+                        if lost {
+                            client.fill_lost(size, &mut bytes, &mut records);
+                        } else {
+                            client.fill(size, &mut bytes, &mut records);
+                        }
+                        assert!(bytes.len() <= size);
+                        if bytes.is_empty() {
+                            break;
+                        }
+                        parts_of(&bytes, length, &mut got, &mut fins);
+                    }
+                    // A packet with real room makes progress.
+                    if size >= 24 {
+                        assert_eq!(got.iter().flatten().count(), length, "{length} in {size}");
+                    }
+                }
+                let got: Vec<u8> = got.into_iter().flatten().collect();
+                assert_eq!(got, body, "{length} in {room}, lost {lost}");
+                assert_eq!(fins, [length as u64], "{length} in {room}, lost {lost}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_critical_stream_closes_the_connection() {
     let limits = parameters(100_000, 10_000, 4);
