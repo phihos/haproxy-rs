@@ -13,6 +13,7 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
 python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py CASES.py name-part
 python3 -B .claude/skills/compare-http-exchanges/scripts/random_rules.py 1   # waits, sizes, rewrites
 python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 30 1   # which server, every algorithm
+python3 -B .claude/skills/compare-http-exchanges/scripts/server_states.py R O 1 60  # state changes: who gets it, show stat
 python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 python3 -B .claude/skills/compare-http-exchanges/scripts/timeouts.py -v    # what starts a timeout anew
@@ -42,6 +43,14 @@ started from in one call: what differs in both is not yours. Builds which are bo
 
 `pieces_quic_httpclient.py` does the same for answers from a QUIC server and to the internal HTTP client (Lua's
 `core.httpclient`), with a silent server, pauses over and under `timeout server`, and an early close.
+
+## Server states
+
+`server_states.py REF OURS FIRST SECONDS [http|tcp|log]` draws backends of every algorithm and commands (health, maint,
+drain, weight 0, `add server`, some with checks or agents) and reads after each who gets four requests or messages and
+what `show stat` says; `SEED reduce` gives the shortest commands which still differ, `SEED show` every step. One process
+per sequence and nothing waits without a check, so some hundred a minute. What C counts for a backend (`tot_weight`,
+weights under `sticky`) depends on which transitions recompute a server's weight, which only such sequences show.
 
 ## Options that change headers
 
