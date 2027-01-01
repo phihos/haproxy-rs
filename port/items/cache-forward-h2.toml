@@ -1,5 +1,5 @@
 title = "Cache hits past the stream over HTTP/2, and one byte in the log"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["cache-forward", "burst-cost"]
 touches = ["crates/hap-cache/", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/service.rs", "crates/hap-proxy/src/filters/cache.rs"]
