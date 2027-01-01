@@ -622,7 +622,8 @@ impl Mux {
                     Some(desc) if length != 0 => desc.data(from, length, room, &mut self.joined)?,
                     _ => &[],
                 };
-                let Some(take) = put_stream(id, from, (data, length), fin, framed, room, out) else {
+                let Some(take) = put_stream(id, from, (data, length), fin, framed, room, out)
+                else {
                     return Some(record);
                 };
                 let take = take as u64;
