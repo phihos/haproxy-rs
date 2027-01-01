@@ -5,6 +5,7 @@
 //! are.
 //! C: mux_fcgi.c, fcgi-app.c
 
+mod buffer;
 mod demux;
 mod filter;
 mod handle;
@@ -33,6 +34,7 @@ use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
 use crate::session::MuxFacts;
 use crate::trace::fcgi::{self as ft, Tracing};
+use buffer::Buffer;
 
 pub(crate) use filter::attach as attach_filter;
 pub use handle::{Client, Handle, Invalid, Refusal};
@@ -109,7 +111,7 @@ enum Phase {
 /// One request on the connection.
 struct Stream {
     /// What the application wrote and the stream has not taken yet.
-    rx: Vec<u8>,
+    rx: Buffer,
     /// Bytes the parser has taken since `rx` was last empty, which C's buffer
     /// keeps in front of the rest (`show errors`).
     taken: usize,

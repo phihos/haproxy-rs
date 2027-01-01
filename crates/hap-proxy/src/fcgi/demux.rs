@@ -7,7 +7,7 @@ use hap_http::fcgi::{HEADER, Header, decode_param, end_request_status, kind};
 
 use hap_core::number::str2ui_unchecked;
 
-use super::{Conn, Phase};
+use super::{Buffer, Conn, Phase};
 use crate::trace::fcgi as ft;
 
 /// The record being read, whose header has been taken.
@@ -30,13 +30,13 @@ fn line(bytes: &[u8]) -> Vec<u8> {
 impl Conn {
     /// Takes `len` bytes of the padding and content left of `record`, which
     /// is forgotten with its last one.
-    fn skip(&mut self, mut record: Record, input: &mut Vec<u8>) -> bool {
+    fn skip(&mut self, mut record: Record, input: &mut Buffer) -> bool {
         let content = record.content.min(input.len());
         record.content -= content;
-        input.drain(..content);
+        input.consume(content);
         let padding = record.padding.min(input.len());
         record.padding -= padding;
-        input.drain(..padding);
+        input.consume(padding);
         let done = record.content == 0 && record.padding == 0;
         self.record = (!done).then_some(record);
         done
@@ -44,7 +44,7 @@ impl Conn {
 
     /// Drops a record which is of no use: once it is all there, or the buffer
     /// is full of it, what there is of it goes (`ignore_record`).
-    fn ignore(&mut self, record: Record, input: &mut Vec<u8>) -> bool {
+    fn ignore(&mut self, record: Record, input: &mut Buffer) -> bool {
         if input.len() < record.content + record.padding && input.len() < self.bufsize {
             return false;
         }
@@ -60,7 +60,7 @@ impl Conn {
 
     /// Goes through `input` as far as it can. What the application wrote to
     /// STDERR is added to `errors`.
-    pub(super) fn demux(&mut self, input: &mut Vec<u8>, errors: &mut Vec<Vec<u8>>) {
+    pub(super) fn demux(&mut self, input: &mut Buffer, errors: &mut Vec<Vec<u8>>) {
         self.held_up = false;
         if self.phase == Phase::Closed && !input.is_empty() {
             self.trace(&ft::END_OF_CONNECTION_REPORTED, None);
@@ -81,7 +81,7 @@ impl Conn {
                     let Some(header) = Header::decode(input) else {
                         break;
                     };
-                    input.drain(..HEADER);
+                    input.consume(HEADER);
                     let record = Record {
                         header,
                         content: usize::from(header.len),
@@ -112,7 +112,7 @@ impl Conn {
     }
 
     /// One record; false if it cannot be gone on with.
-    fn handle(&mut self, record: Record, input: &mut Vec<u8>, errors: &mut Vec<Vec<u8>>) -> bool {
+    fn handle(&mut self, record: Record, input: &mut Buffer, errors: &mut Vec<Vec<u8>>) -> bool {
         let Header { id, kind, .. } = record.header;
         let management = matches!(kind, kind::GET_VALUES_RESULT | kind::UNKNOWN_TYPE);
         if id == 0 && !management {
@@ -169,7 +169,7 @@ impl Conn {
                     }
                     self.trace(&ft::STDERR_RECORD_RCVD, Some(id));
                     errors.push(line(&input[..taken]));
-                    input.drain(..taken);
+                    input.consume(taken);
                     let record = Record {
                         content: record.content - taken,
                         ..record
@@ -240,7 +240,7 @@ impl Conn {
         }
     }
 
-    fn stdout(&mut self, record: Record, input: &mut Vec<u8>, whole: bool) -> bool {
+    fn stdout(&mut self, record: Record, input: &mut Buffer, whole: bool) -> bool {
         let id = record.header.id;
         let capacity = self.bufsize.saturating_sub(BUFFER_OVERHEAD);
         let Some(stream) = self.streams.get_mut(&record.header.id) else {
@@ -280,20 +280,13 @@ impl Conn {
             stream.taken = 0;
             // The room of a buffer read into before: it never takes more.
             if stream.rx.capacity() == 0 {
-                stream.rx = spare::take(spare::Use::Read);
+                stream.rx.lend(spare::take(spare::Use::Read));
                 stream.rx.reserve(self.bufsize);
             }
         }
-        // Where the stream has nothing and much is its own, the buffers change places
+        // Where most of what was read is the stream's, the buffers change places
         // and what is not goes back, which is less to copy.
-        if stream.rx.is_empty() && taken > self.bufsize / 2 {
-            std::mem::swap(&mut stream.rx, input);
-            input.extend_from_slice(&stream.rx[taken..]);
-            stream.rx.truncate(taken);
-        } else {
-            stream.rx.extend_from_slice(&input[..taken]);
-            input.drain(..taken);
-        }
+        stream.rx.take_from(input, taken);
         stream.news = true;
         stream.readable.notify_one();
         let record = Record {

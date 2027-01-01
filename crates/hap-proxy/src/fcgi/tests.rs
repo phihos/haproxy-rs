@@ -31,7 +31,7 @@ fn conn(get_values: bool) -> Conn {
     let mut conn = Conn::new(app, BUFSIZE, -1, Listing::new(place, None));
     let stream = Stream {
         taken: 0,
-        rx: Vec::new(),
+        rx: Default::default(),
         news: false,
         refill: false,
         parser: Parser::fcgi_response(Options::default(), Method::Get, true),
@@ -58,10 +58,10 @@ fn end(id: u16) -> Vec<u8> {
 
 /// Gives `bytes` to the demultiplexer, `step` at a time.
 fn feed(conn: &mut Conn, bytes: &[u8], step: usize) -> Vec<Vec<u8>> {
-    let mut input = Vec::new();
+    let mut input = super::Buffer::default();
     let mut errors = Vec::new();
     for part in bytes.chunks(step) {
-        input.extend_from_slice(part);
+        input.append(part);
         conn.demux(&mut input, &mut errors);
     }
     errors
@@ -85,7 +85,7 @@ fn records_may_be_split_anywhere() {
         // A record which is waited for whole gives one line.
         assert_eq!(errors, [b"bad.news".to_vec()], "step {step}");
         let stream = &conn.streams[&1];
-        assert_eq!(stream.rx, b"A: b\r\n\r\nbody", "step {step}");
+        assert_eq!(&*stream.rx, b"A: b\r\n\r\nbody", "step {step}");
         assert!(stream.received_end && stream.closed, "step {step}");
         assert_eq!(conn.phase, Phase::Open);
     }
@@ -117,7 +117,7 @@ fn the_answer_to_get_values_comes_first() {
 fn a_stream_takes_no_more_than_a_buffer() {
     let mut conn = conn(false);
     let bytes = record(kind::STDOUT, 1, &[b'x'; 40000]);
-    let mut input = bytes;
+    let mut input = super::Buffer::from(bytes);
     conn.demux(&mut input, &mut Vec::new());
     assert!(conn.streams[&1].rx.len() < BUFSIZE);
     assert!(conn.held_up);
@@ -156,4 +156,42 @@ fn the_date_of_a_response() {
         b"Sun, 06 Nov 1994 08:49:37 GMT"
     );
     assert_eq!(&super::filter::date(0), b"Thu, 01 Jan 1970 00:00:00 GMT");
+}
+
+/// What the buffers hold is what two vectors would, whatever is read, moved
+/// and taken.
+#[test]
+fn buffers_keep_their_bytes() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut below = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        usize::try_from(seed % (n as u64 + 1)).expect("small")
+    };
+    let (mut input, mut rx) = (super::Buffer::default(), super::Buffer::default());
+    let (mut model_in, mut model_rx) = (Vec::new(), Vec::new());
+    let mut next = 0u8;
+    for _ in 0..20_000 {
+        let room = 64usize.saturating_sub(input.len());
+        let part: Vec<u8> = (0..below(room))
+            .map(|_| {
+                next = next.wrapping_add(1);
+                next
+            })
+            .collect();
+        input.fill(room).extend_from_slice(&part);
+        model_in.extend_from_slice(&part);
+        let header = below(input.len().min(8));
+        input.consume(header);
+        model_in.drain(..header);
+        let count = below(input.len());
+        rx.take_from(&mut input, count);
+        model_rx.extend(model_in.drain(..count));
+        assert_eq!(&*input, &model_in[..]);
+        assert_eq!(&*rx, &model_rx[..]);
+        let taken = below(rx.len());
+        rx.consume(taken);
+        model_rx.drain(..taken);
+    }
 }

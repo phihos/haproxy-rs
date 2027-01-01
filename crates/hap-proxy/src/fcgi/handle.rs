@@ -20,7 +20,7 @@ use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
 
-use super::{Conn, Link, Phase, Stream};
+use super::{Buffer, Conn, Link, Phase, Stream};
 use crate::cli::errors::BUFFER_OVERHEAD;
 use crate::h1::{BUFFER_HEADER, spare};
 use crate::h2::backend::Taken;
@@ -370,7 +370,7 @@ impl Handle {
         let options = options(&self.server, conn);
         let stream = Stream {
             taken: 0,
-            rx: Vec::new(),
+            rx: Buffer::default(),
             news: false,
             refill: false,
             parser: Parser::fcgi_response(options, method, version_11),
@@ -556,7 +556,7 @@ impl Handle {
                     let (waits, flags) = stream.show_flags(bufsize);
                     *self.invalid.borrow_mut() = Some(Box::new(Invalid {
                         error,
-                        data: stream.rx.clone(),
+                        data: stream.rx.to_vec(),
                         head: BUFFER_HEADER + stream.taken,
                         connection: connection | waits,
                         stream: flags,
@@ -564,10 +564,10 @@ impl Handle {
                     return Taken::Invalid;
                 }
             };
-            stream.rx.drain(..parsed.consumed);
+            stream.rx.consume(parsed.consumed);
             stream.taken += parsed.consumed;
             if stream.rx.is_empty() {
-                spare::give(spare::Use::Read, std::mem::take(&mut stream.rx));
+                spare::give(spare::Use::Read, stream.rx.take_empty());
             }
             let stuck = parsed.consumed == 0 && !parsed.congested;
             stream.news = !stuck && !stream.rx.is_empty();
@@ -790,7 +790,8 @@ impl Drop for Handle {
             }
             self.ties.left.set(conn.seen(id));
             if let Some(mut stream) = conn.streams.remove(&id) {
-                spare::give(spare::Use::Read, std::mem::take(&mut stream.rx));
+                stream.rx.consume(stream.rx.len());
+                spare::give(spare::Use::Read, stream.rx.take_empty());
                 if stream.status == status::CANT_MPX_CONN {
                     conn.mpxs = false;
                     conn.limit = 1;

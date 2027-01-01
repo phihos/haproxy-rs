@@ -1,8 +1,12 @@
 //! A FastCGI application fast enough to measure a proxy against, std only:
-//!     rustc -O fcgi_app.rs -o app && ./app PORT=BYTES [PORT=BYTES...]
+//!     rustc -O fcgi_app.rs -o app && ./app [h1:]PORT=BYTES...
 //! Answers each request with BYTES of body and `Content-Length`, one thread a
 //! connection, and closes the connection if the request did not ask to keep it.
-use std::io::{BufReader, Read, Write};
+//! `PORT=BYTES/RECORD` splits the body into records of RECORD bytes, 32768
+//! otherwise (PHP-FPM sends some 8000).
+//! On a `h1:` port it is an HTTP/1 server which does the same, to show what of a
+//! proxy's cost is FastCGI's own.
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
@@ -14,7 +18,7 @@ fn record(out: &mut Vec<u8>, kind: u8, id: u16, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
-fn serve(stream: TcpStream, size: usize) -> std::io::Result<()> {
+fn serve(stream: TcpStream, size: usize, record_size: usize) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
     let mut input = BufReader::with_capacity(1 << 16, stream.try_clone()?);
     let mut output = stream;
@@ -32,7 +36,7 @@ fn serve(stream: TcpStream, size: usize) -> std::io::Result<()> {
             9 => record(&mut answer, 10, 0, b"\x0f\x01FCGI_MPXS_CONNS0"),
             1 => keep = content[2] & 1 != 0,
             5 if len == 0 => {
-                for part in body.chunks(32768) {
+                for part in body.chunks(record_size) {
                     record(&mut answer, 6, id, part);
                 }
                 record(&mut answer, 6, id, b"");
@@ -47,15 +51,49 @@ fn serve(stream: TcpStream, size: usize) -> std::io::Result<()> {
     }
 }
 
+fn serve_h1(stream: TcpStream, size: usize) -> std::io::Result<()> {
+    stream.set_nodelay(true)?;
+    let mut input = BufReader::with_capacity(1 << 16, stream.try_clone()?);
+    let mut output = stream;
+    let mut answer = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {size}\r\n\r\n").into_bytes();
+    answer.resize(answer.len() + size, b'x');
+    let (mut line, mut content) = (String::new(), vec![0u8; 1 << 16]);
+    loop {
+        let mut left = 0usize;
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            if line == "\r\n" {
+                break;
+            }
+            match line.split_once(':') {
+                Some((name, value)) if name.eq_ignore_ascii_case("content-length") => left = value.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        while left > 0 {
+            let part = left.min(content.len());
+            input.read_exact(&mut content[..part])?;
+            left -= part;
+        }
+        output.write_all(&answer)?;
+    }
+}
+
 fn main() {
     let mut listeners = Vec::new();
     for arg in std::env::args().skip(1) {
         let (port, size) = arg.split_once('=').expect("PORT=BYTES");
+        let (port, h1) = port.strip_prefix("h1:").map_or((port, false), |p| (p, true));
         let listener = TcpListener::bind(("127.0.0.1", port.parse::<u16>().expect("port"))).expect("bind");
+        let (size, record_size) = size.split_once('/').unwrap_or((size, "32768"));
         let size: usize = size.parse().expect("size");
+        let record_size: usize = record_size.parse().expect("record size");
         listeners.push(thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let _ = thread::Builder::new().stack_size(1 << 16).spawn(move || serve(stream, size));
+                let _ = thread::Builder::new().stack_size(1 << 16).spawn(move || if h1 { serve_h1(stream, size) } else { serve(stream, size, record_size) });
             }
         }));
     }

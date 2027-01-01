@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_local;
 use tokio::time::Instant;
 
-use super::{Conn, Link, connection};
+use super::{Buffer, Conn, Link, connection};
 use crate::h1::reader::read_lent;
 use crate::h1::spare;
 use crate::runtime::{Shared, discard_arrived};
@@ -29,7 +29,7 @@ const LOG_ERR: u8 = 3;
 pub struct Parked {
     transport: Moving,
     conn: Box<Conn>,
-    input: Vec<u8>,
+    input: Buffer,
     output: Vec<u8>,
 }
 
@@ -86,7 +86,7 @@ impl Pending {
         if let Some(connecting) = connecting {
             connecting.notify_waiters();
         }
-        launch(&server, &link, transport, Vec::new(), Vec::new());
+        launch(&server, &link, transport, Buffer::default(), Vec::new());
         Some(server)
     }
 }
@@ -125,7 +125,13 @@ pub fn start_check(
             .max_reuse
     });
     let conn = connection(shared, place, lease, max_reuse)?;
-    Some(spawn(shared, transport, conn, Vec::new(), Vec::new()))
+    Some(spawn(
+        shared,
+        transport,
+        conn,
+        Buffer::default(),
+        Vec::new(),
+    ))
 }
 
 /// What the task is to listen for while the connection waits.
@@ -181,7 +187,7 @@ fn forget(server: &Server, link: &Link, parked: &mut Option<Waiting>) {
 }
 
 /// Gives a waiting connection to the stream which asked for it.
-fn give(link: &Link, transport: Moving, input: Vec<u8>, output: Vec<u8>, claim: Claim) {
+fn give(link: &Link, transport: Moving, input: Buffer, output: Vec<u8>, claim: Claim) {
     let (app, bufsize) = {
         let conn = link.borrow();
         (conn.app.clone(), conn.bufsize)
@@ -227,7 +233,7 @@ fn launch(
     server: &Rc<Server>,
     link: &Link,
     mut transport: Transport,
-    input: Vec<u8>,
+    input: Buffer,
     output: Vec<u8>,
 ) {
     // Unsent data is not waited for with more.
@@ -239,7 +245,7 @@ fn spawn(
     shared: &Arc<Shared>,
     transport: Transport,
     conn: Conn,
-    input: Vec<u8>,
+    input: Buffer,
     output: Vec<u8>,
 ) -> Rc<Server> {
     let link: Link = Rc::new(RefCell::new(conn));
@@ -260,7 +266,7 @@ async fn run(
     server: Rc<Server>,
     link: Link,
     transport: Transport,
-    mut input: Vec<u8>,
+    mut input: Buffer,
     mut output: Vec<u8>,
 ) {
     let shared = server.shared().clone();
@@ -294,7 +300,7 @@ async fn run(
                 let room = link.borrow().read_room(input.len());
                 tokio::select! {
                     biased;
-                    read = read_lent(&mut reader, &mut input, room, bufsize) => {
+                    read = read_lent(&mut reader, input.fill(room), room, bufsize) => {
                         active |= read.is_ok_and(|n| n > 0);
                     }
                     () = std::future::ready(()) => {}
@@ -361,7 +367,7 @@ async fn run(
             wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
             () = wake.notified() => Event::Woken,
             // As in C the connection has a buffer only while there is something in it.
-            read = read_lent(&mut reader, &mut input, room, bufsize), if reading => {
+            read = read_lent(&mut reader, input.fill(room), room, bufsize), if reading => {
                 Event::Read(read.unwrap_or(0))
             }
             () = async {
