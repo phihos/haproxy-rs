@@ -510,7 +510,9 @@ impl Chain {
     /// The place of the filter which `direction` passes `number`th. Who goes through them this way copies
     /// no list; nothing changes the order while a filter runs.
     fn nth(&self, direction: Direction, number: usize) -> Option<usize> {
-        self.state.borrow().order[side(direction)].get(number).copied()
+        self.state.borrow().order[side(direction)]
+            .get(number)
+            .copied()
     }
 
     /// The filters in the order of `direction`, none of them borrowed.
