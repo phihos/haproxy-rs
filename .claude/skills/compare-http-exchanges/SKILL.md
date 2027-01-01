@@ -166,6 +166,12 @@ calls in order (counts of `perfcount.sh` hide which is extra; `grep -v SIG` woul
 that showed an `epoll_ctl` pair and a turn of the poller which C does not make. Who makes the poller ask: `gdb -batch`
 with `catch syscall epoll_ctl`, `bt 30` on a debug build.
 
+`newconn.py` says how many connections failed (`conns.rs` prints done and failed). Instructions of a whole connection:
+`icount.py BINARY retclose|retfive|h2new ir 2000` (`KEEP=n`); `retfive` less `retclose` is four kept requests. Compare
+the shipped build: a plain one has a third more. A buffer zeroed for a connection shows as `calloc` and `memset`, not as
+a function of ours (4 kB were a seventh of an HTTP/2 connection); which allocations are large, which callgrind does not
+say: `gdb -p PID -batch` with `break malloc if $rdi > 1032`, `bt 8`, then `continue`, on a debug build.
+
 ## Timers
 
 Every timer comes from `runtime::timer`, never from `tokio::time` (a unit test sees to it). C rings at the millisecond
