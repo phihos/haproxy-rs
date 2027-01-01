@@ -2,61 +2,25 @@
 //! head reaches the server whole, whatever filters the proxy has.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Stdio;
 
-struct Proxy(Child);
-
-impl Drop for Proxy {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn free_port() -> u16 {
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap().port()
-}
-
-fn connect(port: u16) -> TcpStream {
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => {
-                let limit = Some(Duration::from_secs(20));
-                stream.set_read_timeout(limit).unwrap();
-                return stream;
-            }
-            Err(error) => assert!(Instant::now() < end, "{error}"),
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
+use common::{Files, accept, connect, front, server, start};
 
 /// Uploads `body` through a proxy with `filter` and returns what the server got of it.
 fn upload(filter: &str, body: &[u8]) -> Vec<u8> {
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let to = server.local_addr().unwrap().port();
-    let port = free_port();
-    let name = format!("haproxy-upload-{}-{port}.cfg", std::process::id());
-    let config = std::env::temp_dir().join(name);
+    let (server, to) = server();
+    let front = front();
     let text = format!(
         "defaults\n mode http\n timeout client 20s\n timeout server 20s\n timeout connect 20s\n\
-         listen l\n bind 127.0.0.1:{port}\n {filter}\n server s 127.0.0.1:{to}\n"
+         listen l\n bind {front}\n {filter}\n server s 127.0.0.1:{to}\n"
     );
-    std::fs::write(&config, text).unwrap();
-    let proxy = Command::new(env!("CARGO_BIN_EXE_haproxy"))
-        .args(["-db", "-f"])
-        .arg(&config)
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let _proxy = Proxy(proxy);
-    let mut client = connect(port);
+    let mut files = Files::new();
+    let config = files.write("upload.cfg", front, &text);
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
     let mut request = format!(
         "POST / HTTP/1.1\r\nhost: h\r\ncontent-length: {}\r\n\r\n",
         body.len()
@@ -64,9 +28,7 @@ fn upload(filter: &str, body: &[u8]) -> Vec<u8> {
     .into_bytes();
     request.extend_from_slice(body);
     client.write_all(&request).unwrap();
-    let (mut peer, _) = server.accept().unwrap();
-    let limit = Some(Duration::from_secs(2));
-    peer.set_read_timeout(limit).unwrap();
+    let mut peer = accept(&server);
     let mut got = Vec::new();
     let mut part = [0; 4096];
     loop {
@@ -79,7 +41,6 @@ fn upload(filter: &str, body: &[u8]) -> Vec<u8> {
             _ => break,
         }
     }
-    let _ = std::fs::remove_file(&config);
     let head = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     got.split_off(head + 4)
 }

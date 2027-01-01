@@ -3,58 +3,27 @@
 //! a request behind it is answered.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-struct Proxy(Child);
-
-impl Drop for Proxy {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+use common::{Files, connect, front, start};
 
 #[test]
 fn the_rest_of_a_request_is_read_after_the_stream_has_timed_out() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let config = std::env::temp_dir().join(format!(
-        "haproxy-service-rest-{}-{port}.cfg",
-        std::process::id()
-    ));
+    let front = front();
     let text = format!(
         "defaults\n mode http\n timeout client 30s\n timeout server 30s\n timeout connect 30s\n\
-         listen l\n bind 127.0.0.1:{port}\n http-request set-timeout client 100ms\n \
+         listen l\n bind {front}\n http-request set-timeout client 100ms\n \
          stats enable\n stats uri /u\n"
     );
-    std::fs::write(&config, text).unwrap();
-    let proxy = Command::new(env!("CARGO_BIN_EXE_haproxy"))
-        .args(["-db", "-f"])
-        .arg(&config)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let _proxy = Proxy(proxy);
-    let end = Instant::now() + Duration::from_secs(20);
-    let mut client = loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => break stream,
-            Err(error) => assert!(Instant::now() < end, "{error}"),
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    std::fs::remove_file(&config).unwrap();
-    client
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    let mut files = Files::new();
+    let config = files.write("service-rest.cfg", front, &text);
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
     client
         .write_all(b"POST /u HTTP/1.1\r\nhost: h\r\ncontent-length: 8\r\n\r\nac")
         .unwrap();
