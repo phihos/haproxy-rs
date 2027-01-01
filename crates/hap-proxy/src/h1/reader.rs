@@ -2,6 +2,7 @@
 //! is full, so a slow peer holds the other back.
 
 use crate::h1::{Glitched, spare};
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::{Pin, pin};
@@ -24,6 +25,31 @@ const READ_OVERHEAD: usize = BUFFER_HEADER + 16;
 
 /// How many buffers a connection reads before the others get their turn.
 const TURN_READS: usize = 4;
+/// For how long after an exchange of at most [`LIGHT_BYTES`] the turns of the
+/// thread stay short.
+const LIGHT_MEMORY: Duration = Duration::from_secs(1);
+const LIGHT_BYTES: u64 = 64 << 10;
+
+thread_local! {
+    /// When the thread last finished a small exchange.
+    static LIGHT: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Notes an exchange which has passed `bytes` of bodies through the thread.
+/// Where small ones are among the work, long turns of the large ones are what
+/// they wait for; large ones alone are cheaper with long turns.
+pub(crate) fn exchange_passed(bytes: u64) {
+    if bytes <= LIGHT_BYTES {
+        LIGHT.set(Some(crate::clock::now()));
+    }
+}
+
+fn small_ones_wait() -> bool {
+    crate::watchdog::among_others()
+        && LIGHT
+            .get()
+            .is_some_and(|at| crate::clock::now().saturating_duration_since(at) < LIGHT_MEMORY)
+}
 
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,8 +187,8 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Cancelling it loses nothing.
     ///
     /// C reads once for each wakeup of a connection (`h1_io_cb`). Here, after
-    /// [`TURN_READS`] buffers' worth of reads which filled most of their room,
-    /// the other tasks of the thread get their turn before the next one.
+    /// some reads which filled most of their room ([`Reader::owes_turn`]), the
+    /// other tasks of the thread get their turn before the next one.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
         // Asked until it has been waited out: where another event cancels the
         // wait, this side still owes it.
@@ -193,7 +219,18 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// Whether the others are to have their turn before more is read: who can
     /// do without the bytes for now does not take them with `fill_now`.
+    ///
+    /// C reads one buffer for each busy connection between two looks for
+    /// events. A small exchange waits that often behind all of them, so beside
+    /// such ones a turn is two reads here; each turn has its price, and without
+    /// them it is [`TURN_READS`].
     pub fn owes_turn(&self) -> bool {
+        self.spent() || self.held > self.capacity && small_ones_wait()
+    }
+
+    /// Whether this turn has had its [`TURN_READS`] buffers: also what only
+    /// fills up a buffer behind a read stops there.
+    pub fn spent(&self) -> bool {
         self.held >= self.capacity.saturating_mul(TURN_READS)
     }
 
@@ -220,6 +257,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             let ready = Pin::new(&mut self.io).poll_read(context, &mut none);
             if ready.is_pending() {
                 self.peeks = true;
+                self.held = 0;
             }
             return ready.map(|ready| match ready {
                 Ok(()) => Ok(0),
@@ -240,14 +278,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             return Poll::Pending;
         }
         let rest = self.buffer.len();
-        let read = ready!(poll_read_lent(
+        let read = poll_read_lent(
             context,
             &mut self.io,
             &mut self.buffer,
             room,
-            self.capacity
-        ));
-        Poll::Ready(self.note_read(read, rest, room))
+            self.capacity,
+        );
+        match read {
+            Poll::Ready(read) => Poll::Ready(self.note_read(read, rest, room)),
+            Poll::Pending => self.waits(),
+        }
     }
 
     /// Reads once, at most `room` bytes of what is there, behind what `out` holds instead of into
@@ -262,8 +303,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             return Poll::Ready(Err(ReadError::Failed));
         }
         let mut limited = (&mut self.io).take(room as u64);
-        let read = ready!(pin!(limited.read_buf(out)).poll(context));
-        Poll::Ready(self.note_read(read, 0, room))
+        let read = pin!(limited.read_buf(out)).poll(context);
+        match read {
+            Poll::Ready(read) => Poll::Ready(self.note_read(read, 0, room)),
+            Poll::Pending => self.waits(),
+        }
+    }
+
+    /// Nothing is there: the turn ends with the wait.
+    fn waits<T>(&mut self) -> Poll<T> {
+        self.held = 0;
+        Poll::Pending
     }
 
     /// Notes what a read of at most `room` bytes has brought, `rest` having waited.
@@ -479,6 +529,19 @@ mod tests {
         assert!(reads >= TURN_READS);
         // A wait which was cancelled is still owed.
         assert!(pin!(reader.fill()).poll(&mut context).is_pending());
+    }
+
+    #[test]
+    fn a_wait_ends_the_turn() {
+        let (near, mut far) = tokio::io::duplex(100_000);
+        let mut reader = Reader::new(near, 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(pin!(far.write_all(&[b'a'; 2000])).poll(&mut context).is_ready());
+        while pin!(reader.fill_now()).poll(&mut context).is_ready() {
+            assert!(reader.held != 0 || reader.buffer.len() < 500);
+            reader.consume(reader.buffer.len());
+        }
+        assert_eq!(reader.held, 0);
     }
 
     #[test]

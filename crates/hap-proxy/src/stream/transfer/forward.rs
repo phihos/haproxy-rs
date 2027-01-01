@@ -289,6 +289,7 @@ pub(super) fn forward<C: Client>(
             both_directions(cell, &progress, contstats, request, response).await
         };
         drop(uploaded);
+        crate::h1::exchange_passed(stream.record.bytes_in + stream.record.bytes_out);
         // A head which waits for the connection is the wait for the response
         // which has timed out (`CF_READ_TIMEOUT` in `http_wait_for_response()`).
         if response_result.is_none() && progress.head_unsent.get() {

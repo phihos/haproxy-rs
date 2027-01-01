@@ -215,7 +215,7 @@ impl Source<'_> {
             return true;
         };
         let rest = reader.buffer.len();
-        if rest == 0 || rest >= room || reader.owes_turn() {
+        if rest == 0 || rest >= room || reader.spent() {
             return true;
         }
         reader.read_at_most(room - rest);
@@ -245,7 +245,7 @@ impl Source<'_> {
         if rest == 0 || rest >= room {
             return true;
         }
-        if reader.owes_turn() {
+        if reader.spent() {
             tokio::task::yield_now().await;
             reader.turn_had();
         }

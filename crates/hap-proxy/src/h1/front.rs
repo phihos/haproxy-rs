@@ -534,7 +534,7 @@ impl Request for H1Request<'_> {
             && (!self.empties || self.room.is_some())
             && !self.parser.is_done()
             && !self.reader.buffer.is_empty()
-            && !self.reader.owes_turn()
+            && !self.reader.spent()
             && self.room.is_none_or(|room| self.reader.buffer.len() < room)
         {
             // A read for the other side's multiplexer takes all that has arrived: the poller is

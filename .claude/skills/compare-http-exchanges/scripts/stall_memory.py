@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """stall_memory.py BINARY N: VmRSS a transfer of N which stand still: downloads which the client does not read or the server
-pauses, uploads which the server does not read or the client pauses. Run it for the reference too."""
+pauses, uploads which the server does not read or the client pauses. Run it for the reference too. Each kind has a proxy
+of its own: one which has had another kind holds freed buffers, and the next one seems to cost nothing."""
 import socket,subprocess,sys,time,threading,tempfile,shutil,resource
 resource.setrlimit(resource.RLIMIT_NOFILE,(20000,20000))
 b,n=sys.argv[1],int(sys.argv[2]); W=tempfile.mkdtemp(prefix='stall-')
@@ -28,10 +29,11 @@ threading.stack_size(65536)
 threading.Thread(target=accept,daemon=True).start()
 port=free()
 open(f'{W}/c','w').write(f"global\n nbthread 1\n maxconn 1000\ndefaults\n mode http\n timeout client 60s\n timeout server 60s\n timeout connect 5s\nfrontend f\n bind 127.0.0.1:{port}\n default_backend b\nbackend b\n server s 127.0.0.1:{sp}\n")
-p=subprocess.Popen([b,'-db','-f',f'{W}/c'],stdout=-3); time.sleep(1)
 def rss():
     return int([l for l in open(f'/proc/{p.pid}/status') if l.startswith('VmRSS')][0].split()[1])
 def run(kind):
+    global p
+    p=subprocess.Popen([b,'-db','-f',f'{W}/c'],stdout=-3); time.sleep(1)
     cs=[]; before=rss()
     for i in range(n):
         s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096); s.connect(('127.0.0.1',port)); cs.append(s)
@@ -55,5 +57,6 @@ def run(kind):
     for s in cs: s.close()
     time.sleep(2)
     print(f'{kind}: {(after-before)/n:.1f} kB each, after close {(rss()-before)/n:.1f}')
+    p.kill(); p.wait()
 for k in ['down-unread','down-paused','up-paused','up-unread']: run(k)
-p.kill(); p.wait(); shutil.rmtree(W)
+shutil.rmtree(W)
