@@ -213,6 +213,17 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
   down costs within a few percent of the reference in instructions, half of them the cipher's (`MODE=proxy SIZE=1000000
   qcg.py BIN 40`).
 
+## Turns of the event loop
+
+- `runtime/loops.rs` (a preload, built with rustc; usage at its top): the time between two looks for events and what each
+  connection sends in it, for the reference too. `strace` distorts this: every call it traces stops the process. C sends
+  at most one 16 kB buffer of a stream in a loop. Small exchanges beside bulk wait a loop for each step they take.
+- `tokio::task::yield_now` is over at the task's next poll, whoever caused it: a datagram which the task reads into its
+  own inbox, a `Wake` or a channel cut it short, and no look for events comes between. Where the look is the point, use
+  `quic/pass.rs`. Who reads `yield_now` as "behind the events" should check with the preload.
+- `performance_h3.py` paces the rows with large bodies at half of the first binary's rate: a binary whose own rate is
+  near that shows a p50 of queueing. Read `rate` with p50.
+
 ## Large bodies
 
 - `runtime/bulk_calls.py BIN down|up`: system calls and their sizes a MB; `TT=1` the gaps. `runtime/loss_bulk.py BIN
