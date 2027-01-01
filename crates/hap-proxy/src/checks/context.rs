@@ -41,7 +41,7 @@ pub struct CheckContext<'a> {
     /// The server has sent all it will.
     pub ended: bool,
     /// What `ssl_bc_*` say of the connection, with TLS.
-    pub server_tls: Option<ConnectionData>,
+    pub server_tls: Option<Box<ConnectionData>>,
     /// Whether a connection has been made, for `bc_err`.
     pub connected: bool,
     /// What `tcpcheck_agent_expect_reply()` of C says it does, as `file:line`
@@ -217,7 +217,7 @@ impl Context for CheckContext<'_> {
     }
 
     fn server_tls(&self) -> Option<&ConnectionData> {
-        self.server_tls.as_ref()
+        self.server_tls.as_deref()
     }
 
     fn server_error(&self) -> Option<ConnectionError> {

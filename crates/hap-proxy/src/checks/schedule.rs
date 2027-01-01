@@ -41,7 +41,9 @@ pub fn record(
     let (recorded, after) = {
         let mut check = run.check(kind).lock();
         check.code = code;
-        (check.record(status, description), check.clone())
+        let recorded = check.record(status, description);
+        // Copied, text and all, only where a line says it.
+        (recorded, recorded.report.then(|| check.clone()))
     };
     if recorded.failed {
         run.counters.lock().failed_checks += 1;
@@ -91,6 +93,9 @@ pub fn record(
             "succeeded"
         },
     );
+    let Some(after) = after else {
+        return;
+    };
     let duration = u64::try_from(after.duration).ok();
     append_info(&mut line, status, after.code, &after.description, duration);
     let weight = run.settings().weight;
@@ -134,7 +139,10 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
     let (at, number) = server;
     let run = &shared.states[at].servers[number];
     let settings = run.settings();
-    let check = run.check(kind).snapshot();
+    let (health, status) = {
+        let check = run.check(kind).lock();
+        (check.health, check.status)
+    };
     let tracked = shared.proxies[at].servers[number].tracked;
     // Said where C's check_notify_*() get past their guards.
     let traced = |at: &'static str, events: u64, message: &str| {
@@ -157,7 +165,7 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
     let to = match outcome {
         // Only an agent which says so takes a server down.
         Some(Outcome::Failed)
-            if check.health == 0 && (kind == Kind::Health || check.status == Status::L7Status) =>
+            if health == 0 && (kind == Kind::Health || status == Status::L7Status) =>
         {
             Operational::Stopped
         }
@@ -202,6 +210,11 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
         if settings.maint {
             return;
         }
+    }
+    // Most checks change nothing, for which the reason is not worked out.
+    // (`server::state` makes this same test first, and says nothing else.)
+    if settings.maint || settings.operational == to {
+        return;
     }
     let reason = reason(shared, server, kind);
     pass_on(shared, server, Change::Health(to), &reason, kind);
@@ -283,8 +296,8 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
             if let Some(to) = to {
                 run = run.for_agent(to);
             }
-            let (outcome, records) = run.run().await;
-            (outcome, records.found)
+            let outcome = run.run().await;
+            (outcome, std::mem::take(&mut run.recorder().found))
         }
         CheckTarget::External { command, path } => {
             external_line(shared, server, kind);

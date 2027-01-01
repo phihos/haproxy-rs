@@ -207,7 +207,7 @@ pub struct Run<'a, R: Recorder> {
     connection: Option<Transport>,
     /// In its place for one which goes among those of the server afterwards
     /// (`check-reuse-pool`).
-    lease: Option<Lease>,
+    lease: Option<Box<Lease>>,
     /// Of a connection with a multiplexer which no lease counts.
     mux: Option<load::Mux>,
     /// The request of an HTTP/1 connection which others may have carried.
@@ -499,7 +499,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             && self.reusable()
             && let Some(connection) = self.connection.take()
         {
-            idle::keep(self.shared, self.ctx.thread, connection, lease);
+            idle::keep(self.shared, self.ctx.thread, connection, *lease);
         }
         let full = self.ctx.received.len() >= self.ctx.bufsize();
         if let Some(mut connection) = self.connection.take()
@@ -615,7 +615,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 let h1_back = &shared.states[self.ctx.backend].h1_back;
                 self.h1_stream = Some(H1Stream::new(h1_back));
                 self.connection = Some(transport);
-                self.lease = Some(*lease);
+                self.lease = Some(lease);
                 found
             }
             Found::Stream(handle) => {
@@ -642,7 +642,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         (self.ctx.local, self.ctx.peer) = (inet(addresses.0), inet(addresses.1));
         self.secure = tls.is_some();
-        self.ctx.server_tls = tls.map(|tls| (*tls).clone());
+        self.ctx.server_tls = tls.map(|tls| Box::new((*tls).clone()));
         self.stage = Stage::Up;
         self.ctx.connected = true;
         if let Some(limit) = millis(self.backend().timeouts.check) {
@@ -934,7 +934,7 @@ impl<'a, R: Recorder> Run<'a, R> {
 
         let pool = self.shares(connect).then(|| self.pool_key(connect));
         if let Some(key) = &pool
-            && let Some(flow) = self.reuse(key).await
+            && let Some(flow) = Box::pin(self.reuse(key)).await
         {
             if matches!(flow, Flow::Next) {
                 self.state(
@@ -1003,9 +1003,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             ..crate::server::connect::of_server(shared, proxy, server, state)
         };
         if over_quic {
-            return self
-                .connect_quic(&address, port, &options, client, name, pool)
-                .await;
+            return Box::pin(self.connect_quic(&address, port, &options, client, name, pool)).await;
         }
         // Every connection of a check counts among those of its server when
         // made (`conn_new`); one which is not to be shared is private at once
@@ -1206,7 +1204,10 @@ impl<'a, R: Recorder> Run<'a, R> {
             if !offered {
                 self.awaits_handshake(at);
             }
-            let handshake = connection.connect_tls(config, with.name.clone(), &mut transcript);
+            // Boxed, as the other steps which few checks take: every run would
+            // make room for them and move it.
+            let name = with.name.clone();
+            let handshake = Box::pin(connection.connect_tls(config, name, &mut transcript));
             match timeout_at(self.deadline, handshake).await {
                 Ok(Ok(())) => {
                     self.count_handshake(true);
@@ -1218,13 +1219,13 @@ impl<'a, R: Recorder> Run<'a, R> {
                     let awaited = self.tracing() && !self.http() && !with.has_new_ticket();
                     self.ticket = awaited.then(|| Box::new(with.clone()));
                     // For the expressions of the rules which follow.
-                    self.ctx.server_tls = Some(with.data(Handshake {
+                    self.ctx.server_tls = Some(Box::new(with.data(Handshake {
                         sent: &transcript.sent,
                         received: &transcript.received,
                         connection: connection.tls().map(|c| &**c),
                         keys: keys.as_deref(),
                         keylog: shared.global.ssl.keylog,
-                    }));
+                    })));
                 }
                 Ok(Err(error)) => {
                     // A server which has closed gets a FIN, not a reset.
@@ -1300,7 +1301,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 }
             }
             self.h1_stream = lease.as_ref().map(|_| H1Stream::new(h1_back));
-            self.lease = lease;
+            self.lease = lease.map(Box::new);
             self.connection = Some(connection);
         }
         if let Some(limit) = millis(proxy.timeouts.check) {
@@ -1328,7 +1329,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         let ip = |at: Option<SocketAddr>| at.map(LogAddress::Ip);
         lease.log_addresses = (ip(self.ctx.local), ip(self.ctx.peer));
-        lease.tls = self.ctx.server_tls.clone().map(Arc::new);
+        lease.tls = self.ctx.server_tls.as_deref().cloned().map(Arc::new);
         lease.probe = Some(connection.probe());
     }
 
@@ -1407,13 +1408,13 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         self.count_handshake(true);
         self.ctx.local = shaken.local_address();
-        self.ctx.server_tls = Some(with.data(Handshake {
+        self.ctx.server_tls = Some(Box::new(with.data(Handshake {
             sent: &shaken.transcript.sent,
             received: &shaken.transcript.received,
             connection: shaken.tls(),
             keys: keys.as_deref(),
             keylog: shared.global.ssl.keylog,
-        }));
+        })));
         if self.http() {
             let place = Place {
                 backend: self.ctx.backend,
@@ -1426,7 +1427,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 self.ctx.local.map(hap_sample::logformat::LogAddress::Ip),
                 Some(hap_sample::logformat::LogAddress::Ip(peer)),
             );
-            lease.tls = self.ctx.server_tls.clone().map(Arc::new);
+            lease.tls = self.ctx.server_tls.as_deref().cloned().map(Arc::new);
             // Its task stays on this thread.
             lease.bound = true;
             let Some((server, hangup)) = shaken.h3_for_check(shared, lease).await else {
@@ -2146,8 +2147,14 @@ impl<'a, R: Recorder> Run<'a, R> {
         false
     }
 
-    /// Runs the steps and closes the connection.
-    pub async fn run(mut self) -> (Option<Outcome>, R) {
+    /// What took the results, once the run is over.
+    pub fn recorder(&mut self) -> &mut R {
+        &mut self.recorder
+    }
+
+    /// Runs the steps and closes the connection. By reference: a future which
+    /// holds the run itself holds it twice.
+    pub async fn run(&mut self) -> Option<Outcome> {
         // Each run has a session of its own, which `CumConns` counts
         // (`session_new`).
         self.shared.totals.lock().connections += 1;
@@ -2156,7 +2163,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         let mut stopped = false;
         self.starts();
         // The session of the run (`session_new(&checks_fe, ..)`).
-        let session = std::ptr::from_ref(&self).addr();
+        let session = std::ptr::from_ref(self).addr();
         let traced = move || session::Traced {
             session,
             frontend: usize::MAX,
@@ -2200,7 +2207,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ends();
         self.close();
         session::closed(self.shared, traced);
-        (self.result, self.recorder)
+        self.result
     }
 }
 
