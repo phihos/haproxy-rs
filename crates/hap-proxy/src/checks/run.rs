@@ -505,15 +505,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         if let Some(mut connection) = self.connection.take()
             && !full
         {
-            // What is there is drained, which finds the end of the stream.
             // What did not fit is left, so the close resets.
-            let mut scratch = [0; 1024];
-            for _ in 0..8 {
-                match connection.try_read(&mut scratch) {
-                    Ok(n) if n > 0 => {}
-                    _ => break,
-                }
-            }
+            connection.drain_before_close();
         }
     }
 
@@ -640,7 +633,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         if key.address == Address::Rhttp {
             REVERSED.set(true);
         }
-        (self.ctx.local, self.ctx.peer) = (inet(addresses.0), inet(addresses.1));
+        self.ctx.set_local(inet(addresses.0));
+        self.ctx.peer = inet(addresses.1);
         self.secure = tls.is_some();
         self.ctx.server_tls = tls.map(|tls| Box::new((*tls).clone()));
         self.stage = Stage::Up;
@@ -727,7 +721,7 @@ impl<'a, R: Recorder> Run<'a, R> {
     fn proxy_header(&mut self) -> Vec<u8> {
         let server = &self.backend().servers[self.ctx.server];
         let options = server.settings.proxy_protocol;
-        let addresses = self.ctx.local.zip(self.ctx.peer);
+        let addresses = self.ctx.local().zip(self.ctx.peer);
         let limit = self.ctx.bufsize();
         let header = if !options.contains(ProxyProtocol::V2) {
             hap_net::make_proxy_v1(addresses, limit)
@@ -905,7 +899,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ctx.received.clear();
         self.ctx.ended = false;
         (self.ctx.server_tls, self.ctx.connected) = (None, false);
-        (self.ctx.local, self.ctx.peer) = (None, None);
+        self.ctx.set_local(None);
+        self.ctx.peer = None;
         self.reset_response();
         self.must_read = true;
 
@@ -1068,7 +1063,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 return Flow::Stop;
             }
         };
-        self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
+        self.ctx.local_is_of(connecting.local_end());
         self.ctx.peer = inet(&address, port);
         let mut connecting = connecting;
         // Where ALPN chooses the multiplexer it is installed with the
@@ -1151,6 +1146,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             Err(_) => return self.expired(),
         };
         self.resume();
+        connection.read_when_ready();
         self.proto(event::EVAL, "src/tcpcheck.c:2882", "resume rule evaluation");
         self.proto(
             event::EVAL | event::CONNECT,
@@ -1328,7 +1324,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             return;
         };
         let ip = |at: Option<SocketAddr>| at.map(LogAddress::Ip);
-        lease.log_addresses = (ip(self.ctx.local), ip(self.ctx.peer));
+        lease.log_addresses = (ip(self.ctx.local()), ip(self.ctx.peer));
         lease.tls = self.ctx.server_tls.as_deref().cloned().map(Arc::new);
         lease.probe = Some(connection.probe());
     }
@@ -1407,7 +1403,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             return Flow::Stop;
         }
         self.count_handshake(true);
-        self.ctx.local = shaken.local_address();
+        self.ctx.set_local(shaken.local_address());
         self.ctx.server_tls = Some(Box::new(with.data(Handshake {
             sent: &shaken.transcript.sent,
             received: &shaken.transcript.received,
@@ -1424,7 +1420,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             let key = pool.unwrap_or_else(|| Key::new(address.clone(), port));
             let mut lease = Lease::new(shared, place, key, private);
             lease.log_addresses = (
-                self.ctx.local.map(hap_sample::logformat::LogAddress::Ip),
+                self.ctx.local().map(hap_sample::logformat::LogAddress::Ip),
                 Some(hap_sample::logformat::LogAddress::Ip(peer)),
             );
             lease.tls = self.ctx.server_tls.as_deref().cloned().map(Arc::new);
@@ -1608,7 +1604,7 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     /// Waits for more from the server. `Err` ends the run.
-    async fn receive(&mut self) -> Result<(), Flow> {
+    async fn receive(&mut self, again: bool) -> Result<(), Flow> {
         // C reads here what was never made, and dies; this is a failed check.
         if self.quic {
             self.failed(Fault::default(), false);
@@ -1626,8 +1622,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         let Some(connection) = &mut self.connection else {
             return Err(Flow::Stop);
         };
-        // Once the server has said all it will, only the time can go on.
-        if self.ctx.ended || have >= size {
+        // Only the time goes on once a rule has asked for more of a server
+        // which has said all it will. A rule which follows an end taken
+        // earlier is evaluated at once (`SE_FL_EOS` in `tcpcheck_eval_recv`),
+        // which the read of that end does here.
+        if self.ctx.ended && (again || self.broken.is_some()) || have >= size {
             sleep_until(self.deadline).await;
             return Err(self.expired());
         }
@@ -1654,7 +1653,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 self.ticket = None;
                 self.read_lines(false, false, true, true);
                 self.pause();
-                return Box::pin(self.receive()).await;
+                return Box::pin(self.receive(again)).await;
             }
         };
         match read {
@@ -1663,22 +1662,29 @@ impl<'a, R: Recorder> Run<'a, R> {
                 connection.set_linger_risk(false);
                 self.ctx.ended = true;
             }
-            Ok(Ok(_)) => {
-                // What else has come is taken with it.
-                while have + got.len() < size {
+            Ok(Ok(count)) => {
+                // C reads once where a read comes back short, and again where
+                // it has filled its room. TLS gives a record at a time.
+                let mut short = count < block && !self.secure;
+                while !short && have + got.len() < size {
                     let room = (size - have - got.len()).min(block);
                     match connection.try_append(&mut got, room) {
                         Ok(0) => {
                             self.ctx.ended = true;
                             break;
                         }
-                        Ok(_) => {}
+                        Ok(n) => short = n < room && !self.secure,
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                         Err(error) => {
                             fault = Some(Fault::of(&error));
                             break;
                         }
                     }
+                }
+                // The end behind a short read is taken without another one,
+                // where it has been heard of.
+                if short && connection.take_heard_end() {
+                    self.ctx.ended = true;
                 }
             }
             Ok(Err(error)) => fault = Some(Fault::of(&error)),
@@ -1886,7 +1892,7 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// its own at the socket.
     async fn receive_step(&mut self, again: bool) -> Result<(), Flow> {
         if !self.tracing() {
-            return self.receive().await;
+            return self.receive(again).await;
         }
         if !again {
             let events = event::RX_DATA;
@@ -1926,7 +1932,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         self.pause();
         let h2 = self.h2.is_some();
-        let received = self.receive().await;
+        let received = self.receive(again).await;
         // Its reading says nothing of what has come.
         if h2 && received.is_ok() {
             self.read_lines(false, false, false, false);

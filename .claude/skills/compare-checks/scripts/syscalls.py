@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """System calls a check costs, by call, each build in turn (strace attached once the checks run):
-  quiet.sh python3 -B syscalls.py NAME=BINARY... [--servers=1000] [--inter=2s] [--threads=1] [--secs=6] [--kind=tcp|http] [--settle=8]
+  quiet.sh python3 -B syscalls.py NAME=BINARY... [--servers=1000] [--inter=2s] [--threads=1] [--secs=6] [--kind=tcp|http|agent] [--settle=8]
 The reference answers the checks."""
 import os, signal, socket, subprocess, sys, tempfile, time, collections
+import agent_server
 REF="/home/user/upstream/ref/haproxy"
 bins = dict(a.split("=",1) for a in sys.argv[1:] if not a.startswith("--"))
 o = dict(a[2:].split("=",1) for a in sys.argv[1:] if a.startswith("--"))
@@ -11,14 +12,17 @@ def free():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
 with tempfile.TemporaryDirectory() as w:
     port=free()
-    open(w+"/s.cfg","w").write(f"global\n  maxconn 8000\n  nbthread 1\ndefaults\n  mode http\n  timeout client 10s\n  timeout server 10s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{port} backlog 4096\n  http-request return status 200\n")
+    agent=free()
+    globals_, frontend = agent_server.sections(w, agent) if kind=="agent" else ("", "")
+    open(w+"/s.cfg","w").write(f"global\n{globals_}  maxconn 8000\n  nbthread 1\ndefaults\n  mode http\n  timeout client 10s\n  timeout server 10s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{port} backlog 4096\n  http-request return status 200\n{frontend}")
     q=dict(stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     a=subprocess.Popen(["taskset","-c","3",REF,"-db","-f",w+"/s.cfg"],stdout=open(w+"/a.log","w"),stderr=subprocess.STDOUT)
     time.sleep(0.5)
     if a.poll() is not None: sys.exit(open(w+"/a.log").read())
     try:
         for name,b in bins.items():
-            lines="".join(f"  server s{i} 127.0.0.1:{port} check inter {inter}\n" for i in range(servers))
+            how=f"agent-check agent-port {agent} agent-inter {inter}" if kind=="agent" else f"check inter {inter}"
+            lines="".join(f"  server s{i} 127.0.0.1:{port} {how}\n" for i in range(servers))
             opt="  option httpchk\n" if kind=="http" else ""
             open(w+"/c.cfg","w").write(f"global\n  maxconn 4000\n  nbthread {threads}\ndefaults\n  mode http\n  timeout client 10s\n  timeout server 10s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{free()}\nbackend b\n{opt}{lines}")
             p=subprocess.Popen(["taskset","-c","0-2" if threads>1 else "0",b,"-db","-f",w+"/c.cfg"],**q)

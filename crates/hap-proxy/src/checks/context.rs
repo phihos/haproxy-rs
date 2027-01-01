@@ -3,7 +3,9 @@
 //! the `check` scope.
 //! C: tcpcheck.c (`check->sess`), http_fetch.c: smp_prefetch_htx() of checks
 
+use hap_net::LocalEnd;
 use hap_stick::Table;
+use std::cell::OnceCell;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -31,8 +33,10 @@ pub struct CheckContext<'a> {
     pub vars: Vars,
     /// Those of the session C makes for a check run.
     session_vars: Vars,
-    /// Our end and the server's of the connection of the check.
-    pub local: Option<SocketAddr>,
+    /// Our end of the connection of the check, which the system is asked for when something wants it.
+    local: OnceCell<Option<SocketAddr>>,
+    local_of: Option<LocalEnd>,
+    /// The server's end of it.
     pub peer: Option<SocketAddr>,
     /// The answer to an HTTP check as far as it is parsed.
     pub response: Option<Message>,
@@ -64,7 +68,8 @@ impl<'a> CheckContext<'a> {
             thread,
             vars: Vars::default(),
             session_vars: Vars::default(),
-            local: None,
+            local: OnceCell::new(),
+            local_of: None,
             peer: None,
             response: None,
             received: Vec::new(),
@@ -74,6 +79,24 @@ impl<'a> CheckContext<'a> {
             connected: false,
             unique_id: None,
         }
+    }
+
+    /// Our end of the connection of the check (`conn_get_src`).
+    pub fn local(&self) -> Option<SocketAddr> {
+        *self
+            .local
+            .get_or_init(|| self.local_of.as_ref().and_then(LocalEnd::address))
+    }
+
+    pub fn set_local(&mut self, address: Option<SocketAddr>) {
+        self.local = address.map_or_else(OnceCell::new, |at| OnceCell::from(Some(at)));
+        self.local_of = None;
+    }
+
+    /// Our end is that of `connection`.
+    pub fn local_is_of(&mut self, connection: LocalEnd) {
+        self.local = OnceCell::new();
+        self.local_of = Some(connection);
     }
 
     pub fn bufsize(&self) -> usize {
@@ -297,7 +320,7 @@ impl<'a> CheckContext<'a> {
 impl LogContext for CheckContext<'_> {
     fn log_address(&self, end: Endpoint) -> Option<LogAddress> {
         match end {
-            Endpoint::BackendSource => Self::address(self.local),
+            Endpoint::BackendSource => Self::address(self.local()),
             Endpoint::Server => Self::address(self.peer),
             Endpoint::Client | Endpoint::Frontend => None,
         }

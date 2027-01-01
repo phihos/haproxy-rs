@@ -2,11 +2,12 @@
 """What an idle proxy with many checked servers costs a second: returns from `epoll_wait`, wake-ups (context
 switches) and CPU, the builds in turn.
   quiet.sh python3 -B wake.py SERVER NAME=BINARY... [--servers=100,1000] [--inter=100ms,2s] [--threads=1,4]
-        [--secs=6] [--check=tcp|http] [--settle=SECONDS]
+        [--secs=6] [--check=tcp|http|agent] [--settle=SECONDS]
 SERVER is a haproxy which answers the checks (the reference). The counts settle only as checks fall into batches:
 give `--settle` (default 4) more than a few intervals. CPU and switches are read from /proc without strace; the
 calls of `epoll_wait` are counted with `strace -c` over as long again."""
 import os, signal, socket, subprocess, sys, tempfile, time
+import agent_server
 
 server = sys.argv[1]
 bins = dict(a.split("=", 1) for a in sys.argv[2:] if not a.startswith("--"))
@@ -41,9 +42,12 @@ def used(pid):
 with tempfile.TemporaryDirectory() as work:
     port = free()
     cfg = f"{work}/server.cfg"
-    open(cfg, "w").write("global\n  maxconn 20000\n  nbthread 1\ndefaults\n  mode http\n  timeout client 10s\n"
+    agent = free()
+    agents = opts.get("check") == "agent"
+    globals_, frontend = agent_server.sections(work, agent) if agents else ("", "")
+    open(cfg, "w").write(f"global\n{globals_}  maxconn 20000\n  nbthread 1\ndefaults\n  mode http\n  timeout client 10s\n"
                          f"  timeout server 10s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{port} backlog 4096\n"
-                         "  http-request return status 200\n")
+                         f"  http-request return status 200\n{frontend}")
     quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     answering = subprocess.Popen(pin("3") + [server, "-db", "-f", cfg], **quiet)
     try:
@@ -52,7 +56,8 @@ with tempfile.TemporaryDirectory() as work:
             for inter in opts.get("inter", "100ms,2s").split(","):
                 for threads in map(int, opts.get("threads", "1,4").split(",")):
                     for name, binary in bins.items():
-                        lines = "".join(f"  server s{i} 127.0.0.1:{port} check inter {inter}\n" for i in range(servers))
+                        how = f"agent-check agent-port {agent} agent-inter {inter}" if agents else f"check inter {inter}"
+                        lines = "".join(f"  server s{i} 127.0.0.1:{port} {how}\n" for i in range(servers))
                         check = "  option httpchk\n" if opts.get("check") == "http" else ""
                         cfg = f"{work}/{name}.cfg"
                         open(cfg, "w").write(f"global\n  maxconn 4000\n  nbthread {threads}\ndefaults\n  mode http\n"

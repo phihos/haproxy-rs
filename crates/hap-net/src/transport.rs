@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 use std::net::Shutdown;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, ready};
 
 use hap_core::term_events::{Place, event};
@@ -506,6 +506,59 @@ impl Transport {
         heard.poll(&mut nobody).is_pending() || self.asked_quiet()
     }
 
+    /// What the runtime has heard of the input and not found to be over: `Some(true)` with the end of the peer's
+    /// side, `None` with nothing, or where the socket has not had to be waited for.
+    fn heard(&self) -> Option<bool> {
+        if !self.io.is_registered() {
+            return None;
+        }
+        let mut nobody = Context::from_waker(std::task::Waker::noop());
+        let readable = std::pin::pin!(tokio::task::unconstrained(self.io.readable()));
+        match readable.poll(&mut nobody) {
+            Poll::Ready(Ok(guard)) => Some(guard.ready().is_read_closed()),
+            _ => None,
+        }
+    }
+
+    /// For after a read which came back short, and so took all there was: whether the end of the peer's side has
+    /// been heard of, which is taken here without another read, as C takes it (`raw_sock_to_buf`). Without TLS.
+    pub fn take_heard_end(&mut self) -> bool {
+        let ended = self.tls.is_none() && self.heard() == Some(true);
+        if ended {
+            self.linger_risk = false;
+            self.note(event::SHUTR);
+        }
+        ended
+    }
+
+    /// Before a close, as `sock_drain()`: an end of the peer which has been heard of makes it a close in good
+    /// order without a read, what else has been heard of is read off, and a socket which is not ready is not asked.
+    /// TLS is asked in any case, which may hold what the socket no longer has.
+    pub fn drain_before_close(&mut self) {
+        if self.tls.is_none() {
+            match self.heard() {
+                None => return,
+                Some(true) => {
+                    self.linger_risk = false;
+                    return;
+                }
+                Some(false) => {}
+            }
+        }
+        let mut scratch = [0; 1024];
+        for _ in 0..8 {
+            match self.try_read(&mut scratch) {
+                Ok(n) if n > 0 => {}
+                _ => break,
+            }
+        }
+    }
+
+    /// For who wants to know its address only if something asks.
+    pub fn local_end(&self) -> LocalEnd {
+        LocalEnd(Arc::downgrade(&self.io))
+    }
+
     /// [`Transport::is_quiet`], asked of the system also where the runtime has
     /// heard nothing: for who comes without the sockets having been looked at
     /// since the peer may have closed.
@@ -777,6 +830,12 @@ impl Transport {
         let _ = self.io.polled();
     }
 
+    /// The first read waits for the poller too: C asks nothing of a check's connection which is not ready, and so
+    /// has heard of an end which came with the first bytes when it reads them.
+    pub fn read_when_ready(&mut self) {
+        self.fresh = false;
+    }
+
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
     /// is nothing.
     pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -897,6 +956,18 @@ impl Transport {
 impl AsFd for Transport {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.socket().as_fd()
+    }
+}
+
+/// Our end of a connection, which does not keep it open.
+#[derive(Debug, Clone)]
+pub struct LocalEnd(Weak<Fd>);
+
+impl LocalEnd {
+    /// `getsockname()`, while the connection is open.
+    pub fn address(&self) -> Option<std::net::SocketAddr> {
+        let io = self.0.upgrade()?;
+        from_sockaddr(&io.get_ref().local_addr().ok()?).inet()
     }
 }
 
@@ -1218,5 +1289,34 @@ mod tests {
         let mut got = [0; 8];
         assert_eq!(transport.try_read(&mut got).expect("read"), 1);
         assert!(!fd_notes(fd).read_full);
+    }
+
+    #[tokio::test]
+    async fn an_end_which_came_with_the_data_is_taken_without_a_read() {
+        let (mut transport, mut peer) = pair();
+        transport.set_linger_risk(true);
+        transport.read_when_ready();
+        // Nothing has been heard of yet: the drain asks nothing.
+        transport.drain_before_close();
+        assert!(transport.linger_risk() && !fd_notes(transport.as_raw_fd()).polled_in);
+        peer.write_all(b"a").expect("written");
+        peer.shutdown(std::net::Shutdown::Write).expect("shut");
+        let mut got = [0; 8];
+        assert_eq!(transport.read(&mut got).await.expect("read"), 1);
+        assert!(transport.take_heard_end());
+        assert!(!transport.linger_risk());
+    }
+
+    #[tokio::test]
+    async fn a_peer_which_goes_on_has_no_end_to_take() {
+        let (mut transport, mut peer) = pair();
+        transport.set_linger_risk(true);
+        transport.read_when_ready();
+        peer.write_all(b"a").expect("written");
+        let mut got = [0; 8];
+        assert_eq!(transport.read(&mut got).await.expect("read"), 1);
+        assert!(!transport.take_heard_end());
+        transport.drain_before_close();
+        assert!(transport.linger_risk());
     }
 }

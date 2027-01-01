@@ -60,7 +60,7 @@ pub use tls::{
     Without, limit_key_updates,
 };
 pub use transport::{
-    ClientOptions, Detached, Held, HoldDropped, ResetDropped, Transport, leave_tcp_info_unasked,
-    leave_unannounced,
+    ClientOptions, Detached, Held, HoldDropped, LocalEnd, ResetDropped, Transport,
+    leave_tcp_info_unasked, leave_unannounced,
 };
 pub use udp::{Datagrams, Received, UnixDatagrams, segmented_bytes};

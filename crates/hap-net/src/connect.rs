@@ -19,7 +19,7 @@ use crate::sockaddr::Peer;
 use crate::sockaddr::to_sockaddr;
 use crate::sockpair::send_fd;
 use crate::sys::{self, errno, strerror};
-use crate::transport::{Detached, Transport};
+use crate::transport::{Detached, LocalEnd, Transport};
 use crate::udp::Datagrams;
 
 /// The source ports of a `source` with a range, handed out in turn.
@@ -354,6 +354,10 @@ impl Connecting {
     }
 
     /// Waits for the connection to be established. Dropping this gives it up.
+    pub fn local_end(&self) -> LocalEnd {
+        self.transport.local_end()
+    }
+
     pub async fn established(mut self) -> Result<Transport, ConnectError> {
         self.ready().await?;
         Ok(self.transport)
