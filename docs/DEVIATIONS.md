@@ -66,6 +66,7 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
   `debug dev close` leaves the end of a pipe at the number, `debug dev sched` makes at most 65536 entries at a time.
 - `-dt <source>::<name>` for a source without verbosity names, such as `session`, with a name other than `default` or `quiet`: C ends without a message, ours refuses it and names `quiet`.
 - `trace ... lock session` tells sessions apart by the client's descriptor, where C uses the session's address.
+- QUIC flow control (`quic-in-flight`): a released stream is counted for the connection up to its final size, as RFC 9000, 4.5 describes, so MAX_DATA frames may be sent at other moments than C's. What C does when packets do not fit into its receive buffer of 64 kB is not copied: ours takes them.
 
 ## Open work
 
