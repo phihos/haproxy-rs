@@ -10,6 +10,7 @@ use hap_config::proxy::stick::{StickKind, StickRule};
 use hap_sample::table::key_of;
 use hap_sample::{Context, Sample, opt};
 use hap_stick::{DataType, EntryRef, Key, NewEntry, ServerKeyType, Table};
+use smallvec::SmallVec;
 
 use super::now;
 use crate::persistence::stream::{assign, reachable};
@@ -22,7 +23,7 @@ const STORES: usize = 8;
 /// answered. Their tables count them from the moment they are noted; what is
 /// not stored is given back when the stream is dropped (`stream_free`).
 #[derive(Default)]
-pub(crate) struct Stores(Vec<NewEntry>);
+pub(crate) struct Stores(SmallVec<[NewEntry; 1]>);
 
 impl Stores {
     /// Whether an entry from `first` on is for `table`.
@@ -105,18 +106,18 @@ fn stored_server(stream: &Stream<'_>, entry: &EntryRef) -> Option<usize> {
     let by_key = entry.table().settings().server_key;
     let (key, id) = {
         let values = entry.values();
-        let key = values.server_key().map(<[u8]>::to_vec);
+        let key = values.server_key_shared().cloned();
         (key, values.sint(DataType::ServerId, 0).unwrap_or(0))
     };
     let named = key.and_then(|key| match by_key {
         ServerKeyType::Name => proxy
             .servers
             .live()
-            .find(|(_, s)| s.name == key)
+            .find(|(_, s)| *s.name == *key)
             .map(|(at, _)| at),
         ServerKeyType::Address => (0..proxy.servers.len())
             .filter(|&server| !proxy.servers.is_removed(server))
-            .find(|&server| address_key(stream, server).is_some_and(|a| a == key)),
+            .find(|&server| address_key(stream, server).is_some_and(|a| *a == *key)),
     });
     named.or_else(|| {
         let id = u32::try_from(id).ok().filter(|&id| id != 0)?;
@@ -186,20 +187,29 @@ pub(crate) fn response(stream: &mut Stream<'_>) {
         return;
     }
     let id = backend.servers[server].id;
-    let by_name = backend.servers[server].name.to_vec();
-    let by_address = address_key(stream, server);
+    let by_name: &[u8] = &backend.servers[server].name;
+    // Writing the address out is left to a table which asks for it.
+    let mut by_address = None;
     let now = now(shared.clock);
     for new in stores.0 {
         let entry = new.store();
-        let server_key = match entry.table().settings().server_key {
-            ServerKeyType::Name => Some(&by_name),
-            ServerKeyType::Address => by_address.as_ref(),
+        let settings = entry.table().settings();
+        let server_key = match settings.server_key {
+            ServerKeyType::Name => Some(by_name),
+            ServerKeyType::Address => by_address
+                .get_or_insert_with(|| address_key(stream, server))
+                .as_deref(),
         };
         {
             let mut values = entry.values_mut();
             values.set_sint(DataType::ServerId, 0, id as i32);
-            if let Some(server_key) = server_key {
-                values.set_server_key(Some(server_key.as_slice().into()));
+            // A key which is stored again is the one which is there mostly:
+            // C finds it in its dictionary.
+            if let Some(server_key) = server_key
+                && entry.table().stores(DataType::ServerKey)
+                && values.server_key() != Some(server_key)
+            {
+                values.set_server_key(Some(server_key.into()));
             }
         }
         entry.touch(now);

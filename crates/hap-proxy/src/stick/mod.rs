@@ -8,7 +8,7 @@ mod actions;
 mod counters;
 mod rules;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,7 +40,7 @@ pub(crate) struct Tables {
     /// The file and line of the proxy declared last before each of them.
     of_peers_places: Vec<Option<(Vec<u8>, u32)>>,
     /// The first proxy whose table has each name (`stktable_find_by_name`).
-    named: HashMap<Vec<u8>, usize>,
+    named: BTreeMap<Vec<u8>, usize>,
     /// `tune.stick-counters`, 0 without a table to track anything in.
     counters: usize,
 }
@@ -53,7 +53,7 @@ impl Tables {
         counters: u32,
         bufsize: u32,
     ) -> Tables {
-        let mut named = HashMap::new();
+        let mut named = BTreeMap::new();
         let by_proxy: Vec<_> = proxies
             .iter()
             .enumerate()

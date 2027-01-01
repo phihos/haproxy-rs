@@ -162,3 +162,20 @@ fn cut_string(text: &[u8], most: usize) -> &[u8] {
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     &text[..end]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_to_be_used_later_is_the_same_short_or_long() {
+        for len in [0, 4, 16, SHORT, SHORT + 1, 300] {
+            let bytes = vec![7; len];
+            let borrowed = Key::from_bytes(&bytes);
+            let owned = borrowed.clone().into_owned();
+            drop(bytes);
+            assert_eq!(owned.bytes(), vec![7; len]);
+            assert_eq!(owned.clone().into_owned(), owned);
+        }
+    }
+}

@@ -12,7 +12,7 @@ use xxhash_rust::xxh32::xxh32;
 use xxhash_rust::xxh64::xxh64;
 
 use crate::entry::{Entry, EntryRef};
-use crate::key::Key;
+use crate::key::{Key, Stored};
 use crate::keys::Keys;
 use crate::settings::{DataType, Settings};
 use crate::sorted::Sorted;
@@ -683,7 +683,7 @@ impl Expiry<'_> {
 pub struct NewEntry {
     table: Arc<Table>,
     bucket: usize,
-    key: Box<[u8]>,
+    key: Stored,
     expire: u32,
     stored: bool,
 }

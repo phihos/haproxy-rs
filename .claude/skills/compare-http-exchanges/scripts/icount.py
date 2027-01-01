@@ -2,7 +2,7 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue track close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue track track3 stickon close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
 (`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
 with SIZE bytes, default 100)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
@@ -88,6 +88,14 @@ def configure(d, mode, fe, be):
         # An entry tracked by the source, with a rate.
         fr = fr.replace("  default_backend be\n", "  stick-table type ip size 100k expire 30s store http_req_cnt,http_req_rate(10s),conn_cur\n"
                         "  http-request track-sc0 src\n  http-request deny if { sc_http_req_rate(0) gt 100000000 }\n  default_backend be\n")
+    if mode == "track3":
+        # Three counters, keys of three kinds, each in a table of its own.
+        t = " size 100k expire 30s store http_req_cnt,http_req_rate(10s),conn_cur\n"
+        fr = fr.replace("  default_backend be\n", "  stick-table type ip" + t + "  http-request track-sc0 src\n"
+                        "  http-request track-sc1 req.hdr(host) table th\n  http-request track-sc2 path table tp\n  default_backend be\n")
+        bk += "".join("backend %s\n  stick-table type string len 64%s" % (n, t) for n in ("th", "tp"))
+    if mode == "stickon":
+        bk = bk.replace("backend be\n", "backend be\n  stick-table type ip size 100k expire 30s\n  stick on src\n")
     if mode == "queue":
         # Give CONNS more than the 8: the others wait in the server's queue.
         bk = bk.rstrip(" \n") + " maxconn 8\n"
