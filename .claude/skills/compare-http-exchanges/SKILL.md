@@ -122,7 +122,10 @@ being there for the next connection. A change to who waits for whom is measured 
 A build of the state before beside yours: `git archive <base> | tar x -C DIR/src`, `cp -a target/quick DIR/target/`,
 then `find DIR/src -name '*.rs' -exec touch {} +` before `CARGO_TARGET_DIR=DIR/target cargo build --profile quick`.
 Without the touch cargo takes the copied artifacts of your own sources for the old ones and says `Finished` at once.
-`icount.py` needs the binary unstripped, else its lists are addresses.
+`icount.py` needs the binary unstripped, else its lists are addresses. `icount.py sum` cannot read a dump made with
+`--dump-instr=yes`, which `locked.py` needs: make two. `track` of `icount.py` is `track-sc` with a rate. A queue's
+order shows in `%sc` of the one which gave a slot: one server with `maxconn 1` which answers late, several requests,
+and `log-format "%sc %bq %sq %ST"` beside C.
 
 `scripts/newconn.py ROUNDS NAME=BINARY...` (under `quiet.sh`) gives new connections a second, CPU per connection and
 the p50 and p99 of a light client beside them, in the clear and with TLS.
