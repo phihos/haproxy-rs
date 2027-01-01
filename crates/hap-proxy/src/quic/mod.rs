@@ -34,7 +34,6 @@ mod conn;
 pub(crate) use conn::elasticity;
 mod host;
 mod hq;
-mod pass;
 pub(crate) mod qmux;
 mod rules;
 mod stats;

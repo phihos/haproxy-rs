@@ -219,8 +219,14 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
   connection sends in it, for the reference too. `strace` distorts this: every call it traces stops the process. C sends
   at most one 16 kB buffer of a stream in a loop. Small exchanges beside bulk wait a loop for each step they take.
 - `tokio::task::yield_now` is over at the task's next poll, whoever caused it: a datagram which the task reads into its
-  own inbox, a `Wake` or a channel cut it short, and no look for events comes between. Where the look is the point, use
-  `quic/pass.rs`. Who reads `yield_now` as "behind the events" should check with the preload.
+  own inbox, a `Wake` or a channel cuts it short, and no look for events comes between. A wait which holds has to give
+  `yield_now` a waker of its own and wait for that one to be woken. Check with the preload where the look is the point.
+- Tried, 1 January 2027, and not taken: a listener's connection which had sent half a buffer passed the event loop before
+  it went on, where small exchanges were about. Ours then sent about one buffer a connection and loop, as C, instead of two
+  and more, and small requests beside 10 MB downloads were answered no sooner (p50 ms, shipped builds, main / twin /
+  with it: one thread .91/.84/.97 and .91/1.37/.97, four .72/.76/.82, .73/.70/.59 and .74/.85/.80). On a quiet machine
+  ours is near C with one thread (.82) and 2.5 times C's with four (.29), where C's downloads beside them are slower by a
+  third or more: compare `beside` before reading p50.
 - `performance_h3.py` paces the rows with large bodies at half of the first binary's rate: a binary whose own rate is
   near that shows a p50 of queueing. Read `rate` with p50.
 

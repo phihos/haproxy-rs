@@ -35,7 +35,6 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
 use super::host::Host;
-use super::pass::Pass;
 use super::qmux::Wire;
 use super::show::{self, List, Membership, MuxView, View};
 use super::stats::{Account, Totals};
@@ -1369,12 +1368,6 @@ impl Task {
     }
 }
 
-/// Whether a turn which sends `datagrams` has sent much of a buffer of a stream:
-/// the congestion window or the pacer may hold a part of one back.
-fn is_long(datagrams: &[Vec<u8>], bufsize: u32) -> bool {
-    datagrams.iter().map(Vec::len).sum::<usize>() >= bufsize as usize / 2
-}
-
 /// Waits until the connection's own socket, if it has one, can be read.
 async fn receivable(socket: Option<Rc<Datagrams>>) -> std::io::Result<()> {
     match socket {
@@ -1467,11 +1460,6 @@ pub(super) async fn run(
     tokio::pin!(alarm);
     // Datagrams have just been given to the transport.
     let mut heard = false;
-    // A stream of C fills its next buffer in a task of its own, which is run
-    // behind a look for events: C sends one buffer of each stream between two.
-    // Ours would go on with the next one at once, and with several such
-    // connections a small exchange waits behind all their buffers.
-    let mut pass = Pass::default();
     // The wait for the connection's own socket, enrolled once for as many
     // turns as pass without a datagram on it.
     let mut read_from = None;
@@ -1530,7 +1518,6 @@ pub(super) async fn run(
                 task.segmented(hap_net::segmented_bytes(&turn.datagrams));
             }
         }
-        let long = is_long(&turn.datagrams, shared.global.tune.bufsize);
         let mut sent = turn.datagrams;
         hap_quic::connection::recycle(&mut sent);
         if sent.capacity() <= 64 {
@@ -1545,14 +1532,7 @@ pub(super) async fn run(
         // Requests get their turn between bursts, once what arrived has been
         // decoded for them: a stream of C runs after `qc_treat_rx_pkts()`
         // has seen all that was read, and before anything which comes later.
-        // C sends one buffer of each stream between two looks for events: the
-        // stream fills the next one in a task of its own. Ours would go on with
-        // the next one at once, and with several such connections a small
-        // exchange waits behind all their buffers.
-        if long && crate::h1::small_ones_wait() {
-            pass.wait().await;
-            heard = false;
-        } else if std::mem::take(&mut heard) {
+        if std::mem::take(&mut heard) {
             yield_now().await;
         }
         let armed = arm(alarm.as_mut(), turn.deadline);
