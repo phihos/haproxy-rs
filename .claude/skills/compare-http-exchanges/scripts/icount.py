@@ -2,7 +2,7 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up fcgi
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
 (`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
 with SIZE bytes, default 100)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
@@ -80,6 +80,10 @@ def configure(d, mode, fe, be):
         params = "ssl crt %s/pem" % d
     fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, params, cap + body)
     bk = "" if ret else "backend be\n  server s1 127.0.0.1:%d %s\n" % (be, "proto h2" if mode == "h2up" else "")
+    if mode == "cache":
+        bk = "backend be\n  http-request cache-use c\n  http-response cache-store c\n  server s1 127.0.0.1:%d\ncache c\n  total-max-size 4\n  max-age 600\n" % be
+    if mode == "stats":
+        fr, bk = fr.replace("  default_backend be\n", "  stats enable\n  stats uri /\n"), ""
     if mode == "fcgi":
         bk = "backend be\n  use-fcgi-app app\n  server s1 127.0.0.1:%d proto fcgi\nfcgi-app app\n  docroot /srv/www\n" % be
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
@@ -153,14 +157,15 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
     try:
         if mode in ("log", "closelog"):
             sink = subprocess.Popen([sys.executable, "-c", "import socket,sys\ns=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);s.bind(sys.argv[1])\nwhile 1: s.recv(4096)", d + "/log.sock"]); procs.append(sink)
-        if mode == "h2up":
-            open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nfrontend o\n  bind 127.0.0.1:%d proto h2\n  http-request return status 200 content-type text/plain string %s\n" % (be, "x"*100))
+        if mode in ("h2up", "cache"):
+            # For the cache the answer has to say how long it is fresh.
+            open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nfrontend o\n  bind 127.0.0.1:%d %s\n  http-request return status 200 content-type text/plain hdr cache-control max-age=600 string %s\n" % (be, "proto h2" if mode == "h2up" else "", "x"*100))
             procs.append(subprocess.Popen([REF, "-f", d + "/o.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         elif mode == "fcgi":
             source = os.path.join(HERE, "../../compare-fastcgi/scripts/fcgi_app.rs")
             subprocess.run(["rustc", "-O", source, "-o", d + "/app"], check=True)
             procs.append(subprocess.Popen([d + "/app", "%d=%s" % (be, os.environ.get("SIZE", "100"))]))
-        elif not mode.startswith("ret") and mode != "h2ret":
+        elif not mode.startswith("ret") and mode not in ("h2ret", "stats"):
             procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
         cfg = configure(d, mode, fe, be)
         cmd = [binary, "-f", cfg, "-db"]

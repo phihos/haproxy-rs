@@ -8,10 +8,11 @@ headers of a browser. FILTERS="filter x ...;;http-response ..." adds lines to th
 origin answer with that many bytes (then give fewer requests with N=2000). STREAMS=10 speaks HTTP/2 to the proxy (`proto h2`), with so many streams at a time on each
 connection (h2load -m).
 SCENARIO=track (an entry of a stick table tracked by the source, with a rate), leastconn (20 servers),
-queue (a server with `maxconn 8`), cache (every request a hit) adds what many threads share; N sets the requests of
+queue (a server with `maxconn 8`), cache (every request a hit), return (`http-request return`) and stats (the statistics
+page) adds what many threads share; N sets the requests of
 a load (else 100000). PERF=1 also prints, per request, the system calls, context switches and CPU which
 `perf stat` counts for the proxy, RECORD=DIR writes a `perf record -e cpu-clock` of each build's last load to
-DIR/NAME-CONNS.data (`perf report -i FILE --no-children`, `--sort dso` for the share of the kernel). The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
+DIR/NAME-CONNS.data (RECORD_ARGS adds options of `perf record`, as `-g`) (`perf report -i FILE --no-children`, `--sort dso` for the share of the kernel). The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
 turns within each round."""
 import os, statistics, subprocess, sys, time, socket, resource, tempfile, shutil
 from pathlib import Path
@@ -41,6 +42,11 @@ elif SCENARIO == "queue":
 elif SCENARIO == "cache":
     BACKEND = "  http-request cache-use c\n  http-response cache-store c\n"
     MORE = "cache c\n  total-max-size 4\n  max-age 600\n"
+elif SCENARIO == "return":
+    # The proxy answers by itself; the origin is not asked.
+    FRONTEND = f"  http-request return status 200 content-type text/plain file {work}/body\n"
+elif SCENARIO == "stats":
+    FRONTEND = "  stats enable\n  stats uri /\n"
 (work / "proxy.cfg").write_text(LOGGED % THREADS + f"{MORE}frontend keep\n  bind 127.0.0.1:{KEEP}{FRONT}\n{FILTERS}{FRONTEND}  default_backend b\nbackend b\n{BACKEND}{SERVERS}")
 def start(binary, cfg, port, cpu):
     p = subprocess.Popen(["taskset", "-c", cpu, binary, "-db", "-f", str(work / cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -99,7 +105,7 @@ try:
                     q = perf_start(p)
                     w = None
                     if os.environ.get("RECORD"):
-                        w = subprocess.Popen([PERF, "record", "-q", "-e", "cpu-clock", "-F", "20000", "-p", str(p.pid), "-o",
+                        w = subprocess.Popen([PERF, "record", "-q", "-e", "cpu-clock", "-F", "20000", *os.environ.get("RECORD_ARGS", "").split(), "-p", str(p.pid), "-o",
                                               f"{os.environ['RECORD']}/{name}-{c}.data"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         time.sleep(0.3)
                     d = resource.getrusage(resource.RUSAGE_CHILDREN)

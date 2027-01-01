@@ -476,6 +476,8 @@ impl Delivery {
     /// Puts the head into the response.
     fn head(&self, response: &mut Message) -> Option<()> {
         let stored = &self.hit.stored;
+        // The status, `age`, the end of the head and the first data beside the stored headers.
+        response.expect_blocks(stored.headers().count() + 4);
         response.push(Block::Response(stored.status.clone())).ok()?;
         for (name, value) in stored.headers() {
             let field = Field {

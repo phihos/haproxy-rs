@@ -97,9 +97,20 @@ fn clear_for_more(message: &mut Message, head: bool, capacity: usize) {
 fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     let held = log::payload(&stream.response);
     let ended = io.response.eom();
+    let capacity = io.response.capacity();
+    // All of it changes hands where nothing waits before it and the rules keep their room: C swaps
+    // the buffers (`htx_xfer`).
+    if stream.response.is_empty()
+        && !stream.response.eom()
+        && !io.response.is_empty()
+        && stream.response.capacity() == capacity
+        && io.response.free_data() >= reserve
+    {
+        stream.response = std::mem::replace(&mut io.response, Message::new(capacity));
+        return log::payload(&stream.response);
+    }
     // Made only for what finds no room: most turns leave nothing behind.
     let mut rest: Option<Message> = None;
-    let capacity = io.response.capacity();
     while let Some(block) = io.response.pop_front() {
         if let Some(rest) = &mut rest {
             // Nothing passes what has not found room.
@@ -410,6 +421,16 @@ fn hand_over(stream: &mut Stream<'_>, filters: &Option<Filters>, io: &mut Io) ->
     };
     let mut request = filtered.unwrap_or(request);
     stream.sent.req_out += log::payload(&request);
+    // The head changes hands as it is, once what follows it is taken off.
+    if request.capacity() == io.head.capacity() {
+        for block in request.take_body() {
+            if let Block::Data(data) = block {
+                io.receive(&data);
+            }
+        }
+        io.head = request;
+        return Ok(());
+    }
     while let Some(block) = request.pop_front() {
         match block {
             Block::Data(data) => io.receive(&data),
