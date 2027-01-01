@@ -378,7 +378,11 @@ fn an_end_which_comes_by_itself_is_told_apart() {
 /// stream had taken by then.
 #[test]
 fn a_close_behind_data_which_was_taken_leaves_haterm_without_an_answer() {
-    for (data, taken, want) in [(&b"x"[..], false, true), (b"x", true, false), (b"", true, true)] {
+    for (data, taken, want) in [
+        (&b"x"[..], false, true),
+        (b"x", true, false),
+        (b"", true, true),
+    ] {
         let (mut conn, mut demux) = open(config());
         let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
         let body = frame(frame_type::DATA, 0, 1, data);
