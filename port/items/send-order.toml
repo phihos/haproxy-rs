@@ -1,6 +1,6 @@
 title = "Why sends made together at the end of a turn cost less, without delaying them"
 status = "ready"
-priority = 9
+priority = 12
 depends_on = ["request-thin"]
 touches = ["crates/hap-net/src/transport.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/stream/transfer/"]
 subsystems = []
