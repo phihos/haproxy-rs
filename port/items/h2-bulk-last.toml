@@ -1,5 +1,5 @@
 title = "HTTP/2 bodies: servers over HTTP/2, frame sizes with settings, memory of stalled streams"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["h2-download-rest", "h1-bulk-rest"]
 touches = ["crates/hap-proxy/src/h2/"]
