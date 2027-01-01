@@ -353,6 +353,44 @@ fn trailers_of_a_tunnel_do_not_wait_for_its_data_to_be_forwarded() {
     assert!(frames(&conn.out).contains(&(frame_type::RST_STREAM, 0, 1, vec![0, 0, 0, 1])));
 }
 
+/// C: `htx_set_eom` adds a block of one byte to a buffer which the stream has
+/// emptied, and not to one which still holds what the same read brought.
+#[test]
+fn an_end_which_comes_by_itself_is_told_apart() {
+    for (own_read, want) in [(true, true), (false, false)] {
+        let (mut conn, mut demux) = open(config());
+        let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+        feed(&mut conn, &mut demux, &head);
+        conn.streams.get_mut(&1).unwrap().started = true;
+        let data = frame(frame_type::DATA, 0, 1, b"x");
+        let end = frame(frame_type::DATA, flag::END_STREAM, 1, b"");
+        if own_read {
+            feed(&mut conn, &mut demux, &data);
+            feed(&mut conn, &mut demux, &end);
+        } else {
+            feed(&mut conn, &mut demux, &[data, end].concat());
+        }
+        assert_eq!(conn.streams[&1].bare_end, want);
+    }
+}
+
+/// What haterm answers a client which has closed its side goes by what the
+/// stream had taken by then.
+#[test]
+fn a_close_behind_data_which_was_taken_leaves_haterm_without_an_answer() {
+    for (data, taken, want) in [(&b"x"[..], false, true), (b"x", true, false), (b"", true, true)] {
+        let (mut conn, mut demux) = open(config());
+        let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+        let body = frame(frame_type::DATA, 0, 1, data);
+        feed(&mut conn, &mut demux, &[head, body].concat());
+        if taken {
+            conn.streams.get_mut(&1).unwrap().rx.length = 0;
+        }
+        conn.abort_streams(false);
+        assert_eq!(conn.streams[&1].data_framed, want);
+    }
+}
+
 /// C: mux_h2.c compares `htx_free_space`, which counts no further block,
 /// with `tune.maxrewrite`.
 #[test]
