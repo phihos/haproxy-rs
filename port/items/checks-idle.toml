@@ -1,0 +1,17 @@
+title = "CPU of health checks on several threads"
+status = "ready"
+priority = 9
+depends_on = ["checks-batches"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/"]
+subsystems = []
+upstream = ["src/check.c: process_chk_conn()", "include/haproxy/clock.h: compute_poll_timeout()", "src/task.c: wake_expired_tasks()"]
+vtc = []
+details = """
+Left by checks-batches, 1 January (`wake.py`, `waits.py`, `beside.py` of compare-checks). A proxy with many checked servers and no clients, CPU in ms a second, C / ours / twin:
+100 servers every 100 ms: one thread 21.8 / 27.3 / 26.9, two 29.4 / 35.4 / 34.3, four 26.9 / 45.0 / 40.5, where ours wakes 525 to 600 times a second and C 317. 1000 servers: 100 / 125 / 132, 148 / 157 / 149, 143 / 168 / 159.
+1. Measure again with shipped builds and a twin, at 1, 2 and 4 threads, then count for one check in both programs: system calls by kind, wake-ups, instructions. Name the largest terms.
+2. What makes the wake-ups with four threads: how checks are spread over the threads, timers which end one by one, or a thread woken by another? C sleeps from the time of the turn before, which lets batches merge.
+3. While clients are connected checks are paced since checks-batches: switches a second rose from 93 to 155 with 100 servers, from 56 to 194 with 1000, CPU 119 to 91 ms with 1000. Once more on the merged build, with an idle client and with two and four threads.
+4. Not run yet: `overload.py` with `tune.max-checks-per-thread`, external checks beside requests, 10000 servers.
+When checks reach their servers stays as in C.
+"""
