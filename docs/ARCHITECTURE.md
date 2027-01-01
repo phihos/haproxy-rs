@@ -86,7 +86,8 @@ Protocol crates are sans-I/O: bytes in, events and bytes out. That makes them te
   thread groups are numbered as in C, because `thread`, `shards`, `process`, the CLI and logs expose them.
   Never use the multi-threaded tokio runtime.
   tokio may be replaced beneath the same async code where measurements show a gain (owner, 31 December 2026). They did not for an
-  epoll loop of our own (3 to 5%); io_uring is being tried (`uring-trial`). State machines by hand are not planned.
+  epoll loop of our own (3 to 5% of a prototype) nor for io_uring (nothing in the product): docs/analysis/runtime-cost.md. State machines
+  by hand are not planned.
 - A connection is a `spawn_local` task and stays on its thread. Its futures need not be `Send`. State shared by
   threads (servers, tables, counters) uses atomics or short `parking_lot` locks, never held across `.await`.
 - Mostly-static state (proxies, rules) is immutable after startup behind `Arc`. What the CLI can change is in

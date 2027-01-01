@@ -279,3 +279,15 @@ So the gap is in user space and in no single part. An own event loop can save at
 31 December, `h1-bulk`: between two HTTP/1 connections without filters a body is read straight into the buffer it is sent from. Shipped builds, us of CPU for 1 MB, C, before, after (with `request-lines`): TLS upload 830, 903, 620; TLS download 1103, 1025, 952; clear-text download 517 to 553, 446 to 455, 462. 68 sends a MB for uploads, 128 before. p50 of small requests beside such transfers is still about twice C's (`h1-bulk-rest`).
 
 31 December, `h2-download-rest`: a stream alone on its HTTP/2 connection writes its frames itself. For 1 MB: polls of tasks 81 to 25, wake-ups 103 to 28, instructions 604k to 459k. Shipped builds, us of CPU over TLS, before, a copy of it, after, C: 1 MB at four threads 700, 700, 679, 651; 100 kB 102, 102, 97, 94; 16 kB 45, 44, 43, 42; at one thread 1 MB varied from 750 to 1067 in every build, which decides nothing.
+
+1 January 2027, trial of io_uring in the product (tokio beneath, optimised builds without a profile, medians of 8 rounds, us of CPU a request). `queue`: sends queued and made by `send` when the thread is about to sleep; `ring`: the same queue through io_uring.
+
+| | C | ours | a copy | queue | ring |
+|---|---|---|---|---|---|
+| 40 connections | 20.7 | 23.8 | 23.9 | 22.5 | 22.7 |
+| 400 connections | 24.6 | 28.8 | 28.3 | 26.5 | 26.0 |
+| 40 at 10,000 a second | 27.1 | 32.0 | 32.1 | 30.2 | 30.8 |
+| 1 MB, 40 connections | 558 | 541 | | 590 | 595 |
+| 4 threads, 40 connections | 23.2 | 27.9 | | 27.0 | 26.6 |
+
+**Result: neither io_uring nor an event loop of our own is built.** The ring removes 2 of 5 system calls a request and no CPU; only with client, proxy and origin on one core does it gain (2 us). The prototype's gain did not carry over. The queue gains without it, for a reason not yet known (`send-order`), but delays what can be seen from outside.
