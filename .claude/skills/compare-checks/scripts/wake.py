@@ -2,7 +2,8 @@
 """What an idle proxy with many checked servers costs a second: returns from `epoll_wait`, wake-ups (context
 switches) and CPU, the builds in turn.
   quiet.sh python3 -B wake.py SERVER NAME=BINARY... [--servers=100,1000] [--inter=100ms,2s] [--threads=1,4]
-        [--secs=6] [--check=tcp|http|agent] [--settle=SECONDS]
+        [--secs=6] [--check=tcp|http|agent] [--settle=SECONDS] [--client=idle]
+`--client=idle` holds a client connection which asks nothing open all the time.
 SERVER is a haproxy which answers the checks (the reference). The counts settle only as checks fall into batches:
 give `--settle` (default 4) more than a few intervals. CPU and switches are read from /proc without strace; the
 calls of `epoll_wait` are counted with `strace -c` over as long again."""
@@ -13,6 +14,7 @@ server = sys.argv[1]
 bins = dict(a.split("=", 1) for a in sys.argv[2:] if not a.startswith("--"))
 opts = dict(a[2:].split("=", 1) for a in sys.argv[2:] if a.startswith("--"))
 secs, settle = float(opts.get("secs", 6)), float(opts.get("settle", 4))
+client = opts.get("client")
 many = os.cpu_count() or 1
 
 
@@ -60,10 +62,15 @@ with tempfile.TemporaryDirectory() as work:
                         lines = "".join(f"  server s{i} 127.0.0.1:{port} {how}\n" for i in range(servers))
                         check = "  option httpchk\n" if opts.get("check") == "http" else ""
                         cfg = f"{work}/{name}.cfg"
+                        front = free()
                         open(cfg, "w").write(f"global\n  maxconn 4000\n  nbthread {threads}\ndefaults\n  mode http\n"
-                                             "  timeout client 10s\n  timeout server 10s\n  timeout connect 5s\n"
-                                             f"frontend f\n  bind 127.0.0.1:{free()}\nbackend b\n{check}{lines}")
+                                             "  timeout client 5m\n  timeout server 10s\n  timeout connect 5s\n"
+                                             f"frontend f\n  bind 127.0.0.1:{front}\nbackend b\n{check}{lines}")
                         p = subprocess.Popen(pin("0-2" if threads > 1 else "0") + [binary, "-db", "-f", cfg], **quiet)
+                        held = None
+                        if client:
+                            time.sleep(0.5)
+                            held = socket.create_connection(("127.0.0.1", front))
                         time.sleep(settle)
                         if p.poll() is not None:
                             sys.exit(f"{name} ended: {p.returncode}")
@@ -80,6 +87,8 @@ with tempfile.TemporaryDirectory() as work:
                                     if f and f[-1].startswith("epoll"))
                         p.kill()
                         p.wait()
+                        if held:
+                            held.close()
                         print(f"{servers:>7} {inter:>6} {threads:>3} {name:<10} {calls / secs:12.1f} "
                               f"{(switches2 - switches) / secs:10.1f} {(cpu2 - cpu) / secs * 1e3:9.2f}", flush=True)
     finally:

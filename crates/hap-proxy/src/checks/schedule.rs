@@ -566,8 +566,23 @@ async fn task(
     }
 }
 
+/// The most neighbours in the order of first checks which one thread takes
+/// before the next has its share.
+const BLOCK: u64 = 64;
+
+/// The thread of the check at `position` of `count`. Checks gather into one
+/// wake-up only where they fall due close together (see [`now`]), so a thread
+/// takes a run of neighbours: dealt one by one, those of a thread would stand
+/// `threads` times as far apart, and each would have a wake-up of its own. C
+/// starts them all on one thread, which hands some away (`wake_expired_tasks`).
+/// The runs are short enough that the checks of one backend, which may cost
+/// more than others, are not all of one thread.
+fn thread_of(position: u64, count: u64, threads: u64) -> u64 {
+    position / count.div_ceil(threads).clamp(1, BLOCK) % threads
+}
+
 /// Starts the checks which `thread` runs. The servers are spread over the
-/// threads in turn, and their first checks over the shortest interval.
+/// threads in runs, and their first checks over the shortest interval.
 pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
     // A state file may have left servers in their slowstart.
     if thread.index == 0 {
@@ -620,7 +635,7 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
     let threads = u64::from(shared.threads.max(1));
     for (position, &(server, kind)) in servers.iter().enumerate() {
         let position = position as u64;
-        if position % threads != thread.index as u64 {
+        if thread_of(position, count, threads) != thread.index as u64 {
             continue;
         }
         let mut wait = u64::from(shortest.max(interval(shared, server, kind)));
@@ -733,4 +748,23 @@ pub fn warm_up(shared: Arc<Shared>, (at, number): (usize, usize)) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thread_of;
+
+    fn threads_of(count: u64, threads: u64) -> Vec<u64> {
+        (0..count).map(|at| thread_of(at, count, threads)).collect()
+    }
+
+    #[test]
+    fn neighbours_in_time_share_a_thread() {
+        assert_eq!(threads_of(8, 4), [0, 0, 1, 1, 2, 2, 3, 3]);
+        assert_eq!(threads_of(5, 4), [0, 0, 1, 1, 2]);
+        assert_eq!(threads_of(3, 4), [0, 1, 2]);
+        assert_eq!(threads_of(3, 1), [0, 0, 0]);
+        let many = threads_of(1000, 4);
+        assert_eq!((many[63], many[64], many[255], many[256]), (0, 1, 3, 0));
+    }
 }
