@@ -661,6 +661,12 @@ impl Chain {
         self.poke.get_or_init(Rc::default).clone()
     }
 
+    /// [`Chain::poke`] if it has been asked for: without a filter which holds it, nothing is ever told
+    /// and there is nothing to listen for.
+    pub fn poke_asked_for(&self) -> Option<Rc<Notify>> {
+        self.poke.get().cloned()
+    }
+
     /// The SPOE filter which `send-spoe-group` rules of `proxy` mean.
     pub fn spoe(&self, proxy: &[u8], engine: &[u8]) -> Option<Rc<RefCell<Box<dyn Filter>>>> {
         let filters = self.filters.borrow();

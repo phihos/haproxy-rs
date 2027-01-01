@@ -114,6 +114,12 @@ unwind): a file `x.gdb` with `catch syscall sched_yield`, `commands`, `bt 8`, `c
 and `gdb -batch -x x.gdb BINARY`. A `BINARY` which is a shell script around `strace` leaves haproxy running when the
 script's `kill` comes: look with `pgrep -af` afterwards.
 
+What one piece of a body costs: `icount.py` in the `fcgi` (`MPX=1 CONNS=20 SIZE=1048576/8184`) or `h2up`
+(`SIZE=1048576`) mode and again with `SIZE=100`, the difference by the number of pieces, per function (`sum OUT N self`
+of both). Take the before from a build made as the after is (`quick` and the shipped profile differ by a fifth), and
+from the commit one starts from: a term which an older build showed was already gone. A filter of any kind sends a
+wait down the path with boxes, so count with `fcgi-app` or a filter too, not only a plain server.
+
 `scripts/fdstate.py BINARY` gives what `show sess all` and `show fd` say of each connection's descriptor after a
 request which came at once, late, split or on a kept connection (`FD_POLL_IN`), and of transfers nobody reads
 (`ACTIVE_W` of a blocked write, `READY_R` of a full read), which hap-net notes per descriptor. Whether a

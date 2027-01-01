@@ -4,7 +4,9 @@ instructions go.
 
     icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep queue track track3 stickon close cache stats ret retclose log closelog tcp h2 h2ret h2up fcgi
 (`fcgi` is `keep` with a FastCGI application, ../../compare-fastcgi/scripts/fcgi_app.rs, as the server, which answers
-with SIZE bytes, default 100)
+with SIZE bytes, default 100. SIZE=BYTES/RECORD sets the size of its records; MPX=1 takes several requests on a connection
+to it. SIZE also makes the answer of the HTTP/2 server of `h2up` larger. What one piece of a body costs is the
+difference of a large SIZE and 100 by the number of pieces.)
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
     icount.py sum OUT N callees PATTERN [TOP]     what the functions which match spend it in, their callees included
@@ -101,6 +103,8 @@ def configure(d, mode, fe, be):
         bk = bk.rstrip(" \n") + " maxconn 8\n"
     if mode == "fcgi":
         bk = "backend be\n  use-fcgi-app app\n  server s1 127.0.0.1:%d proto fcgi\nfcgi-app app\n  docroot /srv/www\n" % be
+        if os.environ.get("MPX"):
+            bk = bk.replace("backend be\n", "backend be\n  http-reuse always\n") + "  option keep-conn\n  option mpxs-conns\n  option get-values\n"
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
     return d + "/c.cfg"
 
@@ -174,12 +178,19 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
             sink = subprocess.Popen([sys.executable, "-c", "import socket,sys\ns=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);s.bind(sys.argv[1])\nwhile 1: s.recv(4096)", d + "/log.sock"]); procs.append(sink)
         if mode in ("h2up", "cache"):
             # For the cache the answer has to say how long it is fresh.
-            open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nfrontend o\n  bind 127.0.0.1:%d %s\n  http-request return status 200 content-type text/plain hdr cache-control max-age=600 string %s\n" % (be, "proto h2" if mode == "h2up" else "", "x"*100))
+            body = "  http-request return status 200 content-type text/plain hdr cache-control max-age=600 string %s\n" % ("x"*100)
+            if os.environ.get("SIZE") and mode == "h2up":
+                # Too large for `return`: an HTTP/1 server behind the origin.
+                real = port_low()
+                procs.append(subprocess.Popen([LOAD, "serve", str(real)]))
+                body = "  timeout server 300s\n  timeout connect 50s\n  http-request set-path /%s\n  server s 127.0.0.1:%d\n" % (os.environ["SIZE"], real)
+            open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nlisten o\n  bind 127.0.0.1:%d %s\n%s" % (be, "proto h2" if mode == "h2up" else "", body))
             procs.append(subprocess.Popen([REF, "-f", d + "/o.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         elif mode == "fcgi":
             source = os.path.join(HERE, "../../compare-fastcgi/scripts/fcgi_app.rs")
             subprocess.run(["rustc", "-O", source, "-o", d + "/app"], check=True)
-            procs.append(subprocess.Popen([d + "/app", "%d=%s" % (be, os.environ.get("SIZE", "100"))]))
+            port = ("m:%d" if os.environ.get("MPX") else "%d") % be
+            procs.append(subprocess.Popen([d + "/app", "%s=%s" % (port, os.environ.get("SIZE", "100"))], stderr=subprocess.DEVNULL))
         elif not mode.startswith("ret") and mode not in ("h2ret", "stats"):
             procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
         cfg = configure(d, mode, fe, be)

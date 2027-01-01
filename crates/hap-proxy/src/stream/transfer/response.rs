@@ -1771,7 +1771,9 @@ pub(super) fn receive_response<'r>(
                 .as_ref()
                 .and_then(|_| source.unbuffered_body_left());
             let signal = stream.lua_signal.clone().filter(|_| !content.done());
-            let poke = filters.as_ref().map(|f| f.poke());
+            // Only a filter which can be told something is listened for: the others of a response,
+            // as the one of `fcgi-app`, would cost every wait a box.
+            let poke = filters.as_ref().and_then(|f| f.poke_asked_for());
             let at_once = (expired || timed_out).then_some(ReadError::TimedOut);
             let read = if signal.is_none() && poke.is_none() {
                 parked!(tokio::select! {
