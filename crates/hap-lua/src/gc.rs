@@ -441,6 +441,8 @@ impl Lua {
         self.begin_cycle();
         self.atomic();
         self.sweep_some(usize::MAX);
+        // Only here: a cycle in steps would have one long step for it.
+        self.heap.cut();
     }
 
     /// What is done when more has been allocated than the threshold: all of a collection while the heap is small,
@@ -762,7 +764,6 @@ impl Lua {
             return;
         }
         heap.cycle = Cycle::default();
-        heap.cut();
         // What stays, and what was allocated while the sweep went on.
         heap.total = (at.live + heap.total)
             .saturating_sub(at.base)

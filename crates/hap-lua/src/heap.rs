@@ -69,7 +69,7 @@ impl<T> Arena<T> {
         self.free.shrink_to_fit();
     }
 
-    /// After a collection: gives the room of the free slots at the end back, if they are more than half of a
+    /// After a full collection: gives the room of the free slots at the end back, if they are more than half of a
     /// large arena. An object is where its handle says, so what lies below a live one stays. A free list
     /// which loses entries keeps its order.
     fn cut(&mut self) {
@@ -253,7 +253,7 @@ impl Heap {
         self.interned.trim();
     }
 
-    /// [`Arena::cut`] for every arena, when a collection has swept them all.
+    /// [`Arena::cut`] for every arena, when a full collection has swept them all.
     pub fn cut(&mut self) {
         self.strings.cut();
         self.tables.cut();
