@@ -1,5 +1,5 @@
 title = "Copies of a FastCGI body on its way to the client"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["fcgi-cost-rest", "cache-forward-h2"]
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-http/src/h1/body.rs", "crates/hap-http/src/fcgi/", "crates/hap-http/src/message/"]
