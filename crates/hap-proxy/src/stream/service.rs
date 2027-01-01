@@ -392,7 +392,11 @@ async fn pass_body(
     let room = usize::try_from(client.body_room()?).unwrap_or(usize::MAX);
     let piece = service.body();
     let left = usize::try_from(service.to_forward()).unwrap_or(usize::MAX);
-    let count = left.min(most).min(room);
+    let mut count = left.min(most).min(room);
+    // A multiplexed client's side puts pieces together itself.
+    if client.multiplexed() {
+        count = count.min(piece.len());
+    }
     if piece.is_empty() || count == 0 || count >= left {
         return None;
     }
