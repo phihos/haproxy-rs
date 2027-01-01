@@ -58,6 +58,18 @@ checks in C where ours has a few more, the same at 1000 servers. The same oversl
 under load. Count on a `quick` build: a debug build's longer turns merge sooner and flatter the figure. A time which a check
 is armed from comes from `checks::now`, never from `Instant::now()`.
 
+A shipped build kept from earlier in the day is no base here when checks have changed since: a build of main from before
+`checks-idle` made a change of pacing look like 120 switches a second fewer with no client at all. Compare the row without
+a client first; base, twin and new must agree there unless the change is meant to reach it.
+
+Pacing by the connections of each thread instead of the process's was tried (`checks-pace`) and not taken: with one idle
+client nothing changes at 100 servers at 1, 2 and 4 threads; at 1000 servers it saves a fifth to a third of the context
+switches and costs about a tenth more CPU.
+
+A thread-local count of connections no command shows. To see that one comes back to zero, print it for a while from where it changes, run every end of a connection over all kinds of
+listener (HTTP/1, HTTP/2, TLS, QUIC through a `server quic4@` of the same process, reverse HTTP, stats socket,
+`log-forward`, peers) with `nbthread 4`, and take the last line of each thread.
+
 `scripts/times.py c=<reference> ours=BINARY --secs=600 [--spread=20]` shows the spread at the start, the gaps (with
 `fastinter`, `downinter`, agent checks) and the drift, both builds at once. C itself drifts 1 to 4 ms a check.
 
