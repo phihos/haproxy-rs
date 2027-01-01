@@ -715,9 +715,6 @@ async fn forward_body(
                 && !head_waits
                 && !lane.wants()
                 && forwarding.is_some()
-                // The first read of the body goes into C's buffer as a whole, and takes
-                // what the client has sent behind the body with it.
-                && read_yet
                 && message.is_empty()
                 && !progress.upgrade_asked
                 && !writer.cut

@@ -780,7 +780,12 @@ impl Request for H1Request<'_> {
     }
 
     fn lendable(&self) -> Option<u64> {
-        let plain = self.reader.trace.is_none() && self.room.is_none() && !self.refused.get();
+        // The first read of the body goes into C's buffer as a whole, and takes
+        // what the client has sent behind the body with it.
+        let plain = self.reader.read_behind_head
+            && self.reader.trace.is_none()
+            && self.room.is_none()
+            && !self.refused.get();
         self.parser
             .body_left()
             .filter(|&left| plain && left != 0 && !self.parser.is_done())

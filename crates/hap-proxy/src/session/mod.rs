@@ -570,6 +570,7 @@ fn read_request(
                 if let Some(h1s) = &mut front.h1s
                     && h1s.message.request_line().is_some()
                 {
+                    front.reader.read_behind_head = false;
                     return Request::Head;
                 }
             }

@@ -110,6 +110,8 @@ pub struct Reader<R> {
     asked: bool,
     /// A read of the current request's body has had to be waited for.
     pub body_awaited: bool,
+    /// Something has been read since the head of the request was parsed.
+    pub read_behind_head: bool,
     /// The next wait with nothing buffered brings no bytes ([`Reader::await_only`]).
     peeks: bool,
     /// Bytes taken from the front since the buffer was last empty.
@@ -138,6 +140,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             most: capacity,
             asked: false,
             body_awaited: false,
+            read_behind_head: false,
             peeks: false,
             taken: 0,
             held: 0,
@@ -371,6 +374,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                     self.taken = 0;
                 }
                 self.heard = crate::clock::now();
+                self.read_behind_head = true;
                 self.held = if n > room / 2 { self.held + n } else { 0 };
                 Ok(n)
             }
