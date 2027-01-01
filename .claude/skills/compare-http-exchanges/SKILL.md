@@ -161,6 +161,15 @@ the p50 and p99 of a light client beside them, in the clear and with TLS; `KINDS
 a few requests and HTTP/2 (`conns.rs`). TLS with and without resumption, one connection at a time:
 `compare-tls-handshakes/scripts/hscost.py C ship twin ec-X25519`.
 
+A gap in CPU per connection of a few us is most likely the machine: equal builds differ by 15 us at five requests a
+connection when others are at work (item short-kept looked for 13 us and found none). Look at user and system time apart,
+count system calls per connection (`perfcount.sh`), and sample with `perf record -e cpu-clock` (kernel symbols
+resolve; `perf stat` has no cycles or cache misses here). A network of its own, where nobody else's segments are counted
+in `/proc/net/snmp`: `unshare -n` and then bring `lo` up with the `SIOCSIFFLAGS` ioctl (there is no `ip`).
+
+The `epoll_ctl` DEL before a close cannot be left out under tokio (1.55): `AsyncFd` deregisters as it is dropped, and
+where that fails, as it does for a descriptor closed first, it keeps the registration's memory. It costs about 0.25 us.
+
 Where a new connection's cost lies: `strace -f` of four connections made one after another, ours beside C, shows the
 calls in order (counts of `perfcount.sh` hide which is extra; `grep -v SIG` would drop every `send`). In January 2027
 that showed an `epoll_ctl` pair and a turn of the poller which C does not make. Who makes the poller ask: `gdb -batch`
