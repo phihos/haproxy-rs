@@ -1,5 +1,5 @@
 title = "What a tracked request costs, and the queue's lock with several threads"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["request-thin-rest"]
 touches = ["crates/hap-stick/", "crates/hap-proxy/src/stick/", "crates/hap-proxy/src/stream/context.rs", "crates/hap-proxy/src/stream/queue.rs"]
