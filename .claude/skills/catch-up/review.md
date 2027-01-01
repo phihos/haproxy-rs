@@ -167,3 +167,8 @@ Retrospective of 1 January 2027, tenth (queue-cost, hit-time, h1-bulk-last, h2-b
 item made of leftovers opens with one table of all its points, shipped build, C and twin, and drops what is no gap before any code is read. One hand-in went back for a fault of ours which its author had found and called older: where the new code runs through the same place it is mended in the same item.
 What random bodies had not found in weeks a matrix of sizes around a buffer's edge found at once; write one for every limit a body, head or frame can meet.
 Fault of the coordinator: two checks of a review had not run for want of `OURS=` and their output was cut to the last lines, which looked like nothing to report; a check counts once its number of cases is read.
+
+Retrospective of 1 January, eleventh (p99-threads to sticky-back): eight merges, no refusal. Three times a check of the coordinator's own had compared nothing: a helper deleted to make room (`target/debug/examples/lua-run`, keep it), a budget
+too small for its areas (`--budget` is for all of them; give http1-exchange 300 seconds under load), and a cache scenario whose cache did not take the objects. So look at the number of cases, and at one proof that the case is the one meant
+(a hit which says it is a hit), before the result. Implementers waited while merges stood in a row: an active item whose branch is finished reserves only what it changed, so cut its `touches` to that and start the next before the merge.
+A differing case of a random sample turned into an item at once found lost log messages; a column "lost" in a table of speed found transfers which stop. Of two speed items which had instruction counts as their aim, neither changed the time.
