@@ -1,5 +1,5 @@
 title = "HTTP/3 transfers of ours which come to a stop"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["quic-cost-now"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/"]
