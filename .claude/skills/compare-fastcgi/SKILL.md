@@ -116,6 +116,21 @@ each stream at each turn shows at `--busy 400`, not in a count of one kept reque
 - `h2load --rps` counts requests as `errored`, though no connection failed and every log line is a 200, once answers
   take longer than its tick: compare latencies, and check for lost requests without `--rps`.
 
+To find where a multiplexed load's CPU goes beside C (100 kB answers, 400 clients; 143 against 104 us a request at the
+time of writing, kernel alike):
+
+- `perf record -e cpu-clock` (the one under `/usr/lib/linux-tools-*/`) flat on both, self time grouped into kernel,
+  allocator, copies, the FastCGI mux, HTTP parsing, scheduler and the stream (`compare-http-exchanges/scripts/split.py`
+  does a grouping of this kind). Then the stream's futures were the largest term, not `fcgi/`.
+- Run the same clients against an HTTP/1 server too: what both have is not FastCGI's.
+- A record is a wake-up of its stream in both: count `take` and `readable` per request before blaming wake-ups.
+- `--call-graph=dwarf` does not unwind out of glibc's `memcpy`: to see who copies how much, attach gdb to the warm proxy
+  with a breakpoint on `__memcpy_avx512_unaligned_erms` which reads `$rdx` and the caller and counts a few thousand.
+- callgrind writes no output for a haproxy run as root ("can not open cache simulation output file") unless `global` has
+  `chroot /`.
+- `RUSTC_BOOTSTRAP=1 cargo rustc -p hap-proxy --lib -- -Zprint-type-sizes` shows what a connection's task holds. An
+  `async fn` keeps each argument twice, which an idle connection pays for.
+
 ## Ends (`term_events`)
 
 The server's mux and endpoint slots come from two places of mux_fcgi.c: `fcgi_conn_report_term_evt` (the connection:
