@@ -1,0 +1,16 @@
+title = "Turns of HTTP/2, and what a stalled transfer keeps"
+status = "ready"
+priority = 7
+depends_on = ["h1-bulk-last", "h2-bulk-last", "p99-threads"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_process_demux(), h2_recv()"]
+vtc = []
+details = """
+Left by h1-bulk-last, 1 January (compare-http-exchanges).
+1. Small requests beside 8 transfers of 1 MB (`BULK= h1mixed.py`), p50 in us, C and ours, shipped build of 01:03 under load 5 to 6: uploads of HTTP/2 clients 3523 and 8968, downloads from HTTP/2 servers 2490 and 6074, TLS uploads 4159 and 5654, `mode tcp` 3906 and 6095 down, 3522 and 6668 up, HTTP/1 1229 and 1672 down, 1434 and 2145 up. Repeat with the shipped build of the day, load below 3, more rounds: two equal builds differed by 1.55 times. HTTP/2 has turns of its own in `h2/`; `mode tcp` shares the reader, does it mark small exchanges?
+2. Tried for HTTP/1 and dropped: only 2 or 4 transfers back between two looks for events: 20 to 30% more CPU a GB and no better p50.
+3. Stalled transfers, kB each of 900 (`stall_memory.py`), C and ours: download unread 11.6 and 13.6, download paused 8.0 and 12.7, upload paused 5.7 and 11.5, upload unread 21.1 and 28.2. Massif: the largest part beside the piece of 16 kB is the box of `serve_request` in session/ (4.5 kB), then that of `send_request` (1.5 kB). What lives in them across the waits, and what of it could be in a box of its own?
+4. 1 MB sent at once by a server: C sends full pieces of 16384, ours a few short ones (11264 to 14463); with a paced server they are equal.
+5. `down_sends.py`, case `two 16000 16000`: C sends 15275, 778, 15550, 458, 7, ours 15275, 778, 786, 15229.
+"""
