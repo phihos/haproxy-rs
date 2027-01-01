@@ -4,7 +4,7 @@
     quiet.sh python3 -B bulk_streams.py ROUNDS NAME=BINARY...
 
 CASES=kind-streams-threads,... picks: kinds h2up h2down h3up h3down h1up h1down (h1: HTTP/1 client, HTTP/2 server;
-there `streams` doubles the connections) and h2tun (`CONNECT` tunnels of one HTTP/2 connection, upload, to a sink), MB the megabytes a case (1000; 300 for HTTP/3). The default is HTTP/2 and
+there `streams` doubles the connections) and h2tun (`CONNECT` tunnels of one HTTP/2 connection, upload, to a sink), MB the megabytes a case (1000; 300 for HTTP/3), SIZE the bytes of a body (1048576). The default is HTTP/2 and
 HTTP/3 clients with 1 and 10 streams a connection, on 1 and 4 threads. TRACE=FILE: the proxy's system calls, counted
 by `strace -c` (one case and one binary; the CPU figures are then worth nothing). The server is the reference (`mode haterm`); of
 an HTTP/3 client the reference in front is the client (`server quic4@`) and h2load speaks HTTP/1 to it. A run which
@@ -19,7 +19,8 @@ base = 22000 + os.getpid() % 900 * 8
 ORIGIN, H2, QUIC, GW, ORIGIN2, H1, TUN, SINK = range(base, base + 8)
 certs = ROOT + "/crates/hap-tls/src/client/testdata"
 open(d + "/s.pem", "w").write(open(certs + "/server.crt").read() + open(certs + "/server.key").read())
-open(d + "/body", "wb").write(os.urandom(1 << 20))
+SIZE = int(os.environ.get("SIZE", str(1 << 20)))
+open(d + "/body", "wb").write(os.urandom(SIZE))
 DFLT = "defaults\n  mode http\n  timeout client 30s\n  timeout server 30s\n  timeout connect 5s\n"
 open(d + "/origin.cfg", "w").write(f"global\n  nbthread 2\n  maxconn 4000\ndefaults\n  mode haterm\n  timeout client 30s\nfrontend f\n  bind 127.0.0.1:{ORIGIN}\nfrontend f2\n  bind 127.0.0.1:{ORIGIN2} proto h2\n")
 for n in (1, 4):
@@ -46,7 +47,7 @@ def load(kind, m, n):
     elif h3: cmd += ["--h1"]
     else: cmd += [f"-m{m}"]
     if kind.endswith("up"): cmd += ["-d", d + "/body", f"http://127.0.0.1:{GW if h3 else H1 if h1s else H2}/"]
-    else: cmd += [f"http://127.0.0.1:{GW if h3 else H1 if h1s else H2}/?s=1m"]
+    else: cmd += [f"http://127.0.0.1:{GW if h3 else H1 if h1s else H2}/?s={SIZE}"]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=25).stdout
     assert f"{n} succeeded" in out, (kind, current[0], out[-700:])
 SINK_SERVER = """
@@ -119,7 +120,7 @@ try:
                         load(kind, m, 1 if kind == "h2tun" else 100)
                         a = cpu(p); w = time.time()
                         # A tunnel is loaded by the megabyte, the rest by the request of one MB.
-                        load(kind, m, total)
+                        load(kind, m, total if kind == "h2tun" else total * (1 << 20) // SIZE)
                         b = cpu(p); w = time.time() - w
                         res.setdefault((case, name), []).append(tuple((y - x) / total for x, y in zip(a, b)) + (total / w / 1000,))
                         break

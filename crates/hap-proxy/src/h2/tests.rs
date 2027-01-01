@@ -608,7 +608,10 @@ fn output_which_waits_is_kept_in_one_buffer() {
     let mut written = 8;
     // Nothing new: the buffer stays as it is.
     super::join_output(&link, &mut output, &mut written);
-    assert_eq!((output.as_slice(), written), (&b"written and waiting"[..], 8));
+    assert_eq!(
+        (output.as_slice(), written),
+        (&b"written and waiting"[..], 8)
+    );
     link.borrow_mut().out.extend_from_slice(b" more");
     super::join_output(&link, &mut output, &mut written);
     assert_eq!((output.as_slice(), written), (&b"and waiting more"[..], 0));

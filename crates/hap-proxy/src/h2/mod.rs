@@ -357,6 +357,7 @@ fn serve(
                     .options
                     .on
                     .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+                zero_copy: shared.global.tune.h2_zero_copy_send && shared.global.tune.fast_forward,
             };
             (parsing, sending)
         };

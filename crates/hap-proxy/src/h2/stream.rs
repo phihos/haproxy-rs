@@ -34,6 +34,9 @@ pub struct Sending {
     pub max_headers: usize,
     /// `option http-drop-response-trailers` of the frontend.
     pub drop_trailers: bool,
+    /// `tune.h2.zero-copy-fwd-send` and `tune.disable-fast-forward`: whether the body of a service goes into
+    /// frames without its stream.
+    pub zero_copy: bool,
 }
 
 /// One stream of a connection.
@@ -108,7 +111,7 @@ impl Early {
 }
 
 /// How far the response is.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default)]
 struct Sent {
     /// Data has been left in the message since it was last empty.
     kept: bool,
@@ -120,6 +123,13 @@ struct Sent {
     tunnel: bool,
     /// Frames the stream has written itself since the others had a turn.
     written: u8,
+    /// A service has offered to hand its body past the stream. C then ends the response with a frame
+    /// of its own: the data goes by `h2_done_ff`, which sets no END_STREAM.
+    forwarded: std::cell::Cell<bool>,
+    /// What a service has handed past the stream and does not fill a frame yet. C fills one from as
+    /// many blocks of its object as it takes, and ours lie in pieces. Only followed by more: the
+    /// last of a body goes through the stream.
+    carried: Vec<u8>,
 }
 
 /// How many frames of a body a stream writes before the others get a turn. C's `h1_fastfwd`
@@ -876,6 +886,30 @@ pub struct H2Response<'a> {
 }
 
 impl H2Response<'_> {
+    /// The largest DATA frame which an empty buffer takes of a service's body.
+    fn frame_most(&self) -> usize {
+        let conn = self.link.borrow();
+        (conn.peer_frame_size as usize).min(conn.config.bufsize - hap_http::h2::FRAME_HEADER_SIZE)
+    }
+
+    async fn send_carried(&mut self, inactivity: Option<Duration>) -> Result<(), SendError> {
+        let (link, sid) = (&self.link, self.sid);
+        send_data(
+            link,
+            sid,
+            &self.sent.carried,
+            false,
+            false,
+            false,
+            inactivity,
+        )
+        .await?;
+        self.sent.carried.clear();
+        self.sent.waiting = None;
+        self.sent.data = true;
+        Ok(())
+    }
+
     /// The message cannot be put into HTTP/2: the stream is reset.
     fn unwritable(&self) -> SendError {
         stream_error(
@@ -930,8 +964,18 @@ impl H2Response<'_> {
                         let tunnel = stream.flags.tunnel;
                         (stream.flags.bodyless_response && !tunnel, tunnel)
                     };
-                    let end = ended && message.is_empty() && !tunnel && !self.sent.tunnel;
-                    let data: &[u8] = if skip { &[] } else { &data };
+                    let end = ended
+                        && message.is_empty()
+                        && !tunnel
+                        && !self.sent.tunnel
+                        && !self.sent.forwarded.get();
+                    let mut data: &[u8] = if skip { &[] } else { &data };
+                    if !self.sent.carried.is_empty() {
+                        let n = data.len().min(self.frame_most() - self.sent.carried.len());
+                        self.sent.carried.extend_from_slice(&data[..n]);
+                        data = &data[n..];
+                        self.send_carried(inactivity).await?;
+                    }
                     let alone = message.is_empty();
                     let taken =
                         send_data(&self.link, self.sid, data, end, alone, leave, inactivity)
@@ -1166,6 +1210,40 @@ impl Response for H2Response<'_> {
         frame_room(&self.link, self.sid, left, inactivity)
             .await
             .map(Some)
+    }
+
+    fn body_room(&self) -> Option<u64> {
+        let conn = self.link.borrow();
+        let stream = conn.streams.get(&self.sid)?;
+        if !self.sending.zero_copy
+            || !stream.flags.headers_sent
+            || stream.flags.bodyless_response
+            || stream.flags.tunnel
+        {
+            return None;
+        }
+        drop(conn);
+        self.sent.forwarded.set(true);
+        Some(self.frame_most().saturating_sub(self.sent.carried.len()) as u64)
+    }
+
+    async fn send_body(
+        &mut self,
+        data: &[u8],
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        if self.sent.carried.len() + data.len() < self.frame_most() {
+            self.sent.carried.extend_from_slice(data);
+            return Ok(());
+        }
+        if self.sent.carried.is_empty() {
+            send_data(&self.link, self.sid, data, false, false, false, inactivity).await?;
+            self.sent.waiting = None;
+            self.sent.data = true;
+            return Ok(());
+        }
+        self.sent.carried.extend_from_slice(data);
+        self.send_carried(inactivity).await
     }
 
     /// Not where the connection is traced, which says of each frame where it came from.
