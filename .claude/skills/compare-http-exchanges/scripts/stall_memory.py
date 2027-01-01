@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """stall_memory.py BINARY N: VmRSS a transfer of N which stand still: downloads which the client does not read or the server
-pauses, uploads which the server does not read or the client pauses. Run it for the reference too. Each kind has a proxy
+pauses, uploads which the server does not read or the client pauses. Run it for the reference too. `FILTERS=` puts filter lines on the proxy.
+Each kind has a proxy
 of its own: one which has had another kind holds freed buffers, and the next one seems to cost nothing.
 
 `stall_memory.py BINARY N KIND...` runs only those. `SMAPS=1` says by kind of mapping where it went: at N=300 ours has 4 to
@@ -43,7 +44,9 @@ def accept():
 threading.stack_size(65536)
 threading.Thread(target=accept,daemon=True).start()
 port=free(); port2=free()
-open(f'{W}/c','w').write("global\n"+(" chroot /\n" if VALGRIND else "")+f" nbthread 1\n maxconn 1000\ndefaults\n mode http\n timeout client 60s\n timeout server 60s\n timeout connect 5s\nfrontend f\n bind 127.0.0.1:{port}\n default_backend b\nfrontend f2\n bind 127.0.0.1:{port2} proto h2\n default_backend b\nbackend b\n server s 127.0.0.1:{sp}\n")
+# FILTERS="filter x ...;;http-response ...": lines of both frontends.
+filters=''.join(f' {l}\n' for l in os.environ.get('FILTERS','').split(';;') if l)
+open(f'{W}/c','w').write("global\n"+(" chroot /\n" if VALGRIND else "")+f" nbthread 1\n maxconn 1000\ndefaults\n mode http\n timeout client 60s\n timeout server 60s\n timeout connect 5s\nfrontend f\n bind 127.0.0.1:{port}\n{filters} default_backend b\nfrontend f2\n bind 127.0.0.1:{port2} proto h2\n{filters} default_backend b\nbackend b\n server s 127.0.0.1:{sp}\n")
 def rss():
     return int([l for l in open(f'/proc/{p.pid}/status') if l.startswith('VmRSS')][0].split()[1])
 def parts():

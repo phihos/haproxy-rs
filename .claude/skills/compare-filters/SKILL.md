@@ -252,7 +252,14 @@ unfiltered). What the small requests beside it wait, `h1mixed.py` with the same 
 A turn of the others costs an `epoll_wait`. The reads take their own (`Reader::fill`), so a loop needs one of its own only
 where it can go on without reading: ask `Chain::idle_behind_write` before a turn for what a write has made room for.
 
-`download_sums.py BINARY` checks 1 MB responses through each built-in filter by their checksums.
+`download_sums.py BINARY` checks 1 MB responses through each built-in filter by their checksums. `random_sums.py BINARY SEED` does random
+sizes up to 3 MB both ways, decompression included, with slow peers and ones which leave. Decompression does nothing
+without `decompression mode-res auto`, and a check which unpacks what arrives cannot tell.
+
+Memory per slow reader of a filtered body: `stall_memory.py` of compare-http-exchanges with `FILTERS=`.
+
+A change of who copies what is only told by a build with the release profile: a `quick` build spent 30% more CPU than
+the reference per GB compressed where the shipped one spends 10% less.
 
 `h2_filters` of `cases.sh` goes by the clock: `compressed-pieces`, `tunnel-data`, `lua-two` and `lua-wait` differ in one run
 and not in the next, in builds alike.
