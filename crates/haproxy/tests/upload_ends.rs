@@ -149,8 +149,10 @@ fn a_server_gets_nothing_of_a_body_which_a_filter_meets_as_bad() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let to = server.local_addr().unwrap().port();
     let port = free_port();
-    let config =
-        std::env::temp_dir().join(format!("haproxy-bad-body-{}-{port}.cfg", std::process::id()));
+    let config = std::env::temp_dir().join(format!(
+        "haproxy-bad-body-{}-{port}.cfg",
+        std::process::id()
+    ));
     std::fs::write(
         &config,
         format!(
