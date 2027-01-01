@@ -119,6 +119,8 @@ pub struct Reader<R> {
     /// What the reads have brought since the others last had a turn or there
     /// was not about a full read to be had.
     held: usize,
+    /// What is read now is worked on byte by byte ([`Reader::owes_turn`]).
+    pub long_work: bool,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
     /// A read has found that the peer sends nothing more.
@@ -144,6 +146,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             peeks: false,
             taken: 0,
             held: 0,
+            long_work: false,
             errno: None,
             ended: false,
             glitched: Glitched::Tolerated,
@@ -279,10 +282,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     ///
     /// C reads one buffer for each busy connection between two looks for
     /// events. A small exchange waits that often behind all of them, so beside
-    /// such ones a turn is two reads here; each turn has its price, and without
-    /// them it is [`TURN_READS`].
+    /// such ones a turn is two reads here, and one where each byte is worked on
+    /// ([`Reader::long_work`]: compression takes far longer than the turn's
+    /// price); each turn has its price, and without them it is [`TURN_READS`].
     pub fn owes_turn(&self) -> bool {
-        self.spent() || self.held > self.capacity && small_ones_wait()
+        self.spent() || self.over_share() && small_ones_wait()
+    }
+
+    /// Whether the turn has had what it gets beside small exchanges.
+    fn over_share(&self) -> bool {
+        self.held > if self.long_work { 0 } else { self.capacity }
     }
 
     /// Whether this turn has had its [`TURN_READS`] buffers: also what only
@@ -523,6 +532,24 @@ mod tests {
     use std::task::Waker;
 
     use super::*;
+
+    #[test]
+    fn a_body_which_is_worked_on_has_one_read_a_turn_beside_small_exchanges() {
+        let (near, mut far) = tokio::io::duplex(4000);
+        let mut reader = Reader::new(near, 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(
+            pin!(far.write_all(&[0; 4000]))
+                .poll(&mut context)
+                .is_ready()
+        );
+        assert!(pin!(reader.fill()).poll(&mut context).is_ready());
+        assert!(!reader.over_share());
+        reader.long_work = true;
+        assert!(reader.over_share());
+        reader.turn_had();
+        assert!(!reader.over_share());
+    }
 
     #[test]
     fn waiting_and_an_emptied_buffer_hold_nothing() {

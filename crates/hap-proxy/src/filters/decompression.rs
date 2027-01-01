@@ -365,6 +365,10 @@ impl Filter for DecompressionFilter {
         direction == self.direction && self.decoder.is_some()
     }
 
+    fn works_per_byte(&self, direction: Direction) -> bool {
+        self.wants_body(direction)
+    }
+
     fn payload(
         &mut self,
         _: Direction,

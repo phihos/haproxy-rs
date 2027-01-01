@@ -279,6 +279,14 @@ impl Source<'_> {
         matches!(self, Source::H1 { reader, .. } if reader.owes_turn())
     }
 
+    /// Says whether what comes of the body is worked on byte by byte, which shortens the turns
+    /// beside small exchanges. The connection may have served a response of which it was not so.
+    pub fn set_long_work(&mut self, long: bool) {
+        if let Source::H1 { reader, .. } = self {
+            reader.long_work = long;
+        }
+    }
+
     pub fn turn_had(&mut self) {
         if let Source::H1 { reader, .. } = self {
             reader.turn_had();

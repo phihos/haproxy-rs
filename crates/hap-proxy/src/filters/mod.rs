@@ -253,6 +253,12 @@ pub(crate) trait Filter {
         false
     }
 
+    /// Whether it does much with each byte of the body of `direction`, so that who passes much of it
+    /// keeps the others of the thread waiting.
+    fn works_per_byte(&self, _direction: Direction) -> bool {
+        false
+    }
+
     /// Whether it may give more than it takes, up to the room there is.
     fn expands(&self, _direction: Direction) -> bool {
         false

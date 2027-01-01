@@ -5,7 +5,7 @@ HTTP/1 and HTTP/2, slow readers and writers, peers which leave in the middle.
     random_sums.py BINARY SEED [CASES]
 
 A body which arrives whole and different, or short with a clean end, is wrong; so is one which does not arrive from a client which
-stays. Prints each wrong case and `CASES cases, WRONG wrong, alive: True`. Run the reference first: it has to say 0. Needs curl."""
+stays. `TIMES=10` multiplies the sizes. Prints each wrong case and `CASES cases, WRONG wrong, alive: True`. Run the reference first: it has to say 0. Needs curl."""
 import gzip, hashlib, os, random, resource, shutil, socket, subprocess, sys, tempfile, threading, time, zlib
 resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 threading.stack_size(1 << 19)
@@ -161,6 +161,7 @@ for i in range(CASES):
     size = rng.choice([0, 1, 5000, 16000, 100000, 1 << 20, 3 << 20])
     if "slow" in name or name == "comp-bwlim":
         size = min(size, 1 << 20)
+    size *= int(os.environ.get("TIMES", "1"))
     cases.append(dict(seed=rng.randrange(1 << 30), up=up, filter=name, size=size + rng.randrange(3),
                       chunked=rng.random() < 0.4, pause=rng.random() < 0.4, slow=rng.random() < 0.2,
                       leaves=rng.random() < 0.15, h2=rng.random() < 0.3))

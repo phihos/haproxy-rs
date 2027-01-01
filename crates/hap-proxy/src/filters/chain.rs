@@ -739,6 +739,11 @@ impl Chain {
         })
     }
 
+    /// Whether a data filter of `direction` does much with each byte it is given.
+    pub fn works_per_byte(&self, direction: Direction) -> bool {
+        self.any_data_filter(direction, |f| f.works_per_byte(direction))
+    }
+
     /// Whether a data filter of `direction` may give more than it takes.
     pub fn expands(&self, direction: Direction) -> bool {
         self.any_data_filter(direction, |f| f.expands(direction))
