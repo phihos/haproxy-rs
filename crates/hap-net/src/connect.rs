@@ -353,11 +353,12 @@ impl Connecting {
         self.transport.local_address()
     }
 
-    /// Waits for the connection to be established. Dropping this gives it up.
+    /// Our end, whose address is asked for only if something wants it.
     pub fn local_end(&self) -> LocalEnd {
         self.transport.local_end()
     }
 
+    /// Waits for the connection to be established. Dropping this gives it up.
     pub async fn established(mut self) -> Result<Transport, ConnectError> {
         self.ready().await?;
         Ok(self.transport)
