@@ -243,7 +243,8 @@ remember that a read behind `biased; .. ready(())` must not wait for a turn (`Re
 ## CPU a MB of bodies
 
 `scripts/bulk_streams.py ROUNDS C=REF/haproxy B=before A=after` (release builds, under `quiet.sh`): uploads and
-downloads of HTTP/2 and HTTP/3 clients and of HTTP/2 servers, with 1 and 10 streams and 1 and 4 threads. A high user
+downloads of HTTP/2 and HTTP/3 clients and of HTTP/2 servers, with 1 and 10 streams and 1 and 4 threads; `SIZE=` the
+bytes of a body. A high user
 time with few instructions is copies and allocations: `compare-quic-interop/runtime/sample.py PID SECONDS` on a release
 build (`perf_event_open` works, `perf` is missing) shows `memmove` and `__default_morecore`; what HTTP/2 writes is
 kept in the spare buffers of `h1/spare.rs`, since a buffer grown anew for each write showed as both. callgrind of a
@@ -400,7 +401,8 @@ of many HTTP/1 and HTTP/2 clients over few server connections while the server r
 
 `h2windows.py BIN` and its `--compare` say in which DATA frames a download from an HTTP/1 server reaches an HTTP/2 client,
 over windows from 1 byte to 16 MB and the settings which size them: run it for anything which changes how much of a body is
-read or framed at once.
+read or framed at once. Compare builds of one profile only: a debug build differs from a release one in some 15 of 1900
+cases by arrival times alone (windows of 100 bytes).
 
 A build from before, of your own, when the tree has changed already: `git archive main` into your directory and build it with
 a `CARGO_TARGET_DIR` of its own (`cp -a target/quick` there first, and `touch` the sources). In the worktree's own `target`
@@ -846,6 +848,10 @@ says which functions and which callers the instructions are (`sum`). What it has
 - `scripts/stall_memory.py BINARY 300` gives the memory of a transfer which stands still, in each direction: a buffer
   kept past its send shows here (16 kB a stream) and in no other figure. Measure the shipped build, with 900 transfers:
   a debug build with 300 showed 38 kB where that shows 30, and C 21.
+  kept past its send shows here (16 kB a stream) and in no other figure. Its `h2-` kinds are clients of four streams
+  (no window, nothing read, reset); with `MASSIF=FILE` and 100 of them `massif_peak.py` says who holds the heap (a
+  stripped binary hides it). RSS of one run moves by a third with the machine's load: run C and the builds side by
+  side, twice.
 - `scripts/upload_cpu.py BINARY` gives the CPU per GB of bodies uploaded over HTTP/2: what a copy of a body costs
   (handing a piece on instead of copying it into the HTTP/1 output was 0.06 of 0.41 s/GB of user CPU).
 - `scripts/server_kept.py BINARY` says for each rule which ends a stream whether the server connection serves the
@@ -961,7 +967,9 @@ the first buffer goes through the stream, then what it had kept free for rules (
 own, then the applet fast-forwards and the H1 mux opens one chunk for all the rest (16384 bytes a send).
 `hitsizes.py h1|h2 SIZE REF OURS [-- GLOBALLINE]` prints the sends or DATA frames of a hit: a length body's pieces show
 nowhere else. Behind a data filter (`filter trace` prints each piece) the later parts hold 16336 bytes, without one and
-past the stream's fast-forwarding 16328: C appends by blocks of the cache and keeps room for one more block.
+past the stream's fast-forwarding 16328: C appends by blocks of the cache and keeps room for one more block. Over
+HTTP/2 the cache's and the statistics applets write past the stream once the head is gone, in frames of 16375 and with
+an empty one for END_STREAM (`H2Response::body_room`).
 `cache_hits.py` with a `GLOBAL=` which turns fast-forwarding off shows one or two rounds which C has against itself too.
 
 `cachecost.py hits|misses|many|full|store|vary|footprint <binary>...` measures the cache at size (release builds);
