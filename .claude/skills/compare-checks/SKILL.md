@@ -90,6 +90,16 @@ Any `strace` of a busy proxy (`wake.py`'s `epoll_wait` column, `waits.py`) makes
 and so changes the batches which it counts: judge a change of scheduling by the CPU and context switches which
 `wake.py` reads from `/proc`, and by `beside.py`.
 
+`scripts/wake_side.py <reference> c=<reference> base=.. twin=.. new=..` runs all builds at once, round after round:
+use it to compare builds, as the load of the machine moves `wake.py`'s figures, taken in turn, by half.
+`scripts/instructions.py` gives the instructions of one check (9,000 in C, 12,600 in ours, January 2027: a quarter
+of a millisecond of CPU a second at 1,000 checks, so wake-ups and system calls are what counts).
+
+A thread takes a run of neighbouring checks (`thread_of`), as only checks which fall due within a turn of one
+thread gather into one wake-up: dealt one by one, four threads woke twice as often as one. A change of where
+checks run is judged at 1, 2 and 4 threads. With a client connected the checks are paced, which must not take a
+small batch apart (`checks/pace.rs`).
+
 ## How C reads a check's connection, and how it ends
 
 One `recv` where it comes back short; an end which the poller has reported by then is taken without another
