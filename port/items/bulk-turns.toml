@@ -1,5 +1,5 @@
 title = "Turns of HTTP/2, and what a stalled transfer keeps"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["h1-bulk-last", "h2-bulk-last", "p99-threads"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/"]
