@@ -162,3 +162,8 @@ Retrospective of 1 January 2027, ninth (h2-download-rest, request-thin, checks-c
 one check (11 kB). What did not: hit-cost hunted a gap of 7 us which the shipped build does not have (1.4 there), since its figures came from a release build without the profile; the lesson noted with its merge ("waiting, not work") is wrong for the same reason. The coordinator now keeps a shipped build of a
 recent `main` for the implementers and renews it with every full measurement. Two faults of the coordinator: a merge started before its own sample had ended (wait for `exited with`), and a test called a race whose port a left-over process of his own had held for five hours: look who holds the port
 first (`repeat_test.py` now ends what it leaves).
+
+Retrospective of 1 January 2027, tenth (queue-cost, hit-time, h1-bulk-last, h2-bulk-last, request-thin-rest): five merges, one refusal by a unit test. Ten of the some thirty points were gone or had never been once measured with the shipped build beside a twin: an
+item made of leftovers opens with one table of all its points, shipped build, C and twin, and drops what is no gap before any code is read. One hand-in went back for a fault of ours which its author had found and called older: where the new code runs through the same place it is mended in the same item.
+What random bodies had not found in weeks a matrix of sizes around a buffer's edge found at once; write one for every limit a body, head or frame can meet.
+Fault of the coordinator: two checks of a review had not run for want of `OURS=` and their output was cut to the last lines, which looked like nothing to report; a check counts once its number of cases is read.
