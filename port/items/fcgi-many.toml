@@ -1,0 +1,16 @@
+title = "CPU of many requests multiplexed on a FastCGI connection"
+status = "ready"
+priority = 11
+depends_on = ["fcgi-body-copies"]
+touches = ["crates/hap-proxy/src/fcgi/"]
+subsystems = []
+upstream = ["src/mux_fcgi.c: fcgi_io_cb(), fcgi_process_demux(), fcgi_process_mux()"]
+vtc = []
+details = """
+Left by fcgi-body-copies, 1 January (`mixed.py` of compare-fastcgi).
+1. 400 requests of 100 kB at once on multiplexed connections: 128 us of CPU a request and 4925 answers a second, 81 and 6756 in C; about 135 after the streams are walked only when one waits. Cause not found. Profile both (`perf`, `icount.py`) and name it with its count before changing anything.
+2. 1000 clients with small requests at 10000 a second, multiplexed: p99 187 ms, 97 in C, CPU 37 and 25 us; before the last fixes, so measure again first.
+3. 40 requests of 100 kB, not multiplexed: 82 and 64 us. Tried with a crude build: no copy of the body at all gives nothing at 100 kB and 8% at 1 MB, so the copies are not it.
+4. An idle pair holds 4.8 kB, 3.4 in C.
+5. `timeline.py cases_timeline_random.py` seed 86272000 N=16, `[option httpclose] PUT 1.0 cl nextSHUT` differs, before this item as well: for answers-differ.
+"""
