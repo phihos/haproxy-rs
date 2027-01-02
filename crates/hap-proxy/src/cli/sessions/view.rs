@@ -13,13 +13,15 @@ use tokio::time::Instant;
 
 use crate::stream::registry::{Doing, Identity, Internal, Mux, Role, ServerSide, Wait};
 
+/// `CONNECT` of `enum http_meth_t`.
+const CONNECT: u8 = 7;
+
 /// Whether the response has made a tunnel of an HTTP stream.
 fn is_tunnel(doing: &Doing) -> bool {
     doing.status == Some(101)
         || (doing.method == CONNECT && doing.status.is_some_and(|s| s / 100 == 2))
 }
 
-const CONNECT: u8 = 7;
 /// `GET` and `HEAD` of `enum http_meth_t`.
 const SAFE: [u8; 2] = [1, 2];
 
