@@ -239,6 +239,15 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 - Without `log` settings which need it, C does not keep the request line, and `show-uri` prints no `uri=`.
 - A reference started through a wrapper such as `strace` survives killing the wrapper: end it by its process id.
 
+A standing tunnel of every kind, C beside ours in one call (about 20 seconds a state), and with `--what log` what its
+bytes become in the log and in `show stat`:
+
+    python3 -B .claude/skills/compare-cli/scripts/sess_tunnels.py target/debug/haproxy [--kinds ...] [--states ...]
+
+Mask no short hex numbers: flags are the point. What C shows of the channels and of `sd.kop` goes by how its last reads
+went. Bytes which no socket counts (TLS, HTTP/2, a `101`'s tunnel) come from `Kill::passed`, which the stream's task
+stores into: a new path which moves a tunnel's bytes has to store there too.
+
 ## `show fd` of connections
 
 `scripts/show_fd.py <reference haproxy> target/debug/haproxy [case...]` holds one sort of connection per case (client
