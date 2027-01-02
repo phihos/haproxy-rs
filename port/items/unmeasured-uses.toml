@@ -1,0 +1,21 @@
+title = "Uses without a figure: many certificates, reloads, log forwarding, tokens and passwords"
+status = "ready"
+priority = 9
+depends_on = ["tcp-paths"]
+touches = ["crates/hap-tls/src/", "crates/hap-config/src/", "crates/haproxy/src/", "crates/hap-proxy/src/log/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/auth/", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/ring/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_load_cert(), ssl_sock_switchctx_cbk()", "src/haproxy.c: main()", "src/log.c: syslog_io_handler(), syslog_fd_handler()", "src/jwt.c", "src/auth.c"]
+vtc = []
+details = """
+tcp-paths found thirteen times C's memory in a use which had no row. docs/analysis/runtime-cost.md has none for these either:
+1. One table, shipped build of `main`, twin and C, one and four threads where it matters, machine load beside each figure:
+   a. 1,000 and 10,000 certificates (ECDSA, and some RSA) from a directory and from a crt-list with options each: time of `-c` and of the start until the first answer, memory after the start, new handshakes by SNI a second against one certificate, `show ssl cert`, one `set ssl cert` with commit while requests run (p99);
+   b. a reload in master-worker mode and with `-sf` under requests, with a small configuration, with 5,000 backends of 4 servers, and with the certificates of a: time until the new process answers, requests lost, p99 in the second around it, memory of both processes;
+   c. `log-forward` from UDP and TCP to UDP, TCP and a ring, 200 byte messages: messages a second until the first loss, CPU a message, memory with a target which stands still;
+   d. `jwt_verify` with HS256, RS256 and ES256 from a file, `http_auth` with a cheap hash and with SHA-512 (CPU a request; who else waits meanwhile, p99 of plain requests beside);
+   e. `server-template` of 1,000 with a resolver which answers 200 addresses: CPU at rest, memory, start;
+   f. maps of 1,000,000 lines (str, beg, ip) and 1,000 regular expressions in one ACL file: start, memory, CPU a look-up (maps-memory and pattern-cache have the figures of then: is it still so?).
+   A start takes some 7 ms longer than C's with the smallest configuration too: where?
+2. What is above C beyond the twin and by more than a tenth, largest first: the cause by count beside C, then the mend. What lies outside `touches` goes into the report with file, function and figure.
+3. The rows go into a script of compare-with-reference or compare-http-exchanges, each alone and within a minute.
+"""

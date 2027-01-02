@@ -191,3 +191,7 @@ Retrospective of 2 January, fifteenth (checks-reuse-random to h2-stalled-output)
 protocol under the same load showed in one table that the engine and not HTTP/3 costs the most, which three items on HTTP/3 alone had not. Compare across protocols before the third item on one of them.
 A full measurement fell from 783 to 779 equal configuration files, and the cause was a real fault in a text which only a file with all its places taken brings up: read what differs in `failing.json` before calling a lower number noise. Faults of the coordinator: a merge queued before its own sample was read, and disk down to 7 GB from
 `target/release-pgo` of worktrees handed in: remove these at the hand-in.
+
+Retrospective of 2 January, sixteenth (h3-many-streams to filters-rare): five merges, no refusal. The item which named no gap but uses nobody had measured (tcp-paths: mode tcp, SNI, WebSockets) took a standing connection from 48 kB to 7; the one which went once more for a known gap (waiting-memory) gave 0.3 of 3 kB. Before a slot stays empty: which use of a
+proxy has no row in docs/analysis/runtime-cost.md? One hand-in went back, as a wait copied from C held clients C does not hold: the implementer had named it in the report's "left" list, as a side figure, which is where to look first. The coordinator called a new script of an implementer without reading its usage, and only the
+error at the end of eleven minutes showed it: try a command once with the smallest count before it goes behind a long one.
