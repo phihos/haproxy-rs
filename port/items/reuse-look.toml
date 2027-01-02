@@ -1,0 +1,14 @@
+title = "One system call fewer for a stream which reuses a server connection"
+status = "ready"
+priority = 10
+depends_on = ["idle-index", "h3-steps"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/stream/transfer/connect.rs", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/ev_epoll.c", "src/backend.c: be_reuse_connection()"]
+vtc = []
+details = """
+h3-steps: HTTP/3 with 64 streams makes 3.43 system calls a request, C 2.88, and the difference is the `recv` which looks whether a kept server connection has been closed (`Demand::unlooked` in server/reuse.rs, `is_quiet_now`; 29 December, e5da967: without it a request went to a connection which the server had closed, where C had heard of it). HTTP/2 streams which did not wait and checks pay it too.
+1. Count it a request on shipped builds: HTTP/2 with 1, 8 and 64 streams, HTTP/3 with 1, 8 connections and 64 streams, and what it costs.
+2. C looks at all sockets once a round. What would tell ours the same without a call for each request: a mark of when the runtime last polled its sockets, so that only the first stream behind a poll asks? One zero-time poll for all? Measure the trial first; if it gives less than 2 percent, say so and stop.
+3. The case the look was made for must stay: servers which close right behind a response, servers which close while 64 streams run (reuse.py, reuseload.py, h1 servers with `keep-alive: max=`): no more retries or 502 than C.
+"""
