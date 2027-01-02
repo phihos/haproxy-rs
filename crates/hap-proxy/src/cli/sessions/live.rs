@@ -19,6 +19,9 @@ const NEED_ROOM: u32 = 0x200;
 /// `CF_READ_EVENT`, `CF_STREAMER` and `CF_STREAMER_FAST`
 const STREAMING: u32 = 0x0003_0001;
 
+/// The client's socket and the server's, as far as they are asked.
+type Sockets = [Option<hap_net::Carried>; 2];
+
 impl Described<'_> {
     pub(super) fn ask_sockets(&self, view: &mut View) {
         let identity = &self.entry.identity;
@@ -99,36 +102,36 @@ impl Described<'_> {
             view.response.flags |= 0x1;
             view.passed[1] = true;
         }
-        self.since_last(view);
-        self.blocked(view);
+        let sockets = self.sockets();
+        self.since_last(view, &sockets);
+        self.blocked(view, &sockets);
         // Between the `101` and the tunnel's start its counts are still those of no tunnel.
         let passed = [
             request.saturating_sub(heads[0]),
             response.saturating_sub(heads[1]),
         ];
         self.streaming(view, passed);
-        self.as_it_ends(view, [request, response]);
+        self.as_it_ends(view, [request, response], &sockets);
     }
 
     /// The filters, the splicing and the half closed ends of a tunnel.
-    fn as_it_ends(&self, view: &mut View, passed: [u64; 2]) {
+    fn as_it_ends(&self, view: &mut View, passed: [u64; 2], sockets: &Sockets) {
         self.filtered(view);
-        self.spliced(view, passed);
-        self.half_closed(view);
+        self.spliced(view, passed, sockets);
+        self.half_closed(view, sockets);
     }
 
-    /// The socket of the client's connection and of the server's, where it carries this
-    /// stream alone.
-    fn own_sockets(&self) -> [Option<std::os::fd::RawFd>; 2] {
+    /// What the client's socket and the server's say, of those which carry this stream alone.
+    /// A connection which carries other streams too does not say.
+    fn sockets(&self) -> Sockets {
         let alone = |mux| matches!(mux, Mux::Pass | Mux::H1);
+        let client = self.entry.identity.client_fd;
+        let client = client.filter(|_| alone(self.entry.identity.front.mux));
+        let server = self.doing.server_fd;
+        let server = server.filter(|_| alone(self.doing.server_mux));
         [
-            self.entry
-                .identity
-                .client_fd
-                .filter(|_| alone(self.entry.identity.front.mux)),
-            self.doing
-                .server_fd
-                .filter(|_| alone(self.doing.server_mux)),
+            client.map(|fd| carried(fd, false)),
+            server.map(|fd| carried(fd, true)),
         ]
     }
 
@@ -166,15 +169,14 @@ impl Described<'_> {
 
     /// `option splice-request` and `splice-response`: C's channels are no streamers, those of
     /// `mode tcp` have not been written from a buffer, and the descriptors are polled to read.
-    fn spliced(&self, view: &mut View, passed: [u64; 2]) {
+    fn spliced(&self, view: &mut View, passed: [u64; 2], sockets: &Sockets) {
         let identity = &self.entry.identity;
         let proxies = [Some(identity.frontend), self.doing.backend];
         let asked = |option| {
             let mut proxies = proxies.into_iter().flatten();
             proxies.any(|at| self.shared.proxies[at].options.on.contains(option))
         };
-        let [client, server] = self.own_sockets();
-        let able = client.is_some() && server.is_some() && !identity.front.tls;
+        let able = sockets.iter().all(Option::is_some) && !identity.front.tls;
         let global = &self.shared.global;
         let allowed = global.splice && global.tune.fast_forward && global.tune.zero_copy_forwarding;
         if !able || !allowed {
@@ -204,10 +206,8 @@ impl Described<'_> {
 
     /// An end whose peer has shut its side: its stream connector has read the end, and the
     /// other one has shut its own. C: `SC_FL_EOS`, `SC_FL_SHUT_DONE`
-    fn half_closed(&self, view: &mut View) {
-        let [client, server] = self.own_sockets();
-        let client = client.map(|fd| carried(fd, false));
-        let server = server.map(|fd| carried(fd, true));
+    fn half_closed(&self, view: &mut View, sockets: &Sockets) {
+        let [client, server] = *sockets;
         view.client.ended = client.is_some_and(|c| c.ended);
         view.server.ended = server.is_some_and(|s| s.ended);
         // What has no socket of its own is shut when the other end has been read.
@@ -273,22 +273,8 @@ impl Described<'_> {
 
     /// A direction of a tunnel whose peer takes no more: the side which writes waits for room
     /// and the other one is not read.
-    fn blocked(&self, view: &mut View) {
-        let identity = &self.entry.identity;
-        // A connection which carries other streams too does not say.
-        let client = identity
-            .client_fd
-            .filter(|_| matches!(identity.front.mux, Mux::Pass | Mux::H1));
-        let server = self
-            .doing
-            .server_fd
-            .filter(|_| matches!(self.doing.server_mux, Mux::Pass | Mux::H1));
-        let full = [
-            client.map(|fd| carried(fd, false)),
-            server.map(|fd| carried(fd, true)),
-        ]
-        .map(|socket| socket.filter(|socket| socket.full));
-        let [to_client, to_server] = full;
+    fn blocked(&self, view: &mut View, sockets: &Sockets) {
+        let [to_client, to_server] = sockets.map(|socket| socket.filter(|socket| socket.full));
         if let Some(socket) = to_client {
             self.hold(&mut view.client, &mut view.server, socket);
             self.fill(view, true);
@@ -351,23 +337,10 @@ impl Described<'_> {
         [0, 1].map(|at| passed[at].load(Ordering::Relaxed))
     }
 
-    /// The times of a tunnel count from what last passed, in either direction. A connection
-    /// which carries other streams too does not say.
-    fn since_last(&self, view: &mut View) {
-        let identity = &self.entry.identity;
-        let client = identity
-            .client_fd
-            .filter(|_| matches!(identity.front.mux, Mux::Pass | Mux::H1));
-        let server = self
-            .doing
-            .server_fd
-            .filter(|_| matches!(self.doing.server_mux, Mux::Pass | Mux::H1));
-        let ago = |fd, server| {
-            let socket = carried(fd, server);
-            socket.received_ago.min(socket.sent_ago)
-        };
-        let client = client.map(|fd| ago(fd, false));
-        let server = server.map(|fd| ago(fd, true));
+    /// The times of a tunnel count from what last passed, in either direction.
+    fn since_last(&self, view: &mut View, sockets: &Sockets) {
+        let [client, server] =
+            sockets.map(|socket| socket.map(|socket| socket.received_ago.min(socket.sent_ago)));
         let Some(ago) = client.into_iter().chain(server).min() else {
             return;
         };
@@ -386,8 +359,9 @@ impl Described<'_> {
         let [request, response] = self.passed();
         (view.client.input, view.client.output) = (request, response);
         (view.server.input, view.server.output) = (response, request);
-        self.since_last(view);
-        self.blocked(view);
+        let sockets = self.sockets();
+        self.since_last(view, &sockets);
+        self.blocked(view, &sockets);
         // What was there when the connection was made went out in that pass, which cleared its
         // event. The kernel's clock is one of a few milliseconds.
         if let Some(fd) = self.entry.identity.client_fd {
@@ -407,7 +381,7 @@ impl Described<'_> {
             view.response.flags = 0x8000_8000;
         }
         self.streaming(view, [request, response]);
-        self.as_it_ends(view, [request, response]);
+        self.as_it_ends(view, [request, response], &sockets);
     }
 
     /// CF_STREAMER and CF_STREAMER_FAST, of a direction whose reads have filled three buffers.
