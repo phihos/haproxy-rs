@@ -1,5 +1,5 @@
 title = "Instructions of the stream engine: half as many again as C's for each request"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["waiting-memory", "h3-many-streams"]
 touches = ["crates/hap-proxy/src/server/idle.rs"]
