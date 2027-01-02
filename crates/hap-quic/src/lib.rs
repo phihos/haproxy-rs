@@ -24,6 +24,7 @@ pub mod cid;
 pub mod connection;
 pub mod error;
 pub mod frame;
+pub mod id_map;
 pub mod packet;
 pub mod qmux;
 #[cfg(test)]

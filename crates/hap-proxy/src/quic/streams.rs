@@ -13,6 +13,7 @@ use std::time::Duration;
 use hap_http::h1::{Hardening, LiveHardening};
 use hap_http::h3::{self, Code, Outcome, StreamKind};
 use hap_http::message::Message;
+use hap_quic::id_map::IdMap;
 use hap_quic::streams::{Event, Mux};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -85,7 +86,7 @@ pub(super) struct App {
     pub(super) h3: h3::Connection,
     /// The streams carry HTTP/0.9 instead, and nothing of HTTP/3 is used.
     pub(super) hq: bool,
-    pub(super) streams: BTreeMap<u64, Box<H3Stream>>,
+    pub(super) streams: IdMap<u64, Box<H3Stream>>,
     /// That of the connection; each request has its own copy.
     pub(super) session: Session,
     pub(super) frontend: Arc<Totals>,
@@ -129,7 +130,7 @@ impl App {
         let mut app = App {
             h3,
             hq,
-            streams: BTreeMap::new(),
+            streams: IdMap::default(),
             session,
             frontend,
             capacity,

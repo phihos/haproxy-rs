@@ -34,12 +34,13 @@ mod send;
 mod tests;
 mod tx;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use crate::Side;
 use crate::connection::{Refused, Streams};
 use crate::error::ConnectionError;
 use crate::frame::Frame;
+use crate::id_map::IdMap;
 use crate::transport_params::TransportParameters;
 
 pub use app::{Event, OpenError};
@@ -231,7 +232,7 @@ impl Stream {
 /// An ordered list of stream IDs, with the place of each kept by its owner.
 #[derive(Debug, Default)]
 struct Queue {
-    items: BTreeMap<i64, u64>,
+    items: IdMap<i64, u64, 1>,
     front: i64,
     back: i64,
 }
@@ -261,7 +262,7 @@ impl Queue {
 
     fn after(&self, at: Option<i64>) -> Option<(i64, u64)> {
         let from = at.map_or(i64::MIN, |at| at.saturating_add(1));
-        self.items.range(from..).next().map(|(&at, &id)| (at, id))
+        self.items.first_from(from).map(|(at, &id)| (at, id))
     }
 }
 
@@ -301,8 +302,8 @@ pub struct Mux {
     local: Local,
     remote: Remote,
     credit: Credit,
-    streams: BTreeMap<u64, Box<Stream>>,
-    tx: BTreeMap<u64, TxStream>,
+    streams: IdMap<u64, Box<Stream>>,
+    tx: IdMap<u64, TxStream>,
     /// Where the data of a frame is put together when it is in two pieces of
     /// a send buffer.
     joined: Vec<u8>,
@@ -393,8 +394,8 @@ impl Mux {
             },
             remote: Remote::default(),
             credit: Credit::default(),
-            streams: BTreeMap::new(),
-            tx: BTreeMap::new(),
+            streams: IdMap::default(),
+            tx: IdMap::default(),
             in_flight: 0,
             window: 0,
             window_full: false,

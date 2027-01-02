@@ -2,7 +2,7 @@
 """What an HTTP/3 listener costs: CPU, rate, latency, system calls and datagrams, the reference beside ours.
 
     .claude/skills/catch-up/quiet.sh python3 -B performance_h3.py REF OURS [TWIN] [--rows "a;b"] [--threads 1,4]
-        [--rounds 1] [--scale 1.0] [--no-strace] [--out FILE.jsonl]
+        [--rounds 1] [--scale 1.0] [--no-strace] [--out FILE.jsonl] [--perf DIR]
 
 OURS and TWIN (a second copy of another build, or of the same, to show the noise) are builds with the profile. With no
 --rows the main rows run in about two minutes (MAIN below); --rows all has every row, some minutes a thread count.
@@ -19,7 +19,7 @@ sending call, both from a shorter run under strace. A loss is made by `load rela
 With --out each run appends one JSON line with {row: {"ref": {...}, "ours": {...}, "twin": {...}}}, as performance.py
 of compare-http-exchanges writes it.
 """
-import argparse, json, os, re, resource, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, collections, glob, json, os, re, resource, socket, statistics, subprocess, sys, tempfile, threading, time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("ref")
@@ -38,12 +38,17 @@ parser.add_argument("--beside-rate", type=float, default=0.0)
 # another core): one build has given 25 and 47 us a request.
 parser.add_argument("--pin", default="", help="cores of proxy, client and load with origin, as 1,2,3")
 parser.add_argument("--out")
+# Samples of the proxy under the full load, one file a row and binary: where its CPU goes, which
+# counting instructions does not show. Nothing else is measured then.
+parser.add_argument("--perf", default="", help="directory for `perf record -e cpu-clock` of the binary under test")
 args = parser.parse_args()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 TICK = os.sysconf("SC_CLK_TCK")
 W = os.environ.get("W") or tempfile.mkdtemp(prefix="quic-perf-")
+if args.perf:
+    os.makedirs(args.perf, exist_ok=True)
 CERTS = HERE + "/../../../../crates/hap-tls/src/client/testdata"
 open(W + "/s.pem", "w").write(open(CERTS + "/server.crt").read() + open(CERTS + "/server.key").read())
 LOAD = W + "/load"
@@ -200,6 +205,22 @@ def run(cmd_env):
     return got
 
 
+def sampled(r, n, proxy, label):
+    """`perf record` of the proxy while the full load runs: perf is not in the path under its name."""
+    perf = sorted(glob.glob("/usr/lib/linux-tools/*/perf"))[-1]
+    data = os.path.join(args.perf, re.sub(r"\W+", "-", label) + ".data")
+    recorder = subprocess.Popen([perf, "record", "-e", "cpu-clock", "-F", "25000", *os.environ.get("PERF_ARGS", "").split(), "-o", data, "-p", str(proxy.pid)],
+                                stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    before = cpu(proxy.pid)
+    got = run(load(r, n))
+    used = cpu(proxy.pid) - before
+    recorder.send_signal(2)
+    recorder.wait()
+    print(f"    {data}: {got['ok']} requests, {got['bad']} failed, {used / got['ok'] * 1e6:.2f} us each", flush=True)
+    return {"cpu": used / got["ok"] * 1e6, "lost": got["bad"]}
+
+
 def full_load(r, n, gen, proxy):
     """The run at full load, with the generator and the binary under test sampled."""
     done = threading.Event()
@@ -234,6 +255,7 @@ def traced(r, n, proxy):
     tracer.wait()
     calls = sends = datagrams = 0
     pending = {}
+    names = collections.Counter()
     for line in open(out):
         pid, _, rest = line.partition(" ")
         rest = rest.strip()
@@ -245,6 +267,9 @@ def traced(r, n, proxy):
         if not re.match(r"\w+\(", rest):
             continue
         calls += 1
+        # Which calls, on what, and how they ended: `CALLS=1` prints them.
+        seen = re.match(r"(\w+)\((?:\d+<(\w+))?", rest)
+        names[seen[1], seen[2], "failed" if " = -1 " in rest else ""] += 1
         m = re.match(r"(sendto|sendmsg|sendmmsg)\(\d+<UDP", rest)
         if not m:
             continue
@@ -258,10 +283,12 @@ def traced(r, n, proxy):
         else:
             datagrams += int(size[-1]) if m[1] == "sendmmsg" and size else 1
     os.unlink(out)
+    if os.environ.get("CALLS"):
+        print("   ", " ".join("%s:%s%s=%.3f" % (a, b, " " + c if c else "", v / max(got["ok"], 1)) for (a, b, c), v in names.most_common(14)))
     return calls, datagrams, sends, got
 
 
-def measure(r, binary, nthreads, rate):
+def measure(r, binary, nthreads, rate, label):
     big = max(r["size"], r["up"]) >= 100_000
     lis, cli = configs(r, nthreads)
     n = max(r["conns"], int(r["n"] * args.scale))
@@ -291,6 +318,8 @@ def measure(r, binary, nthreads, rate):
             procs.append(beside)
             time.sleep(0.5)
         run(load(r, max(r["conns"], n // 10)))
+        if args.perf:
+            return sampled(r, n, proxy, label), 0
         wire = loopback()
         got, used, at_limit = full_load(r, n, gen, proxy)
         wire = loopback() - wire
@@ -334,7 +363,7 @@ for nthreads in [int(t) for t in args.threads.split(",")]:
         for _ in range(args.rounds):
             for b, binary in binaries.items():
                 try:
-                    out, half = measure(r, os.path.abspath(binary), nthreads, rate)
+                    out, half = measure(r, os.path.abspath(binary), nthreads, rate, f"{label} {b}")
                 except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
                     print(f"{label}: {b}: {type(e).__name__}", flush=True)
                     continue
