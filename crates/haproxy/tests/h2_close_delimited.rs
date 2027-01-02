@@ -90,6 +90,9 @@ fn the_end_of_a_close_delimited_response_goes_with_its_data() {
         assert_ne!(count, 0, "closed after {data:?}");
         have.extend_from_slice(&part[..count]);
     }
-    assert_eq!(data.iter().map(|&(length, _)| length).sum::<usize>(), 30_000);
+    assert_eq!(
+        data.iter().map(|&(length, _)| length).sum::<usize>(),
+        30_000
+    );
     assert!(data.iter().all(|&(length, _)| length != 0), "{data:?}");
 }
