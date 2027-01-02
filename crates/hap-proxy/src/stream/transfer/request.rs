@@ -22,7 +22,6 @@ use hap_net::Transport;
 use hap_sample::Direction;
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
-use std::task::Poll;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::task::yield_now;
@@ -314,13 +313,16 @@ pub(super) fn send_request(
         // abortonclose, which HTTP has unless told otherwise
         // C reads a client's end which has come with its request before the
         // server is written to, and passes it on before the connection goes.
+        // One await: a wait which spans two would have a place beside all the others of this
+        // future, which every request holds while its response is awaited.
         let at_once = {
             let mut left = std::pin::pin!(client.gone(Some(&progress.client_sent)));
-            let at_once = poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await;
-            if !at_once {
-                left.await;
-            }
-            at_once
+            let mut first = true;
+            poll_fn(|cx| {
+                let first = std::mem::replace(&mut first, false);
+                left.as_mut().poll(cx).map(|()| first)
+            })
+            .await
         };
         if progress.client_unheard.get() || at_once {
             // The server is told all the same, unless the client had sent more
