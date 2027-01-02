@@ -1567,7 +1567,8 @@ and with `idle-ping`: 20 cases, 15 s.
   the one the request stands in costs as much: look at every `Suspend` near the largest (`--layout`).
 - What made it large and was not in the code being read: a wait whose rare arm is larger than the usual one (an
   HTTP/2 server's inside `Source::fill_before`), an `async` block around a wait which keeps its limits beside it,
-  and a value of a rare branch made outside the branch's box.
+  and a value of a rare branch made outside the branch's box. So did two awaits of one pinned future (`left`
+  polled once, then awaited): what spans two waits has a place beside all of them, so give it one `poll_fn`.
 
 ## How a server's connection ends
 
