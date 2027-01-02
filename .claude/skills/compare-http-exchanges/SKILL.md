@@ -1741,6 +1741,12 @@ say: looking through 64 idle server connections was 1.1k instructions and a tent
 and waits for it; for continuous streams run `h2load` by hand against the proxy under callgrind, with
 `VALGRIND_OPTS=--cache-sim=yes` for the instruction cache (`I1mr`: 1.9k a request against C's 0.6k).
 
+What is inlined has no symbol of its own: a tree's look-ups show under the functions which call them.
+`sample_chains.py DIR/NAME-1.data BINARY 'collections/btree'` on a `quick` build with line tables gives the share of
+every chain which passes a pattern (HTTP/2, 64 streams on both sides: the trees of the streams were 3% of all samples).
+`h2churn.py mem BINARY...` gives the memory of a connection with 0, 1, 8 and 100 waiting streams, and
+`h2churn.py reset 15 SEED BINARY...` opens and resets streams in any order and prints memory and descriptors.
+
 How often a stream's task runs for a request needs no tracing: `%[cpu_calls]` in both `log-format` strings (2, 2, 3 and 2
 for GET, POST in one write, POST in two and HTTP/2, ours as C's).
 
