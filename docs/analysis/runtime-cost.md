@@ -392,3 +392,6 @@ binary gave 25 and 47. New full handshakes 440 / 320. Small requests beside 10 M
 and four threads; the 0.29 against 0.74 ms seen before came from C downloading less. An idle connection 34.1 / 34.6 kB, one with
 a request which waits 56.0 / 42.7. A new connection takes 7 datagrams from C and 5 from ours, which is left so: how data is
 put into packets is the sender's.
+
+**retry-memory, 2 January 2027.** A request held for a layer 7 retry, kB each, C / before / after: POST of 15 kB 21.4 / 54.0 / 23.8, of
+4 kB 21.4 / 21.5 / 12.9, GET 21.4 / 9.5 / 8.7; from an HTTP/2 client 31.0 / 57.6 / 27.6 with 15 kB.

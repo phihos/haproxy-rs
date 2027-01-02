@@ -1,0 +1,15 @@
+title = "Filters see a request's body while it waits in the queue"
+status = "ready"
+priority = 11
+depends_on = ["retry-memory", "lua-arguments"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/filtering.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_request_forward_body()", "src/stream.c: sess_prepare_conn_req(), process_stream()"]
+vtc = []
+details = """
+Left by retry-memory, 2 January. A request which waits in the queue (`maxconn 1`) and whose body arrives meanwhile: C runs the body through the filters as it arrives (offsets 54, then 58), ours once the server is there (0). `queuefilter.py` of compare-filters shows it with the trace filter.
+1. The same for a request which waits for a connection to be made, and for a tarpit or a rule which waits: where does C run the filters, where ours? Table first.
+2. The wait of ours is `obtain_server` in `stream/transfer/connect.rs` and `queued()` in `stream/queue.rs`, which hold the stream while they wait: take the body in during the wait, for streams with a filter on the request's data only. Nothing may cost more without one.
+3. What a filter which refuses or ends the request there makes of the place in the queue, in C: counters, log, the next in the queue.
+4. Early data to TLS servers (`earlyservers.py`): failures while it is under way differ, `close-fin` is 502 `SH` in C and 504 `sH` in ours, `cut-after-sh` the other way round. In `seq fail fresh` C tries a refused early request again three times and ours never, as rustls offers a ticket once (docs/DEVIATIONS.md): only check that this is what the text there says.
+"""
