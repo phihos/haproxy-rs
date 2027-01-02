@@ -12,18 +12,11 @@ use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 
-/// The request as it went out, kept to be sent again (`l7_buffer`).
-pub(super) struct Replay {
-    /// The request which the choice of another server looks at.
-    pub(super) request: Message,
-    /// As the filters left it, which HTTP/2 writes anew.
-    pub(super) sent: Message,
-    /// As it went over HTTP/1, if it has.
-    pub(super) written: Option<Written>,
-}
+/// The request as it went out, kept to be sent again (`l7_buffer`): one copy, as C keeps one
+/// buffer. The choice of another server looks at it, and each attempt writes it anew.
+pub(super) struct Replay(pub(super) Message);
 
 /// An HTTP/1 request head, and what writing it has told.
-#[derive(Clone)]
 pub(super) struct Written {
     pub(super) head: Vec<u8>,
     /// What the message of the head took of its buffer.
@@ -45,8 +38,10 @@ pub(super) async fn outgoing_request<C: Client>(
     (new_server, http1): (bool, bool),
     replay: &mut Option<Box<Replay>>,
 ) -> Result<(Message, u64), RequestError> {
-    if let Some(replay) = replay {
-        return Ok((replay.sent.clone(), 0));
+    // A retry has put the kept request back into the stream.
+    if replay.is_some() {
+        let empty = Message::new(stream.shared.message_capacity());
+        return Ok((std::mem::replace(&mut stream.request, empty), 0));
     }
     let shared = stream.shared;
     let filters = stream.filters.clone();
@@ -66,11 +61,10 @@ pub(super) async fn outgoing_request<C: Client>(
         return Err(RequestError::Invalid(status));
     }
     // Only a request which is here as a whole can be sent again.
-    let request = (may_retry
+    let whole = may_retry
         && client.split().0.complete()
         // What filters still hold is not there to be sent again.
-        && filters.as_ref().is_none_or(|f| f.held(Direction::Request) == 0))
-    .then(|| stream.request.clone());
+        && filters.as_ref().is_none_or(|f| f.held(Direction::Request) == 0);
     // What has come while a server of HTTP/1 was being connected to goes out
     // with the head: C's multiplexer reads it before the stream first sends,
     // and nothing is kept free for rules any more.
@@ -121,15 +115,10 @@ pub(super) async fn outgoing_request<C: Client>(
         + filters
             .as_ref()
             .map_or(0, |f| f.take_bare(Direction::Request));
-    // Only a request which is here as a whole can be sent again.
-    if let Some(request) = request {
+    if whole {
         // Boxed: few backends have `retry-on`, and every request's future
         // would hold its place.
-        *replay = Some(Box::new(Replay {
-            request,
-            sent: sent.clone(),
-            written: None,
-        }));
+        *replay = Some(Box::new(Replay(sent.clone())));
     }
     Ok((sent, announced))
 }

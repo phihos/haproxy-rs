@@ -105,24 +105,14 @@ pub(super) fn forward<C: Client>(
                 }
             };
             let written = match &mut server {
-                Server::H1 { request_writer, .. } => {
-                    match replay.as_ref().and_then(|r| r.written.clone()) {
-                        Some(kept) => Ok(kept),
-                        None => write_head(
-                            request_writer,
-                            exchange,
-                            &mut message,
-                            announced,
-                            shared.closes(stream.backend),
-                            method,
-                        )
-                        .inspect(|written| {
-                            if let Some(replay) = replay {
-                                replay.written = Some(written.clone());
-                            }
-                        }),
-                    }
-                }
+                Server::H1 { request_writer, .. } => write_head(
+                    request_writer,
+                    exchange,
+                    &mut message,
+                    announced,
+                    shared.closes(stream.backend),
+                    method,
+                ),
                 Server::H2(_) => {
                     let line = message.request_line();
                     Ok(Written {
@@ -443,7 +433,7 @@ pub(super) fn forward<C: Client>(
             // The next attempt comes behind it.
             stream.close_server_connection();
             if let Some(kept) = replay {
-                stream.request.clone_from(&kept.request);
+                stream.request.clone_from(&kept.0);
             }
             // The failed response is forgotten.
             stream.status = 0;
