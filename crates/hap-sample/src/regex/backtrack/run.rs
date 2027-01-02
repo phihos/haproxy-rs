@@ -190,6 +190,9 @@ struct Machine<'a> {
     calls: u32,
     /// What is left of the work this search may do, and whether it ran out.
     budget: u64,
+    /// The places a match may still be tried at before this counts as out of
+    /// work as well.
+    places: u32,
     spent: bool,
     /// The most frames the memory allowed holds.
     capacity: u64,
@@ -1558,7 +1561,7 @@ impl Machine<'_> {
         };
         // Where the required byte was last seen.
         let mut required_at: Option<usize> = None;
-        let mut start = 0;
+        let mut start = self.state.start_match;
         loop {
             // The library takes these from the pattern whether or not it has
             // `(*NO_START_OPT)`, which only leaves them unfilled.
@@ -1617,6 +1620,11 @@ impl Machine<'_> {
 
             let mut next = start;
             self.spend(1)?;
+            let Some(left) = self.places.checked_sub(1) else {
+                self.spent = true;
+                return Err(Abort);
+            };
+            self.places = left;
             match self.attempt(start)? {
                 Rrc::Match => return Ok(Some(start)),
                 Rrc::Commit => return Ok(None),
@@ -1678,6 +1686,19 @@ impl Program {
         not_bol: bool,
         budget: u64,
     ) -> Option<Option<Captures>> {
+        self.try_find_from(subject, not_bol, 0, u32::MAX, budget)
+    }
+
+    /// [`Program::try_find`] which tries a match at `from` and later only, and
+    /// gives up also past `places` of them.
+    pub(in super::super) fn try_find_from(
+        &self,
+        subject: &[u8],
+        not_bol: bool,
+        from: usize,
+        places: u32,
+        budget: u64,
+    ) -> Option<Option<Captures>> {
         if self.utf && std::str::from_utf8(subject).is_err() {
             return Some(None);
         }
@@ -1697,7 +1718,7 @@ impl Program {
             state: State {
                 ip: 0,
                 pos: 0,
-                start_match: 0,
+                start_match: from,
                 mark: NONE,
                 group: NONE,
                 recurse: NONE,
@@ -1714,6 +1735,7 @@ impl Program {
             },
             calls: 0,
             budget,
+            places,
             spent: false,
             capacity: u64::from(self.heap_limit) * 1024 / frame,
             verb_pos: 0,

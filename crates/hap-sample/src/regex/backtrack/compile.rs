@@ -153,6 +153,16 @@ impl Compiler<'_> {
     /// The other cases of a character, itself among them.
     fn cases(&self, c: u32) -> Vec<u32> {
         let mut chars = vec![c];
+        // Only ASCII letters have another case then, and a list of 10,000
+        // caseless expressions asks for each of theirs.
+        if !self.mode.utf && !self.mode.ucp {
+            if let Ok(byte) = u8::try_from(c)
+                && byte.is_ascii_alphabetic()
+            {
+                chars.push(c ^ 0x20);
+            }
+            return chars;
+        }
         for r in self.mode.fold(set::one(c)).iter() {
             let (a, b) = (u32::from(r.start()), u32::from(r.end()));
             chars.extend((a..=b).filter(|&o| o != c));
@@ -1352,8 +1362,10 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         parsed,
         mode,
         at: 0,
-        ops: Vec::new(),
-        singles: Vec::new(),
+        // Most patterns are a row of single characters: an item each, and
+        // the group around them all.
+        ops: Vec::with_capacity(parsed.items.len() + 3),
+        singles: Vec::with_capacity(parsed.items.len()),
         names: Vec::new(),
         lists: Vec::new(),
         vary: 0,
@@ -1417,12 +1429,11 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         }
     }
     program.openings = openings;
-    let word = if mode.ucp {
-        mode.property(Property::Word)?
+    program.word = if mode.ucp {
+        CharSet::new(&mode.property(Property::Word)?)
     } else {
-        mode.escape(Esc::Word)?
+        CharSet::ascii_word()
     };
-    program.word = CharSet::new(&word);
     if !settings.no_auto_possess {
         possess::possessify(&mut program, compiler.had_recurse);
     }

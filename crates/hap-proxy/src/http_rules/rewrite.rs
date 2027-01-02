@@ -39,7 +39,8 @@ pub(super) fn check_backrefs(format: &LogFormat, rendered: &[u8]) -> Result<(), 
 /// `exp_replace()` with `EXP_REPL_F_BACKREF_ONLY`: only `\N` is special.
 /// `None` if the result does not stay below `size`.
 fn expand(replacement: &[u8], text: &[u8], found: &Captures, size: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
+    // About what a rewrite gives: one allocation for most.
+    let mut out = Vec::with_capacity((replacement.len() + text.len()).min(size));
     let mut rest = until_nul(replacement);
     while let Some((&c, tail)) = rest.split_first() {
         rest = tail;

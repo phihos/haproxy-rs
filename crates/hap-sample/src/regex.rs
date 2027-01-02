@@ -113,6 +113,24 @@ impl Linear {
         Some(spans.map(|s| s.map(|s| (s.start, s.end))).collect())
     }
 
+    /// Where the first match is tried from: the start of the search which
+    /// found it, which `\K` does not move.
+    fn start(&self, text: &[u8]) -> Option<usize> {
+        let mut from = 0;
+        loop {
+            let input = ::regex_automata::Input::new(text).range(from..);
+            let start = self.matcher.search(&input)?.start();
+            let between = self.skips_line_feed
+                && start > 0
+                && text.get(start - 1) == Some(&b'\r')
+                && text.get(start) == Some(&b'\n');
+            if !between {
+                return Some(start);
+            }
+            from = start + 1;
+        }
+    }
+
     fn is_match(&self, text: &[u8]) -> bool {
         // Where the match is need not be found then.
         if !self.utf && !self.skips_line_feed {
@@ -173,6 +191,11 @@ const MOST_WARM: usize = 128;
 
 /// The searches after which a pattern is one which is used.
 const WARM: u32 = 16;
+
+/// The places the matcher which goes back tries a match at, for captures,
+/// before the linear program is asked where the match is: each costs it some
+/// thirty times what a byte costs the other.
+const FEW_PLACES: u32 = 4;
 
 /// The linear programs which there are for being used.
 static WARMED: AtomicUsize = AtomicUsize::new(0);
@@ -413,7 +436,7 @@ impl Regex {
         {
             return None;
         }
-        if let Some(found) = program.try_find(text, not_bol, backtrack::budget(text.len())) {
+        if let Some(found) = self.go_back(program, text, not_bol, verified) {
             return found;
         }
         if self.own_captures {
@@ -424,6 +447,38 @@ impl Regex {
             Some(linear) if linear.is_match(text) => program.find(text, not_bol),
             Some(_) => None,
             None => program.find(text, not_bol),
+        }
+    }
+}
+
+impl Regex {
+    /// The captures as the matcher which goes back finds them, or `None` if
+    /// that takes it long.
+    fn go_back(
+        &self,
+        program: &backtrack::Program,
+        text: &[u8],
+        not_bol: bool,
+        verified: bool,
+    ) -> Option<Option<Captures>> {
+        let budget = backtrack::budget(text.len());
+        // Where the linear program and this one could differ, it goes alone.
+        if verified || self.own_captures || program.anchored() {
+            return program.try_find(text, not_bol, budget);
+        }
+        let Some(linear) = self.warmed(not_bol) else {
+            return program.try_find(text, not_bol, budget);
+        };
+        // Most matches are near the start and short.
+        let short = budget.min(64 + text.len() as u64 / 2);
+        if let Some(found) = program.try_find_from(text, not_bol, 0, FEW_PLACES, short) {
+            return Some(found);
+        }
+        // The linear program goes over the places before the match once, which
+        // this one would try one by one.
+        match linear.start(text) {
+            Some(from) => program.try_find_from(text, not_bol, from, u32::MAX, budget),
+            None => Some(None),
         }
     }
 }
@@ -605,6 +660,40 @@ mod tests {
             assert_eq!(found[2], Some((length + 1, length + 3)));
             assert!(r.is_match(&text));
             assert!(!r.is_match(&text[..length + 1]));
+        }
+    }
+
+    /// The place the linear program names is the one the other would have
+    /// found, going there one place at a time.
+    #[test]
+    fn matches_far_in_are_found_as_near_ones() {
+        let patterns = [
+            "([a-z]+)/",
+            "/([a-z]+)/([^/]+)$",
+            "x\\K([0-9]+)",
+            "\\bab([0-9]*)\\b",
+            "(?m)^ab(c)?",
+            "(*ANYCRLF)\\n?ab",
+            "(a|ab)(c|bcd)(d*)",
+        ];
+        let filler = b"q1-/ Q.\r\n9_";
+        for pattern in patterns {
+            let r = Regex::new(pattern.as_bytes(), false).expect("regex");
+            for _ in 0..=WARM {
+                r.captures(b"");
+            }
+            let program = r.backtracking.as_ref().expect("program");
+            for end in ["ab/cd", "abcd", "x42", "\r\nabc", " ab7 ", "/ab/c9", ""] {
+                for length in [0, 3, 40, 500] {
+                    let mut text: Vec<u8> = filler.iter().copied().cycle().take(length).collect();
+                    text.extend_from_slice(end.as_bytes());
+                    for inside in [false, true] {
+                        let alone = program.find(&text, inside);
+                        let found = r.found(&text, inside, true);
+                        assert_eq!(found, alone, "{pattern} {end:?} after {length}");
+                    }
+                }
+            }
         }
     }
 

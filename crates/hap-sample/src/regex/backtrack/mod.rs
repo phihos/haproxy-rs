@@ -29,7 +29,7 @@ pub(super) use run::budget;
 const NONE: u32 = u32::MAX;
 
 /// The characters an item takes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct CharSet {
     low: [u64; 4],
     /// The ranges from 256 on, in order.
@@ -52,6 +52,14 @@ impl CharSet {
         CharSet {
             low,
             high: high.into(),
+        }
+    }
+
+    /// `\w` without `(*UCP)`: the digits, the ASCII letters and `_`.
+    fn ascii_word() -> CharSet {
+        CharSet {
+            low: [0x03ff_0000_0000_0000, 0x07ff_fffe_87ff_fffe, 0, 0],
+            high: Box::default(),
         }
     }
 
@@ -357,6 +365,11 @@ pub(super) struct Program {
 }
 
 impl Program {
+    /// Whether a match is tried at the start of a subject only.
+    pub(super) fn anchored(&self) -> bool {
+        self.start.anchored
+    }
+
     /// Whether what PCRE2 makes of the repeats changes what the pattern
     /// matches.
     pub(super) fn possessed_more(&self) -> bool {
@@ -374,5 +387,22 @@ impl Program {
         self.ops
             .iter()
             .any(|op| matches!(op, Op::Open(open) if open.empty))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::Esc;
+    use super::super::set::Mode;
+    use super::CharSet;
+
+    #[test]
+    fn the_ascii_word_is_the_set_of_w() {
+        let mode = Mode {
+            utf: false,
+            ucp: false,
+        };
+        let set = mode.escape(Esc::Word).expect("\\w");
+        assert_eq!(CharSet::ascii_word(), CharSet::new(&set));
     }
 }
