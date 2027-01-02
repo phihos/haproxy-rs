@@ -442,8 +442,11 @@ async fn run<Q: Request, R: Response>(
             return End::Close;
         }
         hs.continued(stream.shared);
-        // C's mux sends it before the stream runs again, which may reset.
-        yield_now().await;
+        // C's mux sends it before the stream runs again, which may reset. A whole request
+        // is answered in the same run (`process_hstream`).
+        if !head.eom() {
+            yield_now().await;
+        }
     }
     let shared = stream.shared;
     if head.eom() {

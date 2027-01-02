@@ -159,3 +159,45 @@ fn the_body_which_came_with_the_head_does_not_end_the_wait_for_the_rest() {
     let row = said.lines().find(|l| l.starts_with("l,FRONTEND,")).unwrap();
     assert_eq!(row.split(',').nth(column), Some("75"), "{row}");
 }
+
+/// A `mode haterm` frontend answers a whole request in one go, its `100` and the response: the stream
+/// read with it comes behind both.
+#[test]
+fn haterm_answers_a_whole_request_before_the_next_stream() {
+    let front = front();
+    let text = format!(
+        "defaults\n mode haterm\n timeout client 5s\nfrontend f\n bind {front} proto h2\n"
+    );
+    let mut files = Files::new();
+    let config = files.write("haterm-order.cfg", front, &text);
+    let _proxy = start(&config, Stdio::null());
+    let head = |expects: bool| {
+        let mut out = Vec::new();
+        let expect = expects.then_some(("expect", "100-continue"));
+        let fields = [(":method", "GET"), (":scheme", "http"), (":path", "/"), (":authority", "a")];
+        for (name, value) in fields.into_iter().chain(expect) {
+            out.extend([0, name.len() as u8]);
+            out.extend(name.as_bytes());
+            out.push(value.len() as u8);
+            out.extend(value.as_bytes());
+        }
+        out
+    };
+    let mut client = connect(front);
+    let mut sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    sent.extend(frame(4, 0, 0, b""));
+    sent.extend(frame(1, 5, 1, &head(true)));
+    sent.extend(frame(1, 5, 3, &head(false)));
+    client.write_all(&sent).unwrap();
+    let mut streams = Vec::new();
+    while streams.len() < 3 {
+        let mut header = [0; 9];
+        client.read_exact(&mut header).unwrap();
+        let length = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+        client.read_exact(&mut vec![0; length as usize]).unwrap();
+        if header[3] == 1 {
+            streams.push(header[8]);
+        }
+    }
+    assert_eq!(streams, [1, 1, 3]);
+}
