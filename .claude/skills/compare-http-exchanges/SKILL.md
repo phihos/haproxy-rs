@@ -711,6 +711,19 @@ must set `SO_REUSEADDR`, or the proxy cannot bind its address at all (in the ref
 What a socket was given before `connect()`: `strace -f -e trace=setsockopt,socket,bind,connect -o out BINARY -db`,
 grouped by descriptor, for both.
 
+## What is passed on and not understood
+
+`scripts/tunnels.py N=ours B=before T=twin C=../upstream/ref/haproxy` times small exchanges through `mode tcp` (plain, TLS
+at the bind line, TLS to the server), new connections, routing by SNI and WebSockets over HTTP/1 and HTTP/2, a minute a
+binary; `--idle 2000` gives kB a tunnel, idle and after a burst each way, `--leave 20` clients which go at any time,
+`--strace` the system calls an exchange. An exchange is cheap and the load is Python, so compare CPU and distrust p99.
+
+Memory of a tunnel: `DHAT=FILE tunnels.py X=target/debug/haproxy --idle 60 --rows tcp`, or without the script under
+`valgrind --tool=dhat` with `chroot /` in `global` (the file cannot be written otherwise), then `dhat_live.py FILE 61`.
+A future as large as the sum of two of its parts holds one twice: an `async` block which is moved into `select!`,
+`pin!(name)` or a function which takes it by value; pin it where it is made. `typesize.py` needs
+`CARGO_INCREMENTAL=0`, or it prints nothing after an edit.
+
 ## Splicing
 
 ```sh

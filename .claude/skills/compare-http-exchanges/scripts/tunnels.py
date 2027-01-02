@@ -97,7 +97,11 @@ def serve(port, tls_port):
                 c.setblocking(False)
                 c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 if st[1]:
-                    c = ctx.wrap_socket(c, server_side=True, do_handshake_on_connect=False)
+                    try:
+                        c = ctx.wrap_socket(c, server_side=True, do_handshake_on_connect=False)
+                    except OSError:  # reset already
+                        c.close()
+                        continue
                 sel.register(c, selectors.EVENT_READ, {"out": bytearray(), "head": True, "in": b"", "shake": st[1]})
                 continue
             if s.fileno() < 0:
