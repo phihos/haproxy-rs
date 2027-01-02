@@ -1,0 +1,15 @@
+title = "Look up the streams of an HTTP/2 connection where their number says they are"
+status = "ready"
+priority = 8
+depends_on = ["h3-steps"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-quic/src/id_map.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_st_by_id()"]
+vtc = []
+details = """
+h3-steps: with 64 streams the trees which held the streams of a QUIC connection were a tenth of the time in user space; a sorted ring (`IdMap`, hap-quic/src/id_map.rs) took the CPU of a request from 13.7 to 11.7 us. `Conn::streams` of h2/conn.rs is such a tree, asked in some 110 places, several times a frame. HTTP/2 is what most clients speak.
+1. Samples of the running load first (shipped build, `performance.py` with 1, 8, 64 and 256 streams, client and server side HTTP/2): what share have the look-ups, and which walks over all streams are there (who may send next, windows, timeouts, the end of a turn)?
+2. `IdMap` with a step of 2 there; move it to a crate which both may use if that is clean. A connection opens streams in rising order, but on the server's side a stream can end anywhere.
+3. Other searches a frame or a request makes: `session/listed.rs` (a tree behind a lock of the whole process), hap-quic's acknowledged ranges; h2/backend. Only what samples show.
+4. No gain beyond the twin: say so, leave the tree, and hand in the figures.
+"""
