@@ -1,0 +1,17 @@
+title = "Where reads of a filtered body end: an answer 500 where C serves the request"
+status = "ready"
+priority = 9
+depends_on = ["lua-arguments", "waiting-memory"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/"]
+subsystems = []
+upstream = ["src/htx.c: htx_cut_data_blk(), htx_add_data_type(), htx_reserve_max_data(), htx_defrag()", "src/filters.c: flt_http_payload(), flt_http_end()", "src/hlua.c: hlua_http_msg_forward()"]
+vtc = []
+details = """
+From lua-arguments, 2 January. A Lua filter which forwards part of the body at a time, a request body above one buffer, and trailers (`random_filters.py` of compare-filters, seed 92068000 case 7, with the body made 0, 1 and 2 bytes longer): C logs `200 --`, `200 sD`, `200 sD`; ours `200 sD`, `500 IH`, `500 IH`. An answer 500 where C serves the request is the gap; the count of calls follows from it.
+Why: C stops calling the filter of the request once the request is done, and loses that end where the trailers come while data is still held. That goes by where reads end: C gets no room back for what has left the front of a data block until the buffer is empty, so it reads about a buffer, drains it, and reads the rest. Ours reads on as it forwards (`Body::unending`).
+1. What makes the 500 in ours, and can C reach it? An end lost must at worst be what C makes of it (`sD`).
+2. The room of a read as C has it: the layout of blocks in a buffer with what was cut from the front of each, and when it is defragmented. Ours: `room()` and the top-up of `take_in` in `stream/transfer/request.rs`, the choice of `room` in `stream/transfer/response.rs`, `held()` in `filters/chain.rs`. Counting the spent front room in `chain.rs` came within 8 to 20 bytes: the request's side gets about a head's worth back which the response's does not. compare-with-c-internals can drive C's functions with the same steps.
+   Only for streams with a filter on the body's data: others must not pay for it.
+3. Where both lose the end the number of calls differs by 2 to 4, also with 30 bytes: chunked PUT with a trailer, filter `forward - req`, 31 lines in C and 33 in ours; `msg:output()` says 3, 3, 6 in C and 3 each time in ours.
+4. Then seeds 46939000 case 2, 270102000 case 6, 418273000 cases 39 and 128.
+"""

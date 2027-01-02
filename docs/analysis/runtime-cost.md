@@ -395,3 +395,11 @@ put into packets is the sender's.
 
 **retry-memory, 2 January 2027.** A request held for a layer 7 retry, kB each, C / before / after: POST of 15 kB 21.4 / 54.0 / 23.8, of
 4 kB 21.4 / 21.5 / 12.9, GET 21.4 / 9.5 / 8.7; from an HTTP/2 client 31.0 / 57.6 / 27.6 with 15 kB.
+
+**lua-arguments, 2 January 2027.** The list of a Lua call's arguments is kept for the next call. CPU us a call, C / before / after: `add`
+0.153 / 0.207 / 0.207, `req_hdr` 0.167 / 0.249 / 0.227, `ipmask` 0.268 / 0.222 / 0.215, `crc32` 0.108 / 0.122 / 0.121. What is
+left is a `ParseEnv` built for each checked call.
+
+**h2-stalled-output, 2 January 2027.** An HTTP/2 client which takes nothing, kB a connection, C / before / after, 100 clients, shipped
+builds: socket full with one stream 30 / 60 / 40 from the cache and 30 / 57 / 34 from a server; default window 19 / 20 / 23 and 19 / 21 / 18.
+An emptied output buffer is given back, a blocked one holds what waits and no more, and data gets one buffer a stream, as in C.
