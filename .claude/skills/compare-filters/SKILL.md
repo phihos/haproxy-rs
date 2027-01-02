@@ -225,6 +225,21 @@ any change of who reads the body: a proxy whose filters look at no body takes an
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
 
+## Room of a read
+
+`sizes.py BINARY OP SIDE FRAMING SIZES...` tells what becomes of one body at each size. What a filtered buffer of C
+takes (`Chain::held`, the `room` of `stream/transfer/request.rs`, `look_again` of `stream/filtering.rs`):
+
+- What leaves the front of the buffer gives no room back at its end until the buffer is empty, or a read finds nothing
+  waiting to be written and packs it.
+- The first read behind a request's head keeps `tune.maxrewrite` free; what is left of it is read before the filters
+  are asked again. A script which raises where it is asked with nothing (`bodies.lua`'s `set`: `msg:body(1,3)`) turns
+  that order into 200 against 400. Over HTTP/2 DATA which came with the head is there at the first call.
+- To see C's buffer, wrap the reference in `-dt h1:developer:advanced,stream:developer:clean` (`htx=(size,data,used,
+  tail_addr,end_addr)`).
+- `cargo test -p` does not build the binary the scripts run: after putting a file back, `cargo build -p haproxy` before
+  any comparison.
+
 ## Where one chunk ends
 
 The compression filter's output shows C's blocks: it encodes block by block and flushes with the last one of the
