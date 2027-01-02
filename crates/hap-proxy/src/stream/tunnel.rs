@@ -357,7 +357,10 @@ fn release(message: &mut Message, shared: &Shared) {
 }
 
 /// Client to server, then a half-close.
-async fn up(
+// Not `async fn`, which would hold the arguments twice, for as long as the
+// tunnel stands.
+#[expect(clippy::manual_async_fn)]
+fn up(
     shared: &Shared,
     client: &mut impl Request,
     mut server: To<'_>,
@@ -365,139 +368,147 @@ async fn up(
     activity: &Activity,
     bytes: &AtomicU64,
     mut forwarding: Option<Forwarding<'_>>,
-) -> Result<(), Broken> {
-    let mut message = Message::new(shared.message_capacity());
-    // C: the first read goes through the stream's buffer, which a tunnel
-    // fills to the last byte; an HTTP/2 server's multiplexer has the ones
-    // behind it read into its own, a frame each (h1_fastfwd, h2_nego_ff).
-    let mut framing = false;
-    client.keep_free(0);
-    loop {
-        if splice.lane.wants()
-            && let Some(to) = splice.server
-            && let Some((from, count)) = client.splice_from()
-        {
-            let taken = tokio::select! {
-                biased;
-                () = activity.cut.notified() => break,
-                taken = shared.splicing.take(&from, count) => taken,
-            };
-            match taken {
-                Spliced::Data(pipe) => {
-                    let n = pipe.len();
-                    client.pass_body(n as u64);
-                    add(bytes, n as u64);
-                    splice.received(shared, n);
-                    activity.passed(n, false);
-                    activity.touch();
-                    let (front, back) = (splice.proxies.0, splice.proxies.1);
-                    shared.states[front].front.lock().spliced[0] += n as u64;
-                    shared.states[front].h1_front.received(n as u64);
-                    let back = &shared.states[back];
-                    let sent = |n| {
-                        back.back.lock().spliced[1] += n as u64;
-                        back.h1_back.sent(n as u64);
+) -> impl Future<Output = Result<(), Broken>> {
+    async move {
+        let mut message = Message::new(shared.message_capacity());
+        // C: the first read goes through the stream's buffer, which a tunnel
+        // fills to the last byte; an HTTP/2 server's multiplexer has the ones
+        // behind it read into its own, a frame each (h1_fastfwd, h2_nego_ff).
+        let mut framing = false;
+        client.keep_free(0);
+        loop {
+            if splice.lane.wants()
+                && let Some(to) = splice.server
+                && let Some((from, count)) = client.splice_from()
+            {
+                let taken = tokio::select! {
+                    biased;
+                    () = activity.cut.notified() => break,
+                    taken = shared.splicing.take(&from, count) => taken,
+                };
+                match taken {
+                    Spliced::Data(pipe) => {
+                        let n = pipe.len();
+                        client.pass_body(n as u64);
+                        add(bytes, n as u64);
+                        splice.received(shared, n);
+                        activity.passed(n, false);
                         activity.touch();
-                    };
-                    splicing::give(pipe, to, || None, sent)
-                        .await
-                        .map_err(|_| Broken::Server)?;
-                }
-                Spliced::Failed(_) => return Err(Broken::Client),
-                // Reading tells what has become of the client.
-                Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => splice.lane.give_up(),
-            }
-            continue;
-        }
-        let mut framed = false;
-        if let To::H2(stream) = &server
-            && framing
-            && shared.global.tune.fast_forward
-        {
-            let reserve = std::pin::pin!(stream.reserve(u64::MAX, None));
-            let room = tokio::select! {
-                biased;
-                () = activity.cut.notified() => break,
-                room = activity.written(reserve) => room,
-            };
-            if let Some(room) = room.map_err(|_| Broken::Server)? {
-                client.receive_for(room);
-                message = Message::new(room + 2 * BLOCK_OVERHEAD);
-                framed = true;
-            }
-        }
-        let left = client.unbuffered_body_left();
-        let received = tokio::select! {
-            biased;
-            () = activity.cut.notified() => break,
-            received = client.receive(&mut message, None) => received,
-        };
-        let read = client.take_read();
-        if let Some(forwarding) = &mut forwarding {
-            forwarding.read(read, left);
-        }
-        splice.received(shared, read);
-        activity.passed(read, false);
-        match received {
-            Ok(()) => activity.touch(),
-            Err(RequestError::Closed) => {
-                activity.step(Step::ClientEnd);
-                activity.client_closed.set(true);
-                server.finish().await;
-                activity.after_client()?;
-                // A multiplexed client whose connection closes before the
-                // response has ended has aborted.
-                if activity.client_multiplexed && !activity.server_closed.get() {
-                    tokio::select! {
-                        biased;
-                        () = activity.server_ended.notified() => {}
-                        () = client.gone(None) => return Err(Broken::Client),
+                        let (front, back) = (splice.proxies.0, splice.proxies.1);
+                        shared.states[front].front.lock().spliced[0] += n as u64;
+                        shared.states[front].h1_front.received(n as u64);
+                        let back = &shared.states[back];
+                        let sent = |n| {
+                            back.back.lock().spliced[1] += n as u64;
+                            back.h1_back.sent(n as u64);
+                            activity.touch();
+                        };
+                        splicing::give(pipe, to, || None, sent)
+                            .await
+                            .map_err(|_| Broken::Server)?;
+                    }
+                    Spliced::Failed(_) => return Err(Broken::Client),
+                    // Reading tells what has become of the client.
+                    Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => {
+                        splice.lane.give_up()
                     }
                 }
-                return Ok(());
+                continue;
             }
-            Err(_) => return Err(Broken::Client),
-        }
-        if let To::H2(stream) = &server
-            && framed
-        {
-            let n = log::payload(&message);
-            if n != 0 {
-                add(bytes, n);
-                // In a box, as in `To::send`.
-                activity
-                    .written(std::pin::pin!(rarely(stream.send_body(
-                        &mut message,
-                        false,
-                        0,
-                        None
-                    ))))
-                    .await
-                    .map_err(|_| Broken::Server)?;
-                activity.touch();
+            let mut framed = false;
+            if let To::H2(stream) = &server
+                && framing
+                && shared.global.tune.fast_forward
+            {
+                // In a box, as in `To::send`: only a server of HTTP/2 has it.
+                let reserve = std::pin::pin!(rarely(stream.reserve(u64::MAX, None)));
+                let room = tokio::select! {
+                    biased;
+                    () = activity.cut.notified() => break,
+                    room = activity.written(reserve) => room,
+                };
+                if let Some(room) = room.map_err(|_| Broken::Server)? {
+                    client.receive_for(room);
+                    message = Message::new(room + 2 * BLOCK_OVERHEAD);
+                    framed = true;
+                }
             }
-            message = Message::new(shared.message_capacity());
-            continue;
-        }
-        while let Some(block) = message.pop_front() {
-            if let Block::Tunnel(data) = block {
-                add(bytes, data.len() as u64);
-                activity
-                    .written(std::pin::pin!(server.send(shared, data)))
-                    .await?;
-                activity.touch();
-                // Only HTTP/1 passes its socket's bytes on so.
-                framing = !activity.client_multiplexed;
+            let left = client.unbuffered_body_left();
+            let received = tokio::select! {
+                biased;
+                () = activity.cut.notified() => break,
+                received = client.receive(&mut message, None) => received,
+            };
+            let read = client.take_read();
+            if let Some(forwarding) = &mut forwarding {
+                forwarding.read(read, left);
             }
+            splice.received(shared, read);
+            activity.passed(read, false);
+            match received {
+                Ok(()) => activity.touch(),
+                Err(RequestError::Closed) => {
+                    activity.step(Step::ClientEnd);
+                    activity.client_closed.set(true);
+                    server.finish().await;
+                    activity.after_client()?;
+                    // A multiplexed client whose connection closes before the
+                    // response has ended has aborted.
+                    if activity.client_multiplexed && !activity.server_closed.get() {
+                        tokio::select! {
+                            biased;
+                            () = activity.server_ended.notified() => {}
+                            () = client.gone(None) => return Err(Broken::Client),
+                        }
+                    }
+                    return Ok(());
+                }
+                Err(_) => return Err(Broken::Client),
+            }
+            if let To::H2(stream) = &server
+                && framed
+            {
+                let n = log::payload(&message);
+                if n != 0 {
+                    add(bytes, n);
+                    // In a box, as in `To::send`.
+                    activity
+                        .written(std::pin::pin!(rarely(stream.send_body(
+                            &mut message,
+                            false,
+                            0,
+                            None
+                        ))))
+                        .await
+                        .map_err(|_| Broken::Server)?;
+                    activity.touch();
+                }
+                message = Message::new(shared.message_capacity());
+                continue;
+            }
+            while let Some(block) = message.pop_front() {
+                if let Block::Tunnel(data) = block {
+                    add(bytes, data.len() as u64);
+                    activity
+                        .written(std::pin::pin!(server.send(shared, data)))
+                        .await?;
+                    activity.touch();
+                    // Only HTTP/1 passes its socket's bytes on so.
+                    framing = !activity.client_multiplexed;
+                }
+            }
+            release(&mut message, shared);
         }
-        release(&mut message, shared);
+        server.finish().await;
+        activity.after_client()
     }
-    server.finish().await;
-    activity.after_client()
 }
 
 /// Server to client, then a half-close.
-async fn down(
+// Not `async fn`, which would hold the arguments twice, for as long as the
+// tunnel stands.
+#[expect(clippy::manual_async_fn)]
+fn down(
     shared: &Shared,
     (server, parser): (&mut Reader<ReadHalf<Transport>>, &mut Parser),
     client: &mut impl Response,
@@ -505,120 +516,129 @@ async fn down(
     activity: &Activity,
     bytes: &AtomicU64,
     mut forwarding: Option<Forwarding<'_>>,
-) -> Result<(), Broken> {
-    let mut message = Message::new(shared.message_capacity());
-    loop {
-        while !server.buffer.is_empty() {
-            let parsed = parser
-                .parse(&mut server.buffer, &mut message, shared.payload_limit())
-                .map_err(|_| Broken::Server)?;
-            server.consume(parsed.consumed);
-            add(bytes, log::payload(&message));
-            client
-                .send(&mut message, 0, None)
-                .await
-                .map_err(|_| Broken::Client)?;
-            activity.touch();
-        }
-        if splice.lane.wants()
-            && let Some(from) = splice.server
-            && let Some((to, count)) = client.splice_to()
-        {
-            let Some(taken) = activity.hear(shared.splicing.take(from, count)).await else {
+) -> impl Future<Output = Result<(), Broken>> {
+    async move {
+        let mut message = Message::new(shared.message_capacity());
+        loop {
+            while !server.buffer.is_empty() {
+                let parsed = parser
+                    .parse(&mut server.buffer, &mut message, shared.payload_limit())
+                    .map_err(|_| Broken::Server)?;
+                server.consume(parsed.consumed);
+                add(bytes, log::payload(&message));
+                client
+                    .send(&mut message, 0, None)
+                    .await
+                    .map_err(|_| Broken::Client)?;
+                activity.touch();
+            }
+            if splice.lane.wants()
+                && let Some(from) = splice.server
+                && let Some((to, count)) = client.splice_to()
+            {
+                let Some(taken) = activity.hear(shared.splicing.take(from, count)).await else {
+                    activity.shut_client();
+                    client.finish().await;
+                    return Ok(());
+                };
+                match taken {
+                    Spliced::Data(pipe) => {
+                        let n = pipe.len();
+                        client.pass_body(n as u64);
+                        add(bytes, n as u64);
+                        splice.received(shared, n);
+                        activity.passed(n, true);
+                        activity.arrived();
+                        shared.states[splice.proxies.1].back.lock().spliced[0] += n as u64;
+                        shared.states[splice.proxies.1].h1_back.received(n as u64);
+                        let front = &shared.states[splice.proxies.0];
+                        let sent = |n| {
+                            front.front.lock().spliced[1] += n as u64;
+                            front.h1_front.sent(n as u64);
+                            activity.touch();
+                        };
+                        splicing::give(pipe, &to, || None, sent)
+                            .await
+                            .map_err(|_| Broken::Client)?;
+                    }
+                    Spliced::Failed(_) => return Err(Broken::Server),
+                    // Reading tells what has become of the server.
+                    Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => {
+                        splice.lane.give_up()
+                    }
+                }
+                continue;
+            }
+            release(&mut message, shared);
+            client.release_output();
+            let left = crate::h1::unread(parser, server);
+            let Some(filled) = activity.hear(server.fill()).await else {
                 activity.shut_client();
                 client.finish().await;
                 return Ok(());
             };
-            match taken {
-                Spliced::Data(pipe) => {
-                    let n = pipe.len();
-                    client.pass_body(n as u64);
-                    add(bytes, n as u64);
+            match filled {
+                Ok(n) => {
+                    if let Some(forwarding) = &mut forwarding {
+                        forwarding.read(n, left);
+                    }
                     splice.received(shared, n);
                     activity.passed(n, true);
                     activity.arrived();
-                    shared.states[splice.proxies.1].back.lock().spliced[0] += n as u64;
-                    shared.states[splice.proxies.1].h1_back.received(n as u64);
-                    let front = &shared.states[splice.proxies.0];
-                    let sent = |n| {
-                        front.front.lock().spliced[1] += n as u64;
-                        front.h1_front.sent(n as u64);
-                        activity.touch();
-                    };
-                    splicing::give(pipe, &to, || None, sent)
-                        .await
-                        .map_err(|_| Broken::Client)?;
                 }
-                Spliced::Failed(_) => return Err(Broken::Server),
-                // Reading tells what has become of the server.
-                Spliced::NoPipe | Spliced::Unsupported | Spliced::Closed => splice.lane.give_up(),
-            }
-            continue;
-        }
-        release(&mut message, shared);
-        client.release_output();
-        let left = crate::h1::unread(parser, server);
-        let Some(filled) = activity.hear(server.fill()).await else {
-            activity.shut_client();
-            client.finish().await;
-            return Ok(());
-        };
-        match filled {
-            Ok(n) => {
-                if let Some(forwarding) = &mut forwarding {
-                    forwarding.read(n, left);
+                Err(ReadError::Closed) => {
+                    activity.shut_client();
+                    client.finish().await;
+                    return Ok(());
                 }
-                splice.received(shared, n);
-                activity.passed(n, true);
-                activity.arrived();
+                Err(_) => return Err(Broken::Server),
             }
-            Err(ReadError::Closed) => {
-                activity.shut_client();
-                client.finish().await;
-                return Ok(());
-            }
-            Err(_) => return Err(Broken::Server),
         }
     }
 }
 
 /// The same from a stream of HTTP/2.
-async fn down_stream(
+// Not `async fn`, which would hold the arguments twice, for as long as the
+// tunnel stands.
+#[expect(clippy::manual_async_fn)]
+fn down_stream(
     shared: &Shared,
     stream: &Handle,
     client: &mut impl Response,
     activity: &Activity,
     bytes: &AtomicU64,
-) -> Result<(), Broken> {
-    let mut message = Message::new(shared.message_capacity());
-    loop {
-        match stream.take(&mut message, true, shared.payload_limit()) {
-            Taken::Something => {
-                let n = log::payload(&message);
-                add(bytes, n);
-                activity.passed(n as usize, true);
-                client
-                    .send(&mut message, 0, None)
-                    .await
-                    .map_err(|_| Broken::Client)?;
-                activity.arrived();
-                // The next look takes what follows, or waits.
-            }
-            Taken::Nothing => {
-                release(&mut message, shared);
-                client.release_output();
-                if activity.hear(stream.readable()).await.is_none() {
+) -> impl Future<Output = Result<(), Broken>> {
+    async move {
+        let mut message = Message::new(shared.message_capacity());
+        loop {
+            match stream.take(&mut message, true, shared.payload_limit()) {
+                Taken::Something => {
+                    let n = log::payload(&message);
+                    add(bytes, n);
+                    activity.passed(n as usize, true);
+                    client
+                        .send(&mut message, 0, None)
+                        .await
+                        .map_err(|_| Broken::Client)?;
+                    activity.arrived();
+                    // The next look takes what follows, or waits.
+                }
+                Taken::Nothing => {
+                    release(&mut message, shared);
+                    client.release_output();
+                    if activity.hear(stream.readable()).await.is_none() {
+                        activity.shut_client();
+                        client.finish().await;
+                        return Ok(());
+                    }
+                }
+                Taken::Failed if stream.ended() => {
                     activity.shut_client();
                     client.finish().await;
                     return Ok(());
                 }
+                Taken::Failed | Taken::Invalid => return Err(Broken::Server),
             }
-            Taken::Failed if stream.ended() => {
-                activity.shut_client();
-                client.finish().await;
-                return Ok(());
-            }
-            Taken::Failed | Taken::Invalid => return Err(Broken::Server),
         }
     }
 }
@@ -641,8 +661,10 @@ async fn has_closed(server: &mut Reader<ReadHalf<Transport>>) -> bool {
 /// The tunnel of a server which had closed already when it was set up: C's
 /// multiplexer has closed its connection by then. What the client sent with
 /// its request cannot be passed on. Whether it had sent nothing.
-#[expect(clippy::too_many_arguments)]
-async fn server_gone(
+// Not `async fn`, which would hold the arguments twice, for as long as the
+// tunnel stands.
+#[expect(clippy::manual_async_fn, clippy::too_many_arguments)]
+fn server_gone(
     shared: &Shared,
     server: (&mut Reader<ReadHalf<Transport>>, &mut Parser),
     client_request: &mut impl Request,
@@ -651,36 +673,38 @@ async fn server_gone(
     activity: &Activity,
     (sent, received): (&AtomicU64, &AtomicU64),
     forwarding: Option<Forwarding<'_>>,
-) -> Result<bool, Broken> {
-    down(
-        shared,
-        server,
-        client_response,
-        splice,
-        activity,
-        received,
-        forwarding,
-    )
-    .await?;
-    activity.server_first.set(!activity.client_closed.get());
-    activity.server_closed.set(true);
-    let mut message = Message::new(shared.message_capacity());
-    let mut unsent = 0;
-    tokio::select! {
-        biased;
-        _ = client_request.receive(&mut message, None) => {}
-        () = std::future::ready(()) => {}
-    }
-    while let Some(block) = message.pop_front() {
-        if let Block::Tunnel(data) = block {
-            unsent += data.len() as u64;
+) -> impl Future<Output = Result<bool, Broken>> {
+    async move {
+        down(
+            shared,
+            server,
+            client_response,
+            splice,
+            activity,
+            received,
+            forwarding,
+        )
+        .await?;
+        activity.server_first.set(!activity.client_closed.get());
+        activity.server_closed.set(true);
+        let mut message = Message::new(shared.message_capacity());
+        let mut unsent = 0;
+        tokio::select! {
+            biased;
+            _ = client_request.receive(&mut message, None) => {}
+            () = std::future::ready(()) => {}
         }
-    }
-    add(sent, unsent);
-    if unsent == 0 {
-        Ok(true)
-    } else {
-        Err(Broken::Server)
+        while let Some(block) = message.pop_front() {
+            if let Block::Tunnel(data) = block {
+                unsent += data.len() as u64;
+            }
+        }
+        add(sent, unsent);
+        if unsent == 0 {
+            Ok(true)
+        } else {
+            Err(Broken::Server)
+        }
     }
 }
 
