@@ -213,6 +213,15 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
   down costs within a few percent of the reference in instructions, half of them the cipher's (`MODE=proxy SIZE=1000000
   qcg.py BIN 40`).
 
+- Small kept requests, measured 2 January 2027 (1, 8 and 64 streams of one connection): no gap beyond the twin's
+  spread on cores of their own; with proxy, client and load on one core (`performance_h3.py --pin 1,1,1`) C is 1.4 to
+  1.5 times cheaper at 8 and 64 streams. Under batching (`BATCH=1 CONNS=64 qcg.py`, then `steps.py`) C takes 45.8k
+  instructions a request and ours 66.4k: stream engine +8.2k, the mux's streams +4k, timers and wakes +2.6k, HTTP/1 to
+  the server +2.5k, frames made +2.4k. No function in the QUIC crates stands out. Without `--pin` one build has given 25
+  and 47 us a request at one stream.
+- Small requests beside downloads: `--beside-rate N` paces the downloads. At a rate which both reach (6 and 12 of 10 MB a
+  second) ours has C's p50, with one and four threads; the .29 against .74 ms seen before came from C downloading less.
+
 ## Turns of the event loop
 
 - `runtime/loops.rs` (a preload, built with rustc; usage at its top): the time between two looks for events and what each
