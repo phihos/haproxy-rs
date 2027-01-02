@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """h2churn.py mem BINARY... : VmRSS a connection (kB) of N connections with 0 answered, and with 1, 8 and 100 waiting streams.
 h2churn.py reset SECONDS SEED BINARY... : one client opens streams in bunches and resets them at random moments, in any
-order, over connections of which it keeps four; VmRSS and descriptors before, at the end and after all has gone."""
+order, over connections of which it keeps four (STREAMS=1000 for ten times as many streams on each); VmRSS and descriptors before, at the end and after all has gone."""
 import os, random, resource, socket, struct, subprocess, sys, tempfile, threading, time, shutil
 from pathlib import Path
 resource.setrlimit(resource.RLIMIT_NOFILE, (20000, 20000))
+# How many streams a connection has open at most, which the proxy is told to allow.
+MOST = int(os.environ.get("STREAMS", "100"))
+# A thread of the origin for each server connection, thousands of them.
+threading.stack_size(256 << 10)
 work = Path(tempfile.mkdtemp(prefix="h2churn-"))
 def frame(ft, fl, sid, p=b""): return struct.pack(">I", len(p))[1:] + bytes([ft, fl]) + struct.pack(">I", sid) + p
 PRE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0)
@@ -36,7 +40,7 @@ def free():
 SRV = origin()
 def start(binary):
     port = free(); cfg = work / "c.cfg"
-    cfg.write_text(f"global\n  maxconn 4000\n  nbthread 1\ndefaults\n  mode http\n  timeout client 30s\n  timeout server 30s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{port} proto h2\n  default_backend b\nbackend b\n  server s 127.0.0.1:{SRV}\n")
+    cfg.write_text(f"global\n  maxconn 4000\n  nbthread 1\n  tune.h2.fe.max-concurrent-streams {MOST}\ndefaults\n  mode http\n  timeout client 30s\n  timeout server 30s\n  timeout connect 5s\nfrontend f\n  bind 127.0.0.1:{port} proto h2\n  default_backend b\nbackend b\n  server s 127.0.0.1:{SRV}\n")
     p = subprocess.Popen([binary, "-db", "-f", str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(100):
         try: socket.create_connection(("127.0.0.1", port), 1).close(); break
@@ -78,8 +82,8 @@ def reset(binary, seconds, seed):
             e = r.choice(conns); c, sid, live = e
             try:
                 drain(c); out = b""
-                for _ in range(r.choice((1, 1, 5, 30, 90))):
-                    if len(live) < 100:
+                for _ in range(r.choice((1, 1, 5, 30, MOST * 9 // 10))):
+                    if len(live) < MOST:
                         out += req(e[1], r.choice((b"/w", b"/w", b"/ok"))); live.append(e[1]); e[1] += 2; opened += 1
                 c.sendall(out)
                 if r.random() < 0.5: time.sleep(r.random() * 0.01)
