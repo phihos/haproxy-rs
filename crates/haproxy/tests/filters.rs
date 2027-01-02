@@ -229,10 +229,122 @@ fn ends_over_http2(size: usize) -> String {
 }
 
 #[test]
-fn a_longer_response_with_trailers_does_not_wait_for_the_client_over_http2() {
-    assert_eq!(ends_over_http2(40_000), "--\n");
+fn which_write_meets_the_trailers_goes_by_where_reads_end_over_http2() {
+    assert_eq!(ends_over_http2(40_000), "cD\n");
+    assert_eq!(ends_over_http2(25_000), "--\n");
     // The write which meets the trailers has waited for the filter to pass the rest.
     assert_eq!(ends_over_http2(6000), "--\n");
     // It has not, and the end is never seen.
     assert_eq!(ends_over_http2(1000), "cD\n");
+}
+
+/// A script which registers the filter `name` with `body` as its `http_payload`.
+fn payload_script(name: &str, body: &str) -> String {
+    format!(
+        "local F = {{flags = filter.FLT_CFG_FL_HTX}}\n\
+         function F:new() return setmetatable({{}}, {{__index = self}}) end\n\
+         function F:start_analyze(txn, chn) filter.register_data_filter(self, chn); return filter.CONTINUE end\n\
+         function F:http_headers(txn, msg) msg:set_body_len('chunked'); return filter.CONTINUE end\n\
+         function F:http_payload(txn, msg) {body} end\n\
+         core.register_filter(\"{name}\", F, function(c) return c end)\n"
+    )
+}
+
+#[test]
+fn a_filter_finds_what_came_with_an_http2_head() {
+    let (server, to) = server();
+    let front = front();
+    let mut files = Files::new();
+    // It raises where the message is shorter than a byte.
+    let script = files.write(
+        "one.lua",
+        front,
+        &payload_script("one", "if not msg:is_resp() then msg:body(1, 3) end"),
+    );
+    let config = files.write(
+        "one-h2.cfg",
+        front,
+        &format!(
+            "global\n lua-load {}\ndefaults\n mode http\n timeout client 5s\n \
+             timeout connect 5s\n timeout server 5s\nlisten l\n bind {front} proto h2\n \
+             filter lua.one\n server s 127.0.0.1:{to}\n",
+            script.display()
+        ),
+    );
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
+    let mut head = Vec::new();
+    for (name, value) in [
+        (":method", "POST"),
+        (":scheme", "http"),
+        (":path", "/"),
+        (":authority", "h"),
+    ] {
+        head.push(0);
+        for part in [name, value] {
+            head.push(u8::try_from(part.len()).unwrap());
+            head.extend_from_slice(part.as_bytes());
+        }
+    }
+    let mut request = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    request.extend(frame(4, 0, 0, &[]));
+    request.extend(frame(1, 4, 1, &head));
+    request.extend(frame(0, 1, 1, b"abcdefghij"));
+    client.write_all(&request).unwrap();
+    let mut peer = accept(&server);
+    let mut part = [0; 4096];
+    assert!(peer.read(&mut part).unwrap() > 0);
+}
+
+/// C's buffer gets no room back for what has left the front of a data block until it is empty, so a body
+/// above one buffer is read in parts which end where the buffer does. Where the trailers come in the last of
+/// them, how it was cut says what becomes of the request: C serves this one.
+#[test]
+fn a_request_with_trailers_which_passes_in_parts_is_cut_where_the_buffer_ends() {
+    const SIZE: usize = 20_002;
+    let (server, to) = server();
+    let front = front();
+    let mut files = Files::new();
+    let script = files.write(
+        "part.lua",
+        front,
+        &payload_script(
+            "part",
+            "if not msg:is_resp() then msg:forward(3) return 0 end",
+        ),
+    );
+    let config = files.write(
+        "part.cfg",
+        front,
+        &format!(
+            "global\n lua-load {}\ndefaults\n mode http\n timeout client 2s\n \
+             timeout connect 5s\n timeout server 1s\nfrontend f\n bind {front}\n filter lua.part\n \
+             default_backend b\nbackend b\n filter lua.part\n server s 127.0.0.1:{to}\n",
+            script.display()
+        ),
+    );
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
+    let mut request =
+        b"PUT / HTTP/1.1\r\nhost: h\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n"
+            .to_vec();
+    request.extend_from_slice(format!("{SIZE:x}\r\n").as_bytes());
+    request.resize(request.len() + SIZE, b'q');
+    request.extend_from_slice(b"\r\n0\r\nx-t: 1\r\n\r\n");
+    client.write_all(&request).unwrap();
+    let mut peer = accept(&server);
+    let answers = thread::spawn(move || {
+        let mut part = [0; 65536];
+        assert!(peer.read(&mut part).unwrap() > 0);
+        // The request has no end: the answer goes once it is quiet.
+        peer.set_read_timeout(Some(Duration::from_millis(400)))
+            .unwrap();
+        while peer.read(&mut part).is_ok_and(|n| n > 0) {}
+        let _ = peer.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+        peer
+    });
+    let mut status = [0; 12];
+    client.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200");
+    within(|| answers.join()).unwrap();
 }

@@ -814,6 +814,7 @@ impl Chain {
         let flow = &mut self.state.borrow_mut().flows[side(direction)];
         flow.moved = false;
         flow.sends.rest();
+        (flow.spent, flow.holes) = (0, 0);
         false
     }
 
@@ -889,6 +890,11 @@ impl Chain {
             (flow.spent, flow.holes) = (flow.recent.iter().sum(), 0);
         }
         flow.moved = writes || unwritten;
+        // The wake is over with nothing to be written: a read which C makes then finds its buffer
+        // unwritten and packs it (`sc_conn_recv`, `htx_defrag`).
+        if !writes && !flow.sends.holds() {
+            (flow.spent, flow.holes) = (0, 0);
+        }
         // What waits has not met the multiplexer, and the end may pass with it.
         if flow.sends.holds() && !flow.multiplexed {
             (flow.body.unending, flow.body.lost) = (false, 0);

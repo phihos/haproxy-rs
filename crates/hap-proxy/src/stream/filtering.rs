@@ -220,6 +220,16 @@ pub(super) async fn body<'a, C: Client>(
     let Some(filters) = stream.filters.clone() else {
         return Ok(());
     };
+    // The frames which the client of a multiplexed connection sent behind its head are read before C's
+    // stream first runs. One chance for the connection to take them in: a filter which is asked with
+    // nothing may not stand it.
+    if client.split().1.multiplexed()
+        && !client.split().0.complete()
+        && !stream.request.blocks().any(|b| matches!(b, Block::Data(_)))
+        && filters.filters_data(Direction::Request)
+    {
+        rarely(take_behind_head(stream, client)).await;
+    }
     let mut message = std::mem::take(&mut stream.request);
     let filtered = filters.payload(Direction::Request, &mut message, Some(stream), false);
     match filtered {
@@ -266,6 +276,23 @@ pub(super) async fn body<'a, C: Client>(
         }
     })
     .await
+}
+
+/// Adds what has arrived of the request's body to its head, without waiting for it.
+async fn take_behind_head<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
+    poller_asked().await;
+    let had = log::payload(&stream.request);
+    let (mut request, _) = client.split();
+    request.keep_free(stream.shared.global.tune.max_rewrite.max(0) as usize);
+    tokio::select! {
+        biased;
+        // What is no body is met again by whoever reads on.
+        _ = request.receive(&mut stream.request, None) => {}
+        () = std::future::ready(()) => {}
+    }
+    stream.body_sizes[0] = request.body_size();
+    // The head has been counted already.
+    stream.record.bytes_in += log::payload(&stream.request) - had;
 }
 
 /// Reads what has arrived meanwhile and asks the filters about it, for the room which what they passed on has
