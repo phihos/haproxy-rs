@@ -1166,6 +1166,22 @@ single exchanges. What C does, where guessing goes wrong:
 - Behind a `CONNECT` or upgrade, data is the tunnel's: it counts in `req.len` and `%U`, holds off `abortonclose`, and
   makes a refusal close an HTTP/1 client connection; HTTP/2 keeps serving, and the server connection is kept.
 
+## Requests with a body which a service answers
+
+```sh
+S=.claude/skills/compare-http-exchanges/scripts
+python3 .claude/skills/catch-up/side.py -j 6 DIR r1="python3 -B $S/service_bodies.py REF DIR/r1.json" r2=... o="python3 -B $S/service_bodies.py OURS DIR/o.json"
+python3 -B $S/service_bodies_cmp.py DIR/r1.json,DIR/r2.json DIR/o.json -v [word-of-name]
+```
+
+`_h2.py` does the same over HTTP/2. With both, and `FLAVOR=set` / `FLAVOR=buffer`, the reference agreed with itself in
+every case of two runs. What it showed which guessing would not:
+
+- C takes what a multiplexer holds of a body into the request's buffer before a service runs. A service which has
+  answered then waits for what comes behind that, and an end which leaves `content-length` unmet ends no message.
+- Byte counters (`%U`, `bin`) of a body larger than a buffer follow how much of it C's buffers hold, which differs from
+  service to service; ours counts differently there (all of it for `return` over HTTP/2).
+
 ## Answers before the request has ended
 
 ```sh
