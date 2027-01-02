@@ -72,3 +72,67 @@ macro_rules! supervised {
         ran
     }};
 }
+
+/// What follows the exchange of the stream `$me`, or its tunnel, up to the log and the closing
+/// of the server's connection: how the connection goes on. `$ran` is how it ended, or what has
+/// cut it short. A macro, as [`supervised!`] is: a function of its own would be one more future
+/// around the end of every request.
+macro_rules! ending {
+    ($me:ident, $client:ident, $ran:expr) => {{
+        let outcome = match $ran {
+            Ok(outcome) => outcome,
+            Err(cause) => {
+                $me.shut_down(cause);
+                // With the response through, the rest of the request is the
+                // connection's to read, which then serves on.
+                use crate::stream::client::Response as _;
+                let (through, left) = {
+                    let (request, response) = $client.split();
+                    let through = response.complete() && !response.is_tunnel();
+                    (through, through && !request.complete())
+                };
+                // A transaction a script has left goes on to the connection's next one, as if
+                // it had ended by itself.
+                let script = $me.left_by_script || $me.abandoned[1];
+                if left && $client.drains() && $client.keeps_alive() {
+                    $me.unread = true;
+                    Outcome::KeepAlive
+                } else if through && !left && script && $client.keeps_alive() {
+                    Outcome::KeepAlive
+                } else {
+                    Outcome::Close
+                }
+            }
+        };
+        $client.served_by($me.backend);
+        if $me.filters.is_some()
+            && let Some(from) = filtering::end_at_once(&mut $me)
+        {
+            rarely::rarely(filtering::end_waiting(&mut $me, from)).await;
+        }
+        // What came for a tunnel which did not stand was still received.
+        let early = $client.split().0.early().min($me.request.free_data());
+        $me.record.bytes_in += early as u64;
+        let client_first = matches!($me.termination[0], b'C' | b'c');
+        debug::ended(&$me, client_first);
+        $me.count_end();
+        $me.release_backend();
+        let closes = !matches!(outcome, Outcome::KeepAlive);
+        let request_complete = {
+            use crate::stream::client::Request as _;
+            $client.split().0.complete()
+        };
+        if matches!(outcome, Outcome::Close) && request_complete {
+            read_behind_body(&mut $client.split().0).await;
+        }
+        ends::conclude(&mut $me, request_complete, closes);
+        if !$me.unlogged {
+            log::stream_ended(&mut $me);
+        }
+        $me.count_stream(false);
+        $me.close_server_connection();
+        // Before what is left of the request is read.
+        $me.lua = None;
+        outcome
+    }};
+}

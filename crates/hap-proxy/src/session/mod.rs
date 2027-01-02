@@ -1403,6 +1403,7 @@ fn serve_request(
 }
 
 /// What the connection does once the stream of a request is over.
+#[inline]
 fn stream_over(shared: &Arc<Shared>, session: &mut Session, front: &mut Front, first: bool) {
     let (mut refused, mut backend) = (None, 0);
     if let Some(h1s) = &mut front.h1s {

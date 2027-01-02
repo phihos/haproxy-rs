@@ -842,7 +842,7 @@ impl<'a> Stream<'a> {
                 *parked = Some(Box::new(me.park()));
                 return Outcome::Tunnel;
             }
-            let outcome = ending(&mut me, client, ran).await;
+            let outcome = ending!(me, client, ran);
             if !me.unread {
                 return outcome;
             }
@@ -899,75 +899,7 @@ pub(crate) fn run_tunnel<'a, C: Client>(
             // Only a stream with one is set aside.
             None => Ok(Outcome::Close),
         };
-        ending(&mut me, client, ran).await
-    }
-}
-
-/// What follows the exchange of a stream, or its tunnel, up to the log and the closing of
-/// the server's connection. `ran` is how it ended, or what has cut it short.
-// Not `async fn`, which would hold the arguments twice.
-#[expect(clippy::manual_async_fn)]
-fn ending<'s, 'a, C: Client>(
-    me: &'s mut Stream<'a>,
-    client: &'s mut C,
-    ran: Result<Outcome, u8>,
-) -> impl Future<Output = Outcome> + use<'s, 'a, C> {
-    async move {
-        let outcome = match ran {
-            Ok(outcome) => outcome,
-            Err(cause) => {
-                me.shut_down(cause);
-                // With the response through, the rest of the request is the
-                // connection's to read, which then serves on.
-                use crate::stream::client::Response as _;
-                let (through, left) = {
-                    let (request, response) = client.split();
-                    let through = response.complete() && !response.is_tunnel();
-                    (through, through && !request.complete())
-                };
-                // A transaction a script has left goes on to the connection's next one, as if
-                // it had ended by itself.
-                let script = me.left_by_script || me.abandoned[1];
-                if left && client.drains() && client.keeps_alive() {
-                    me.unread = true;
-                    Outcome::KeepAlive
-                } else if through && !left && script && client.keeps_alive() {
-                    Outcome::KeepAlive
-                } else {
-                    Outcome::Close
-                }
-            }
-        };
-        client.served_by(me.backend);
-        if me.filters.is_some()
-            && let Some(from) = filtering::end_at_once(me)
-        {
-            rarely::rarely(filtering::end_waiting(me, from)).await;
-        }
-        // What came for a tunnel which did not stand was still received.
-        let early = client.split().0.early().min(me.request.free_data());
-        me.record.bytes_in += early as u64;
-        let client_first = matches!(me.termination[0], b'C' | b'c');
-        debug::ended(me, client_first);
-        me.count_end();
-        me.release_backend();
-        let closes = !matches!(outcome, Outcome::KeepAlive);
-        let request_complete = {
-            use crate::stream::client::Request as _;
-            client.split().0.complete()
-        };
-        if matches!(outcome, Outcome::Close) && request_complete {
-            read_behind_body(&mut client.split().0).await;
-        }
-        ends::conclude(me, request_complete, closes);
-        if !me.unlogged {
-            log::stream_ended(me);
-        }
-        me.count_stream(false);
-        me.close_server_connection();
-        // Before what is left of the request is read.
-        me.lua = None;
-        outcome
+        ending!(me, client, ran)
     }
 }
 
