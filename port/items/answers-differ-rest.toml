@@ -12,7 +12,8 @@ Left by answers-differ, which has the tools and the figures (its section in the 
 2. Status `000`: C logs 0 and closes the client; ours logs -1 and uses 0 as "no status" (`stream/context.rs`), and the next request can end in a 504. In C `txn->status` starts at -1.
 3. The server sees a reset from ours where C sends a FIN or nothing: status cases `cl0 ...`, `cl2 10`, `chunk 10`, and 12 response cases of a Lua action which is cut off. Before answers-differ too; not traced to a line.
 4. HTTP/3 clients only (HTTP/1 and HTTP/2 equal C): `exchanges.py random 99101000 16` of compare-quic-interop. Case 5: `OPTIONS` answered with a broken chunk right behind the head; case 1: chunked PUT of 70,000 bytes to `/badchunk`: C 200 `PD`, ours 502 `PH`. Case 13: the logged bytes in, 15280 in C and 12131 in ours.
-5. The statistics page on a first request: `bit rate = 0.000 kbps` in ours where C has a figure; sizes of its DATA frames for HTTP/2 and HTTP/3 clients were never compared.
+5. The statistics page as the first request of a process over HTTP/2: bit rate 0.271 kbps in C, 0.000 in ours, as C sends its SETTINGS before the stream runs (`h2/mod.rs`; a `write_now` there does not help, the socket is not known to be writable yet). Over HTTP/3 with one backend the frames are split otherwise (`12, 1001` in C, `307` in ours, totals equal; seen over QMux only): timing or not?
+   Behind `filter trace` over TLS and HTTP/2 a cache hit of 100,000 bytes (`hitsizes.py h2s 100000`, default window) ends `343 15993` in C and `343 14969 1024` in ours, each run: while the window is shut the next piece is not joined to what waits (`send` in the filtered way of `stream/service.rs`).
 6. `qmux_pairs.py` with ours as the client: `abort0` and `abort20000` answer 502 or 503 now and then.
 7. `h2frames.py cases_h2_random.py` with SEED=19202000 N=25, case r018: RST_STREAM of stream 3 has code 7 in ours and 0 in C, 11 of 12 runs; C differs from itself in 3 of 12.
 """
