@@ -1,5 +1,5 @@
 title = "Filters: ends with trailers passed in parts, counts of calls, sizes of chunks"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["filter-cost"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs"]
