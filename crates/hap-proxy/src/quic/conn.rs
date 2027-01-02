@@ -1506,7 +1506,9 @@ pub(super) async fn run(
         };
         if let Some(socket) = &socket {
             let segment = shared.global.quic.fe.udp_gso.then_some(full);
-            let sent = socket.send_all(&turn.datagrams, peer, source, segment).await;
+            let sent = socket
+                .send_all(&turn.datagrams, peer, source, segment)
+                .await;
             // `qc_send_ppkts()`: it kills the connection.
             if let Err(error) = sent {
                 task.link.borrow().trace_send_failed(&error);
