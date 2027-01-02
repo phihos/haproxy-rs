@@ -45,7 +45,7 @@ fn main() {
             Ok(r) => {
                 // A list leaves out a pattern none of whose literals is in the
                 // text, so each match has to have one.
-                let literals = r.required_literals();
+                let literals: Vec<Vec<u8>> = r.required_literals().map(<[u8]>::to_vec).collect();
                 w.map(|s| {
                     let (inside, s) = match s.strip_prefix('^') {
                         Some(s) => (true, s),
@@ -63,7 +63,7 @@ fn main() {
                     }
                     let lower = text.to_ascii_lowercase();
                     let has = |l: &Vec<u8>| lower.windows(l.len()).any(|w| w == l);
-                    if found.is_some() && literals.as_ref().is_some_and(|set| !set.iter().any(has)) {
+                    if found.is_some() && !literals.is_empty() && !literals.iter().any(has) {
                         return "SCREEN".to_string();
                     }
                     match found {
