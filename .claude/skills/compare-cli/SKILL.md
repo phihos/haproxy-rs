@@ -244,6 +244,13 @@ bytes become in the log and in `show stat`:
 
     python3 -B .claude/skills/compare-cli/scripts/sess_tunnels.py target/debug/haproxy [--kinds ...] [--states ...]
 
+What C itself does not show the same twice: `RCV_ONCE` and `POLL_IN` of an idle tunnel with TLS or splicing,
+`o=`/`p=`, `.obuf` and the events of a blocked one. Run a kind again on the build from before first. There is no
+kind for a WebSocket over HTTP/3: C's `h3.c` has no extended `CONNECT`.
+
+A channel flag, an ended side or a filter is derived from the sockets and the configuration when asked
+(`cli/sessions/live.rs`), so a new row needs no note on the path of the bytes.
+
 Mask no short hex numbers: flags are the point. What C shows of the channels and of `sd.kop` goes by how its last reads
 went. Bytes which no socket counts (TLS, HTTP/2, a `101`'s tunnel) come from `Kill::passed`, which the stream's task
 stores into: a new path which moves a tunnel's bytes has to store there too.
