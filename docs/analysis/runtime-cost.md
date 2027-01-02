@@ -419,3 +419,8 @@ buffers for life: kB, C / before / after: `mode tcp` 3.7 / 47.9 / 7.1, with TLS 
 
 **filters-rare, 2 January 2027.** Filters get two reads of small chunks at once, as in C: chunks a compressed response leaves in, C / before / after:
 300,000 of 1 byte 57 / 114 / 58 (7016 / 9525 / 7096 bytes), 5,000 of 100 bytes 34 / 40 / 36, 2,000 of 1000 bytes 132 / 163 / 148.
+
+**engine-steps, 2 January 2027.** Counted on shipped builds the stream engine executes no more instructions than C: kept HTTP/1 34.7k a request (C 40.2k), with a log line 40.9k (48.5k), HTTP/2 43.2k (44.9k); the gap of 14.3k and 22.6k noted before was one of builds without the profile. A stream's task runs as often as C's.
+HTTP/2 with 64 streams, one thread, CPU a request C / before / twin / after: 15.9 / 18.7 / 18.7 / 16.1 us, p50 1000 / 1238 / 1249 / 1029 us: a walk over 64 idle server connections for a kind of which none waited. HTTP/3 with 64 streams on one core stays above C (13.4 and 10.4): item h3-steps. Splitting functions by profile (`-enable-split-machine-functions`) gained nothing.
+
+**service-bodies, 2 January 2027.** A small `return` keeps its 43.9k instructions.

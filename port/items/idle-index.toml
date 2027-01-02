@@ -1,0 +1,14 @@
+title = "Find an idle server connection by its key without a walk"
+status = "ready"
+priority = 8
+depends_on = ["engine-steps"]
+touches = ["crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/backend.c: conn_backend_get(), srv_lookup_conn()", "src/server.c: srv_add_to_idle_list()"]
+vtc = []
+details = """
+`Thread::first` (server/idle.rs) goes through the list of idle connections until key and kind fit, `remove` and `remove_id` once more; C has a tree by hash per thread and kind. engine-steps found one such walk over 64 connections to be a tenth of the CPU of HTTP/2 with 64 streams, and skips only kinds of which none waits.
+1. Measure first: requests whose connections have 1, 100 and 10,000 different keys (`sni`, `pool-conn-name`, `source ... usesrc hdr_ip()` with `http-reuse always`), one and four threads, CPU a request beside C.
+2. An index by key and kind a thread, in which order of taking and of purging stay what they are (C's order among equal keys: compare with reuse.py and timeline.py), memory of an idle connection does not grow by more than a few bytes, and the case of one key, which nearly everybody has, gets no slower (instructions a request).
+3. The other walks: `oldest`, `purge`, `idle_by_thread`, the look at other threads' lists, and what holds the lock of a server which all threads share.
+"""

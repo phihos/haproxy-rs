@@ -1,0 +1,15 @@
+title = "HTTP/3 with many streams on one core costs 30% more than C"
+status = "ready"
+priority = 8
+depends_on = ["h3-many-streams"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-proxy/src/h3/"]
+subsystems = []
+upstream = ["src/mux_quic.c", "src/quic_tx.c", "src/quic_rx.c", "src/h3.c", "src/qpack-dec.c"]
+vtc = []
+details = """
+After h3-many-streams: 64 streams on one core 13.4 to 14.0 us a request, C 10.4, p50 0.75 ms against 0.52 (`performance_h3.py REF OURS --pin 1,1,1 --rows "kept, 64 streams"`). The stream engine is not it: on shipped builds it executes fewer instructions than C (engine-steps). So it lies in QUIC, the HTTP/3 multiplexer and what they do to caches.
+1. Instructions and samples a request, shipped build beside C, split over: datagrams in, packet and header protection, frames, QPACK, streams, waking, packets out, acknowledgements, timers. A build for callgrind needs `VALGRIND_BUG_494162=1` (compare-quic-interop says how); `perf` samples need none. System calls and packets a request, in and out, beside C.
+2. Walks over all streams of a connection or all sent packets, as the walk over idle connections was in HTTP/2: look for these first, with 64 and 256 streams.
+3. Mend by size. Then the same for new connections over HTTP/3 (handshakes a second and CPU each) and for 8 connections with one stream, which must not get slower.
+How data is put into packets is ours to choose; what is logged, counted and answered is not.
+"""

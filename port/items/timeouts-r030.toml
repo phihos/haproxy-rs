@@ -1,0 +1,11 @@
+title = "Two bytes too many towards one side in a timeout case"
+status = "ready"
+priority = 11
+depends_on = ["tunnel-memory"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/stream.c", "src/stconn.c"]
+vtc = []
+details = """
+`timeouts.py random 67621000 40 r030` of compare-http-exchanges: ours passes 79 bytes where C passes 77, every time, also on the build of 2 January 02:30. Find why, compare the neighbouring cases (how the bytes are cut, what the timeout is, which side), mend, and say who would meet it.
+"""
