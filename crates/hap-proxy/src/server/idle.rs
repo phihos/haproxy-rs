@@ -646,9 +646,16 @@ impl Pool {
             Wanted::Safe => &[Kind::Safe],
         };
         let mut lists = self.lists.lock();
+        // A kind of which nothing waits is not looked for: a look goes through the whole list.
+        let waiting = |kind: Kind| match kind {
+            Kind::Idle => lists.idle != 0,
+            Kind::Safe => lists.safe != 0,
+            Kind::Private => true,
+        };
         let of = |lists: &Lists, at: usize| {
             kinds
                 .iter()
+                .filter(|&&kind| waiting(kind))
                 .find_map(|&kind| lists.threads.get(at)?.first(kind, key, at != thread.index))
         };
         let mut found = of(&lists, thread.index).map(|at| (thread.index, at));
