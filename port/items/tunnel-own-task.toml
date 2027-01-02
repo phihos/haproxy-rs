@@ -1,5 +1,5 @@
 title = "A WebSocket over HTTP/1 holds the exchange which made it: 13.6 kB, C 4.9"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["tunnel-memory", "filter-read-room"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
