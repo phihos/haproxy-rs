@@ -232,16 +232,20 @@ pub(super) fn send_request(
                 // What the filters passed on before the server was there is one write in C, which may stop
                 // within the trailer fields before they are asked again.
                 if torn {
-                    let mut rest = Message::new(shared.message_capacity());
-                    // The room holds it: it is empty.
-                    let _ = rest.push(crate::filters::torn_trailers());
-                    let mut out = Vec::new();
-                    // The writer writes the last chunk and fails on the field.
-                    let _ = writer.write(exchange, &mut rest, 0, shared.closes(backend), &mut out);
-                    progress.request_cut.set(true);
                     let server_reads = &mut server_reads;
-                    rarely(async move { forward_to(server, &out, progress, server_reads).await })
-                        .await?;
+                    // Made in the box: the message would have its place in every request's wait.
+                    rarely(async move {
+                        let mut rest = Message::new(shared.message_capacity());
+                        // The room holds it: it is empty.
+                        let _ = rest.push(crate::filters::torn_trailers());
+                        let mut out = Vec::new();
+                        // The writer writes the last chunk and fails on the field.
+                        let closes = shared.closes(backend);
+                        let _ = writer.write(exchange, &mut rest, 0, closes, &mut out);
+                        progress.request_cut.set(true);
+                        forward_to(server, &out, progress, server_reads).await
+                    })
+                    .await?;
                     return Err(UploadError::Unwritable { short: false });
                 }
             }

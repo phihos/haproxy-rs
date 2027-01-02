@@ -403,22 +403,42 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
     }
 
-    /// [`Reader::fill`] with a limit of inactivity and a deadline.
-    // Not `async fn`, which would hold the arguments twice in the future of every response.
-    #[expect(clippy::manual_async_fn)]
+    /// [`Reader::fill`] with a limit of inactivity and a deadline, which begin with the call.
+    // Not an `async` block around the wait, which would keep both limits beside it: every request
+    // which waits for its response holds this.
     pub fn fill_before(
         &mut self,
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
-    ) -> impl Future<Output = Result<usize, ReadError>> {
-        async move {
-            let idle = inactivity.map(|t| crate::clock::now() + t);
-            match deadline.into_iter().chain(idle).min() {
-                Some(at) => timeout_at(at, self.fill())
-                    .await
-                    .unwrap_or(Err(ReadError::TimedOut)),
-                None => self.fill().await,
-            }
+    ) -> Before<impl Future<Output = Result<usize, ReadError>>> {
+        let idle = inactivity.map(|t| crate::clock::now() + t);
+        match deadline.into_iter().chain(idle).min() {
+            Some(at) => Before::Timed {
+                wait: timeout_at(at, self.fill()),
+            },
+            None => Before::Unlimited { wait: self.fill() },
+        }
+    }
+}
+
+pin_project_lite::pin_project! {
+    /// [`Reader::fill_before`] under way.
+    #[project = BeforeProjection]
+    pub(crate) enum Before<F> {
+        Timed { #[pin] wait: tokio::time::Timeout<F> },
+        Unlimited { #[pin] wait: F },
+    }
+}
+
+impl<F: Future<Output = Result<usize, ReadError>>> Future for Before<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
+        match self.project() {
+            BeforeProjection::Timed { wait } => wait
+                .poll(context)
+                .map(|read| read.unwrap_or(Err(ReadError::TimedOut))),
+            BeforeProjection::Unlimited { wait } => wait.poll(context),
         }
     }
 }

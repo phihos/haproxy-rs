@@ -3,6 +3,8 @@
 
 use crate::h1::Glitched;
 use crate::h1::split::{ReadHalf, WriteHalf};
+use std::future::Future;
+use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -461,31 +463,56 @@ impl Source<'_> {
     }
 
     /// Waits for more, for `inactivity` and until `deadline` at most.
-    // Not `async fn`, which would hold the arguments twice in the future of every response.
-    #[expect(clippy::manual_async_fn)]
+    // Not an `async fn` around both: every response of an HTTP/1 server which is awaited would
+    // hold what the wait for a multiplexed one takes, which is larger and has a box.
     pub fn fill_before(
         &mut self,
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
-    ) -> impl Future<Output = Result<usize, ReadError>> {
-        async move {
-            match self {
-                Source::H1 { reader, .. } => reader.fill_before(inactivity, deadline).await,
-                Source::H2 { stream, failed, .. } => {
-                    if *failed {
-                        return Err(ReadError::Failed);
-                    }
-                    let idle = inactivity.map(|t| Instant::now() + t);
-                    let wait = stream.readable();
-                    match deadline.into_iter().chain(idle).min() {
-                        Some(at) => timeout_at(at, wait)
-                            .await
-                            .map_err(|_| ReadError::TimedOut)?,
-                        None => wait.await,
-                    }
-                    Ok(1)
+    ) -> Filling<'_, impl Future<Output = Result<usize, ReadError>>> {
+        match self {
+            Source::H1 { reader, .. } => Filling::H1 {
+                wait: reader.fill_before(inactivity, deadline),
+            },
+            Source::H2 { stream, failed, .. } => {
+                let (stream, failed) = (&**stream, *failed);
+                Filling::H2 {
+                    wait: Box::pin(async move {
+                        if failed {
+                            return Err(ReadError::Failed);
+                        }
+                        let idle = inactivity.map(|t| Instant::now() + t);
+                        let wait = stream.readable();
+                        match deadline.into_iter().chain(idle).min() {
+                            Some(at) => timeout_at(at, wait)
+                                .await
+                                .map_err(|_| ReadError::TimedOut)?,
+                            None => wait.await,
+                        }
+                        Ok(1)
+                    }),
                 }
             }
+        }
+    }
+}
+
+pin_project_lite::pin_project! {
+    /// [`Source::fill_before`] under way.
+    #[project = FillingProjection]
+    pub(crate) enum Filling<'a, F> {
+        H1 { #[pin] wait: F },
+        H2 { wait: Pin<Box<dyn Future<Output = Result<usize, ReadError>> + 'a>> },
+    }
+}
+
+impl<F: Future<Output = Result<usize, ReadError>>> Future for Filling<'_, F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
+        match self.project() {
+            FillingProjection::H1 { wait } => wait.poll(context),
+            FillingProjection::H2 { wait } => wait.as_mut().poll(context),
         }
     }
 }
