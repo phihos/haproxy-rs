@@ -2,14 +2,13 @@ title = "A WebSocket over HTTP/1 holds the exchange which made it: 13.6 kB, C 4.
 status = "ready"
 priority = 9
 depends_on = ["tunnel-memory", "filter-read-room"]
-touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h2/backend/"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
 subsystems = []
 upstream = ["src/stream.c: stream_release_buffers()", "src/mux_pt.c", "src/mux_h2.c"]
 vtc = []
 details = """
 tunnel-memory took a standing tunnel as far as boxes go (release builds, idle, C / now): tcp 3.7 / 5.9, WebSocket over HTTP/1 4.9 / 13.6, over HTTP/2 27.3 / 17.9, TLS 32.2 / 16.9; to an HTTP/2 server 14.4 / 28.7 (development build). tunnels.py and dhat_diff.py of compare-http-exchanges.
 1. WebSocket over HTTP/1: the future of `serve_request` (session/mod.rs, 4488 bytes) stays alive beside `tunnel::run` (3648). Let the exchange end with a tunnel as its result, which `session` then runs on its own with only what it needs, and do the end work (log, counters, parting; now in `run_prepared` and phases.rs) from there. A change of shape in the code which every request runs through: small steps, each with http1-exchange, timeouts and term-events' ends.py, and no instruction more for a request without a tunnel.
-2. Tunnel to an HTTP/2 server: h2/backend/task.rs holds 16 kB of buffer and 5.2 kB of task for each connection: give the buffer back while nothing comes, as the other multiplexers do. Gains for idle HTTP/2 server connections too: measure these first, they are more frequent.
-3. mode tcp: `Stream` 1456 bytes inline, `Pipe` 816, listing 360, `Session` 328.
-4. WebSockets over HTTP/2, 100 connections on one thread: p50 79 to 91 us after tunnel-memory, 65 to 80 for the twin, CPU and system calls equal. Repeat in turns on a quiet machine; if it is real, find it.
+2. mode tcp: `Stream` 1456 bytes inline, `Pipe` 816, listing 360, `Session` 328.
+3. WebSockets over HTTP/2, 100 connections on one thread: p50 79 to 91 us after tunnel-memory, 65 to 80 for the twin, CPU and system calls equal. Repeat in turns on a quiet machine; if it is real, find it.
 """

@@ -1,0 +1,14 @@
+title = "Memory of a connection to an HTTP/2 server"
+status = "ready"
+priority = 10
+depends_on = ["h2-stream-ring"]
+touches = ["crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c"]
+vtc = []
+details = """
+From tunnel-memory: a tunnel to an HTTP/2 server takes 28.7 kB, C 14.4 (`tunnels.py --idle 500 --rows h2s`, development build), as h2/backend/task.rs holds 16 kB of buffer and 5.2 kB of task for each connection.
+1. Measure first, shipped build beside C: an idle connection to an HTTP/2 server (`http-reuse always`, 1,000 of them), one with a waiting stream, a tunnel each; then after a burst up and down.
+2. Give the buffer back while nothing comes, as the client's side does; then the task (what only a starting or an ending connection needs goes out of its future).
+3. CPU a request with 1 and 64 streams to an HTTP/2 server must not rise.
+"""
