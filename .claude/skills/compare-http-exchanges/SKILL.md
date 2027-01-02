@@ -606,7 +606,13 @@ and its keywords may be given as the last lines). The reference's `show info` ra
 python3 -B .claude/skills/compare-http-exchanges/scripts/queues.py 80 1    # limits, priorities, commands, clients leaving
 python3 -B .claude/skills/compare-http-exchanges/scripts/retries.py 100 1  # failing servers, retry-on, redispatch
 BASE=10000 python3 -B .claude/skills/compare-http-exchanges/scripts/retry_matrix.py BINARY SEED  # all retry-on x bodies
+python3 -B .claude/skills/compare-http-exchanges/scripts/retry_memory.py BINARY 300 post16k      # VmRSS per held request
 ```
+
+`retry_matrix.py` takes `MODE=tls|h2|h2tls` for TLS and HTTP/2 servers; run the four modes of one binary in turn and the
+binaries side by side (`side.py -t 900`, about two minutes). What differs between two runs of the reference, so compare it
+with itself: the lengths received before a reset, `stall` on an HTTP/2 server (`502 SH` or `504 sH`) and, over `alpn h2`,
+a client closed without an answer (`-1 CC--`) in about one retried case of ten.
 
 `queues.py` goes one step at a time against servers which hold each request until it is released, so which request
 reaches which server, `qcur` after every step, counters and log lines must be identical; `-v` shows the steps, `KEEP=`
