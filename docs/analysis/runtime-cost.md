@@ -385,3 +385,10 @@ compressed transfers: 878 / 1014 / 1006 us p50 on a quiet machine; the gap of a 
 
 **cache-hit-last, 2 January 2027.** Ten streams of 40 kB hits on one HTTP/2 connection, user CPU us a hit: 17.7 in C, 22.0 in
 ours, system 21.7 and 15.7: level in the sum. With large windows 8.7 + 6.5 and 9.2 + 2.6.
+
+**h3-small-rest, 2 January 2027.** Kept small requests over HTTP/3, everything on one core, CPU us a request, C / ours: 1 stream 18 to
+19 / 15.5 to 17, 8 streams 9 to 10.8 / 12 to 13.8, 64 streams 10 / 14 to 15 (item h3-many-streams). Without fixed cores one
+binary gave 25 and 47. New full handshakes 440 / 320. Small requests beside 10 MB downloads paced to one rate: equal at one
+and four threads; the 0.29 against 0.74 ms seen before came from C downloading less. An idle connection 34.1 / 34.6 kB, one with
+a request which waits 56.0 / 42.7. A new connection takes 7 datagrams from C and 5 from ours, which is left so: how data is
+put into packets is the sender's.

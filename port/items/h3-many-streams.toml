@@ -1,0 +1,15 @@
+title = "Where many kept requests over HTTP/3 cost more than in C, against HTTP/2"
+status = "ready"
+priority = 9
+depends_on = ["h3-small-rest"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/transport.rs"]
+subsystems = []
+upstream = ["src/mux_quic.c: qcc_io_cb(), qcc_io_send()", "src/h3.c", "src/quic_tx.c: qc_send_mux()"]
+vtc = []
+details = """
+From h3-small-rest, 2 January: 64 streams of one connection, proxy, client and load on one core (`performance_h3.py --pin 1,1,1`): C 10 us of CPU a request, ours 14 to 15; 8 streams 9 to 10.8 and 12 to 13.8; one stream 18 to 19 and 15.5 to 17, where ours is ahead. So the cost is in what is done for each request when many come together. Instructions (`BATCH=1 CONNS=64 MODE=proxy qcg.py`, `steps.py`): 45.8k in C, 66.4k in ours: stream engine +8.2k (`receive_response` 3.1k), streams of the mux +4k, timers and wakes +2.6k, HTTP/1 to the server +2.5k, frames +2.4k; 24 allocations, 8 of them in the QUIC parts.
+1. The same batch over HTTP/2, C and ours, side by side in one table by part: what does a request over HTTP/3 pay in the stream engine, in timers and wakes that one over HTTP/2 does not? That part is the way the HTTP/3 side hands over requests and is told of answers, not the engine. First.
+2. What is done for each request and could be done once for a turn: wakes of the connection, looking at timers, making and encrypting packets, acknowledging.
+3. One `recvfrom(MSG_PEEK)` for each request on the reused server connection (`asked_quiet` in `transport.rs`), which C does not make (`onereq.py`): who asks, and is the socket not already known to be quiet?
+4. Only what shows in CPU time beyond the twin with everything on one core counts; then p50 and p99 at 1, 8 and 64 streams, and memory of a busy connection.
+"""
