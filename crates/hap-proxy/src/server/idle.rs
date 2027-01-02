@@ -14,11 +14,12 @@ mod list;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::time::Duration;
 
@@ -47,7 +48,27 @@ pub struct Key {
     pub port: u16,
     /// What few connections have, in a box: every connection holds its key.
     extra: Option<Box<Extra>>,
+    /// [`Key::hashed`] once it has been asked for, else 0.
+    hash: Memo,
 }
+
+/// What is worked out of a [`Key`] and no part of it.
+#[derive(Debug, Default)]
+struct Memo(AtomicU64);
+
+impl Clone for Memo {
+    fn clone(&self) -> Memo {
+        Memo(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+impl PartialEq for Memo {
+    fn eq(&self, _: &Memo) -> bool {
+        true
+    }
+}
+
+impl Eq for Memo {}
 
 impl Hash for Key {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -87,13 +108,29 @@ impl Key {
             address,
             port,
             extra: None,
+            hash: Memo::default(),
         }
     }
 
     pub fn with(mut self, extra: Extra) -> Key {
         // Keys compare equal whichever way they were made.
         self.extra = (extra != Extra::default()).then(|| Box::new(extra));
+        self.hash = Memo::default();
         self
+    }
+
+    /// The hash of the key, keyed as that of every standard map is. It is
+    /// worked out once: a look-up asks for it several times, and a connection
+    /// keeps its key for all the times it is put away.
+    fn hashed(&self) -> u64 {
+        static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        let known = self.hash.0.load(Ordering::Relaxed);
+        if known != 0 {
+            return known;
+        }
+        let hash = STATE.hash_one(self).max(1);
+        self.hash.0.store(hash, Ordering::Relaxed);
+        hash
     }
 
     /// [`Extra::proxy`]

@@ -104,11 +104,13 @@ try:
         ok = re.search(r"(\d+) succeeded, (\d+) failed", w.stdout)
         if not ok or int(ok.group(1)) != keys:
             sys.exit("warm failed: " + w.stdout[-600:] + open(d + "/p.err").read()[-500:])
+    # CLIENTS=64 keeps the proxy busy, so that what it costs to wake it does not blur the figure.
+    clients = int(os.environ.get("CLIENTS", "4"))
     files = []
-    for c in range(4):
+    for c in range(clients):
         order = list(range(keys))
         random.Random(c).shuffle(order)
-        order = (order * (total // 4 // keys + 1))[: max(total // 4, 1)]
+        order = (order * (total // clients // keys + 1))[: max(total // clients, 1)]
         open(d + f"/u{c}", "w").write("".join(url(fe, k) + "\n" for k in order))
     attached = os.environ.get("ATTACH")  # e.g. "strace -c -f -o FILE": run on the proxy during the load
     tool = subprocess.Popen(attached.split() + ["-p", str(proxy.pid)]) if attached else None
@@ -116,14 +118,14 @@ try:
         time.sleep(0.5)
     before = cli("show stat").splitlines()
     c0, t0 = cpu(proxy.pid), time.time()
-    loads = [subprocess.Popen(pin("2,3") + ["h2load", "--h1", "-n", str(total // 4), "-c", "1", "-i", d + f"/u{c}"],
-                              stdout=subprocess.PIPE, text=True) for c in range(4)]
+    loads = [subprocess.Popen(pin("2,3") + ["h2load", "--h1", "-n", str(total // clients), "-c", "1", "-i", d + f"/u{c}"],
+                              stdout=subprocess.PIPE, text=True) for c in range(clients)]
     good = bad = 0
     for l in loads:
         out = l.communicate(timeout=300)[0]
         m = re.search(r"(\d+) succeeded, (\d+) failed", out)
         good += int(m.group(1)); bad += int(m.group(2))
-        bad += total // 4 - sum(map(int, re.findall(r"(\d+) 2xx", out))) - int(m.group(2))
+        bad += total // clients - sum(map(int, re.findall(r"(\d+) 2xx", out))) - int(m.group(2))
     c1, t1 = cpu(proxy.pid), time.time()
     if tool:
         tool.send_signal(signal.SIGINT)

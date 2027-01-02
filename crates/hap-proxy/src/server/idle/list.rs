@@ -9,8 +9,7 @@
 //! map is.
 
 use std::collections::HashMap;
-use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{Key, Kind};
 
@@ -70,9 +69,31 @@ struct Node<T> {
 /// The lists by kind and key. None of them is empty.
 enum Chains {
     Few(Vec<Ends>),
-    /// By the hash of [`identity`]. Connections whose keys differ and whose
-    /// hashes do not share a list, which a look-up passes over.
-    Many(Box<(RandomState, HashMap<u64, Ends>)>),
+    /// By [`identity`]. Connections whose keys differ and whose identities do
+    /// not share a list, which a look-up passes over.
+    Many(Box<Hashed>),
+}
+
+type Hashed = HashMap<u64, Ends, BuildHasherDefault<AsIs>>;
+
+/// Of what is a keyed hash already.
+#[derive(Default)]
+struct AsIs(u64);
+
+impl Hasher for AsIs {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 pub(super) struct List<T> {
@@ -98,8 +119,11 @@ impl<T> Default for List<T> {
     }
 }
 
-fn identity(state: &RandomState, kind: Kind, bound: bool, key: &Key) -> u64 {
-    state.hash_one((kind, bound, key))
+/// The keyed hash of the key, another one for each kind and for those bound to
+/// their thread.
+fn identity(kind: Kind, bound: bool, key: &Key) -> u64 {
+    let which = (kind as u64) << 1 | u64::from(bound);
+    key.hashed() ^ which.wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 impl<T: Listed> List<T> {
@@ -151,9 +175,8 @@ impl<T: Listed> List<T> {
                 .iter()
                 .map(|ends| ends.head)
                 .find(|&head| self.is_of(head, kind, bound, key)),
-            Chains::Many(many) => {
-                let (state, map) = &**many;
-                let mut at = map.get(&identity(state, kind, bound, key))?.head;
+            Chains::Many(map) => {
+                let mut at = map.get(&identity(kind, bound, key))?.head;
                 while at != NONE && !self.is_of(at, kind, bound, key) {
                     at = self.node(at)?.same.next;
                 }
@@ -244,8 +267,7 @@ impl<T: Listed> List<T> {
         let Chains::Many(many) = &mut self.chains else {
             return NONE;
         };
-        let (state, map) = &mut **many;
-        match map.entry(identity(state, kind, bound, key)) {
+        match many.entry(identity(kind, bound, key)) {
             std::collections::hash_map::Entry::Occupied(mut ends) => {
                 std::mem::replace(&mut ends.get_mut().tail, at)
             }
@@ -264,14 +286,13 @@ impl<T: Listed> List<T> {
             return;
         };
         let few = std::mem::take(few);
-        let state = RandomState::new();
-        let mut map: HashMap<u64, Ends> = HashMap::with_capacity(2 * FEW);
+        let mut map = Hashed::with_capacity_and_hasher(2 * FEW, Default::default());
         for ends in few {
             let Some(node) = self.node(ends.head) else {
                 continue;
             };
             let item = &node.item;
-            let hash = identity(&state, item.kind(), item.bound(), item.key());
+            let hash = identity(item.kind(), item.bound(), item.key());
             match map.get_mut(&hash) {
                 Some(before) => {
                     let last = std::mem::replace(&mut before.tail, ends.tail);
@@ -287,7 +308,7 @@ impl<T: Listed> List<T> {
                 }
             }
         }
-        self.chains = Chains::Many(Box::new((state, map)));
+        self.chains = Chains::Many(Box::new(map));
     }
 
     /// Takes the connection named `name` out, if it is here.
@@ -351,9 +372,8 @@ impl<T: Listed> List<T> {
                     few.swap_remove(found);
                 }
             }
-            Chains::Many(many) => {
-                let (state, map) = &mut **many;
-                let hash = identity(state, kind, bound, key);
+            Chains::Many(map) => {
+                let hash = identity(kind, bound, key);
                 if let Some(ends) = map.get_mut(&hash)
                     && moved(ends)
                 {
@@ -408,6 +428,29 @@ mod tests {
 
     fn key(port: u16) -> Key {
         Key::new(Address::V4(std::net::Ipv4Addr::LOCALHOST), port)
+    }
+
+    #[test]
+    fn a_key_hashed_before_is_the_same_key() {
+        let (hashed, fresh) = (key(1), key(1));
+        let identities = |key: &Key| {
+            [Kind::Idle, Kind::Safe, Kind::Private]
+                .map(|kind| [identity(kind, false, key), identity(kind, true, key)])
+        };
+        let first = identities(&hashed);
+        assert_eq!(hashed, fresh);
+        assert_eq!(identities(&fresh), first);
+        assert_eq!(identities(&hashed.clone()), first);
+        let mut all = first.concat();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 6);
+        // What is added to a key makes another.
+        let named = hashed.with(super::super::Extra {
+            name: Some(b"n".to_vec()),
+            ..Default::default()
+        });
+        assert_ne!(identities(&named), first);
     }
 
     /// What the list answers must be what a walk over all of them in the order
