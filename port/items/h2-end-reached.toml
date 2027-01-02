@@ -1,0 +1,15 @@
+title = "The end of an HTTP/2 connection counts once all of its frames are taken"
+status = "ready"
+priority = 5
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/mod.rs", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-proxy/src/h2/backend/task.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_process_demux() (H2_CF_END_REACHED), h2_process(), h2s_wake_one_stream()"]
+vtc = []
+details = """
+C sets H2_CF_END_REACHED only when its demultiplexer has stopped for want of input (H2_CF_DEM_SHORT_READ) or in error. Ours takes the connection as ended in the first turn after the close (`through` and `aborted` in `serve` of h2/mod.rs), also while frames are still to be taken: behind `too_many`, a budget of frames (`yielded`), a full output. Streams made from those frames afterwards are never told that their client has gone and wait for the server until its timeout. Seen with h2churn.py of compare-http-exchanges (on the branch of h2-stream-ring, soon on main): server connections stay after all clients have left, none do in C.
+1. The demultiplexer says why it stopped; the end is noted (`note_end`) and told (`abort_streams`) when C does, once, to all streams there are then. The side of the servers (backend/task.rs: `ended`) the same: a server which sends much and closes, with `tune.h2.be.max-frames-at-once` at 1 and 5.
+2. A test which fails before: a connection at its limit of streams whose last HEADERS and FIN come in one piece, the same behind `tune.h2.fe.max-frames-at-once` and behind a client which takes nothing.
+3. Afterwards `h2churn.py reset` with STREAMS 100 and 1000, three seeds: as few descriptors left as C, and a new request is answered as soon as with C. What else holds them, if anything does.
+4. HTTP/3 and FastCGI/SPOP multiplexers: is the same possible there? Look and say.
+"""
