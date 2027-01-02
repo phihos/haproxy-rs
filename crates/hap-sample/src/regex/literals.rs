@@ -4,9 +4,7 @@
 //! either case. Where nothing of the kind can be said there is no set, and the
 //! pattern is matched as any other.
 
-use super::parse::{Item, Parsed, UCP, UTF, Verb};
-use super::set::{Mode, Set};
-use super::tree::{self, Node};
+use super::parse::{CASELESS, Esc, Item, Parsed, UCP, UTF, Verb};
 
 /// Literals shorter than this say too little about a text.
 const SHORTEST: usize = 2;
@@ -17,8 +15,154 @@ const MOST: usize = 256;
 
 type Literals = Vec<Vec<u8>>;
 
-/// The set of `pattern`, in lower case.
-pub(super) fn required(pattern: &[u8], parsed: &Parsed) -> Option<Literals> {
+/// What the items of a pattern are to this: much less than the tree which is
+/// built to run it, and quicker to have, which the loading of a long list
+/// shows.
+#[derive(Debug)]
+enum Part {
+    /// One character which is taken as it is, in lower case.
+    Char(char),
+    /// One byte of a pattern without UTF.
+    Byte(u8),
+    /// What takes nothing: an assertion.
+    Zero,
+    /// What takes something of which nothing is known.
+    Other,
+    Group(Vec<Vec<Part>>),
+    Repeat {
+        part: Box<Part>,
+        min: u32,
+        max: u32,
+    },
+}
+
+struct Reader<'i> {
+    items: std::slice::Iter<'i, Item>,
+    utf: bool,
+    ucp: bool,
+    options: u32,
+}
+
+impl Reader<'_> {
+    /// What the literal `c` takes.
+    fn character(&self, c: u32) -> Part {
+        if self.options & CASELESS != 0 {
+            // With UTF `k` and `s` have a third case, and above ASCII there is
+            // no saying without the tables.
+            let more = self.utf && matches!(c, 0x4b | 0x6b | 0x53 | 0x73);
+            if more || c > 127 && (self.utf || self.ucp) {
+                return Part::Other;
+            }
+        }
+        if self.utf {
+            char::from_u32(c).map_or(Part::Other, |c| Part::Char(c.to_ascii_lowercase()))
+        } else {
+            u8::try_from(c).map_or(Part::Other, |b| Part::Byte(b.to_ascii_lowercase()))
+        }
+    }
+
+    /// A class which holds one literal is that literal.
+    fn class(&mut self, negated: bool) -> Part {
+        let mut only = None;
+        let mut count = 0;
+        for item in self.items.by_ref() {
+            match *item {
+                Item::ClassEnd => break,
+                Item::Literal(c) => only = Some(c),
+                _ => {}
+            }
+            count += 1;
+        }
+        match only {
+            Some(c) if count == 1 && !negated => self.character(c),
+            _ => Part::Other,
+        }
+    }
+
+    /// Leaves out the group which was just opened.
+    fn skip(&mut self) {
+        let mut open = 1;
+        for item in self.items.by_ref() {
+            match item {
+                Item::Capture(_)
+                | Item::NoCapture
+                | Item::Atomic
+                | Item::ScriptRun
+                | Item::Look { .. }
+                | Item::Conditional(_) => open += 1,
+                Item::Ket => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                return;
+            }
+        }
+    }
+
+    /// The branches up to the end of a group or of the pattern. The parser
+    /// bounds how deep groups go.
+    fn branches(&mut self) -> Vec<Vec<Part>> {
+        let mut branches = Vec::new();
+        let mut branch = Vec::new();
+        while let Some(item) = self.items.next() {
+            let part = match *item {
+                Item::Ket => break,
+                Item::Alt { .. } => {
+                    branches.push(std::mem::take(&mut branch));
+                    continue;
+                }
+                Item::Literal(c) => self.character(c),
+                Item::Class { negated } => self.class(negated),
+                Item::Capture(_) | Item::NoCapture | Item::Atomic | Item::ScriptRun => {
+                    let options = self.options;
+                    let inner = self.branches();
+                    self.options = options;
+                    Part::Group(inner)
+                }
+                // What is around it stays next to each other.
+                Item::Look { .. } => {
+                    self.skip();
+                    Part::Zero
+                }
+                Item::Conditional(_) => {
+                    self.skip();
+                    Part::Other
+                }
+                Item::Repeat { min, max, .. } => match branch.pop() {
+                    Some(part) => Part::Repeat {
+                        part: Box::new(part),
+                        min,
+                        max,
+                    },
+                    None => Part::Other,
+                },
+                Item::Options(new) => {
+                    self.options = new;
+                    continue;
+                }
+                Item::Circumflex | Item::Dollar | Item::Callout { .. } | Item::Verb { .. } => {
+                    continue;
+                }
+                Item::Escape(
+                    Esc::StartSubject
+                    | Esc::StartMatch
+                    | Esc::End
+                    | Esc::EndOrNewline
+                    | Esc::Boundary
+                    | Esc::NotBoundary
+                    | Esc::KeepOut,
+                ) => continue,
+                _ => Part::Other,
+            };
+            branch.push(part);
+        }
+        branches.push(branch);
+        branches
+    }
+}
+
+/// The set of a pattern, in lower case.
+pub(super) fn required(parsed: &Parsed) -> Option<Literals> {
     // A match which `(*ACCEPT)` ends needs nothing of what follows.
     let accepts = parsed.items.iter().any(|item| {
         matches!(
@@ -32,18 +176,20 @@ pub(super) fn required(pattern: &[u8], parsed: &Parsed) -> Option<Literals> {
     if accepts {
         return None;
     }
-    let mode = Mode {
+    let mut reader = Reader {
+        items: parsed.items.iter(),
         utf: parsed.options & UTF != 0,
         ucp: parsed.options & UCP != 0,
+        options: parsed.options,
     };
-    one_of(&tree::build(pattern, parsed, mode)?, mode.utf)
+    one_of(&reader.branches())
 }
 
 /// Every branch has to name its own.
-fn one_of(branches: &[Vec<Node>], utf: bool) -> Option<Literals> {
+fn one_of(branches: &[Vec<Part>]) -> Option<Literals> {
     let mut all = Literals::new();
     for branch in branches {
-        all.append(&mut sequence(branch, utf)?);
+        all.append(&mut sequence(branch)?);
         if all.len() > MOST {
             return None;
         }
@@ -51,36 +197,6 @@ fn one_of(branches: &[Vec<Node>], utf: bool) -> Option<Literals> {
     all.sort_unstable();
     all.dedup();
     (!all.is_empty()).then_some(all)
-}
-
-/// The bytes which `set` stands for, if it is one character or one letter in
-/// both cases: in lower case.
-fn literal(set: &Set, utf: bool, out: &mut Vec<u8>) -> bool {
-    let mut ranges = set.iter().map(|r| (r.start(), r.end()));
-    let (Some((a, b)), second, None) = (ranges.next(), ranges.next(), ranges.next()) else {
-        return false;
-    };
-    match second {
-        None if a == b => {
-            if utf {
-                let mut buffer = [0; 4];
-                let bytes = a.encode_utf8(&mut buffer);
-                out.extend(bytes.bytes().map(|c| c.to_ascii_lowercase()));
-            } else {
-                let Ok(byte) = u8::try_from(u32::from(a)) else {
-                    return false;
-                };
-                out.push(byte.to_ascii_lowercase());
-            }
-        }
-        Some((c, d))
-            if a == b && c == d && a.is_ascii_uppercase() && a.to_ascii_lowercase() == c =>
-        {
-            out.push(c as u8);
-        }
-        _ => return false,
-    }
-    true
 }
 
 /// The best of what the parts of a sequence require: the longer the shortest
@@ -109,69 +225,76 @@ impl Best {
 
     /// What was next to each other ends here.
     fn cut(&mut self) {
-        let mut run = std::mem::take(&mut self.run);
-        run.truncate(LONGEST);
-        self.offer(vec![run]);
+        if self.run.len() >= SHORTEST {
+            let run = self.run[..self.run.len().min(LONGEST)].to_vec();
+            self.offer(vec![run]);
+        }
+        self.run.clear();
     }
 
-    fn node(&mut self, node: &Node, utf: bool) {
-        match node {
-            Node::Char(set) => {
-                if !literal(set, utf, &mut self.run) {
-                    self.cut();
-                }
+    /// Adds the bytes of `part` to the run, if it is one character.
+    fn push(&mut self, part: &Part) -> bool {
+        match *part {
+            Part::Char(c) => {
+                let mut buffer = [0; 4];
+                self.run
+                    .extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
             }
-            // These take nothing: what is around them stays together.
-            Node::Assert(_) | Node::KeepOut => {}
-            Node::Group(group) => {
+            Part::Byte(b) => self.run.push(b),
+            _ => return false,
+        }
+        true
+    }
+
+    fn part(&mut self, part: &Part) {
+        match part {
+            Part::Char(_) | Part::Byte(_) => {
+                self.push(part);
+            }
+            Part::Zero => {}
+            Part::Other => self.cut(),
+            Part::Group(branches) => {
                 // A group of one branch is part of the sequence.
-                if let [branch] = &group.branches[..] {
-                    for node in branch {
-                        self.node(node, utf);
+                if let [branch] = &branches[..] {
+                    for part in branch {
+                        self.part(part);
                     }
                 } else {
                     self.cut();
-                    if let Some(set) = one_of(&group.branches, utf) {
+                    if let Some(set) = one_of(branches) {
                         self.offer(set);
                     }
                 }
             }
-            Node::Repeat { node, min, max, .. } => {
-                let mut one = Vec::new();
-                match &**node {
-                    Node::Char(set) if *min > 0 && literal(set, utf, &mut one) => {
-                        let times = (*min as usize).min(LONGEST);
-                        self.run.extend(one.repeat(times));
-                        if *max != Some(*min) || times < *min as usize {
-                            // The last of them is next to what follows.
-                            self.cut();
-                            self.run = one;
-                        }
+            Part::Repeat { part, min, max } => {
+                if *min > 0 && matches!(**part, Part::Char(_) | Part::Byte(_)) {
+                    let times = (*min as usize).min(LONGEST);
+                    for _ in 0..times {
+                        self.push(part);
                     }
-                    node => {
+                    if max != min || times < *min as usize {
+                        // The last of them is next to what follows.
                         self.cut();
-                        if *min > 0
-                            && let Node::Group(group) = node
-                            && let Some(set) = one_of(&group.branches, utf)
-                        {
-                            self.offer(set);
-                        }
+                        self.push(part);
+                    }
+                } else {
+                    self.cut();
+                    if *min > 0
+                        && let Part::Group(branches) = &**part
+                        && let Some(set) = one_of(branches)
+                    {
+                        self.offer(set);
                     }
                 }
             }
-            Node::NotCrLf
-            | Node::AnyNewline(_)
-            | Node::Accept
-            | Node::Call(_)
-            | Node::Condition { .. } => self.cut(),
         }
     }
 }
 
-fn sequence(nodes: &[Node], utf: bool) -> Option<Literals> {
+fn sequence(parts: &[Part]) -> Option<Literals> {
     let mut best = Best::default();
-    for node in nodes {
-        best.node(node, utf);
+    for part in parts {
+        best.part(part);
     }
     best.cut();
     best.found
@@ -191,7 +314,7 @@ mod tests {
 
     #[test]
     fn what_every_match_goes_through() {
-        let cases: [(&str, bool, &[&str]); 13] = [
+        let cases: [(&str, bool, &[&str]); 15] = [
             ("^/Admin/[a-z]+$", false, &["/admin/"]),
             (r"union\s+select", true, &["select"]),
             (r"\.(php|asp|jsp)$", true, &["asp", "jsp", "php"]),
@@ -202,6 +325,8 @@ mod tests {
             (r"a\bbc(*MARK:m)d", false, &["abcd"]),
             ("foo|barbaz", false, &["barbaz", "foo"]),
             ("(?i)Wp-(?=x)|y", false, &[]),
+            ("w[.]p(?=x)-a(?!y)d", false, &["w.p-ad"]),
+            (r"(ab|cd)(*COMMIT)\1?(?(1)e)fgh", false, &["fgh"]),
             ("ab(*ACCEPT)cdef", false, &[]),
             ("abc|.", false, &[]),
             ("[ab]c?d{0}", false, &[]),

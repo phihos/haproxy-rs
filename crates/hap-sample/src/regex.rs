@@ -265,7 +265,7 @@ impl Regex {
         };
         let parsed = pcre2_compile(source, ignore_case, captures).map_err(invalid)?;
         let literals = if listed {
-            packed(literals::required(source, &parsed))
+            packed(literals::required(&parsed))
         } else {
             Box::default()
         };
