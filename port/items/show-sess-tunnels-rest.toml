@@ -1,0 +1,16 @@
+title = "show sess all of a tunnel: half closed, filters, in the middle of a transfer"
+status = "ready"
+priority = 14
+depends_on = ["show-sess-tunnels", "tunnel-own-task"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stream.c: strm_dump_to_buffer()"]
+vtc = []
+details = """
+`sess_tunnels.py OURS --kinds K --states S` of compare-cli; what show-sess-tunnels left:
+1. Client half closed: flags of scf and scb, endpoints, `rex=<NEVER>`, `p_req`: ours shows both sides open.
+2. With a filter: the `filters={..}` line, analysers and `p_*`.
+3. In the middle of a transfer to an HTTP/2 server or from an HTTP/2 client: the blocked side is not seen (`blocked()` in live.rs); `data=`, `o=`, `p=` of the channels.
+4. Splicing: `fd.state` 121 against 21, no STREAMER in C. `h2s.flg` and CO_STREAMER in cli/muxes.rs.
+5. WebSockets over HTTP/3: not tried.
+"""

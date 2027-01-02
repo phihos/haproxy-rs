@@ -1,0 +1,11 @@
+title = "mode tcp with a filter: timeout tunnel is not applied"
+status = "ready"
+priority = 10
+depends_on = ["show-sess-tunnels", "tunnel-own-task"]
+touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/timeouts.rs"]
+subsystems = []
+upstream = ["src/stream.c: process_stream(), near line 2720"]
+vtc = []
+details = """
+From show-sess-tunnels: mode tcp, `filter trace`, `timeout client 2s`, `server 2s`, `tunnel 6s`, an idle tunnel: C closes after 2.0 s, ours after 6.0. C's filter keeps analysers on the channels, so the stream never becomes a tunnel for its timeouts. In mode http (WebSocket) both close after 6.0 s. Which filters do so (trace, compression, spoe, lua with and without data callbacks, bwlim, fcgi), in both modes and with one side closed: a table of C first, then ours. Logs' termination states too.
+"""
