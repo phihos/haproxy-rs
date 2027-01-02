@@ -638,8 +638,10 @@ impl<'a> Stream<'a> {
         doing.status = (self.status != 0).then_some(self.status);
         // Of a response which is all there nobody sees anything: it is gone
         // before one can ask, and requests are not to pay for it.
+        // A tunnel stands for hours behind a head which is all there.
+        let connect = || self.request_method.as_ref().map(Text::as_slice) == Some(b"CONNECT");
         if self.status != 0
-            && !self.response.eom()
+            && (!self.response.eom() || self.status == 101 || self.status / 100 == 2 && connect())
             && let Some(line) = self.response.status_line()
         {
             doing.response_flags = message_flags(line.flags);
@@ -665,6 +667,15 @@ impl<'a> Stream<'a> {
             hap_config::proxy::http_rules::TimeoutKind::Server,
         ]
         .map(|kind| u32::try_from(self.timeouts.current(kind, backend)).unwrap_or(0));
+        // `mode tcp` is a tunnel from here on, with `timeout tunnel` for both sides.
+        let tunnel = self
+            .timeouts
+            .current(hap_config::proxy::http_rules::TimeoutKind::Tunnel, backend);
+        // Not with a filter, whose analysers keep C from it.
+        let plain = self.filters.is_none();
+        if side == registry::ServerSide::Established && plain && !doing.http && tunnel > 0 {
+            doing.limits = [u32::try_from(tunnel).unwrap_or(0); 2];
+        }
         doing.server_side = side;
         doing.connect_by = None;
         doing.wait = registry::Wait::Nothing;
@@ -683,6 +694,24 @@ impl<'a> Stream<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Says for `show sess` what has changed with the tunnel which now stands.
+    pub(crate) fn publish_tunnel(&self) {
+        let Some(listing) = &self.listing else {
+            return;
+        };
+        let mut doing = listing.entry.doing.lock();
+        let backend = &self.shared.proxies[self.backend].timeouts;
+        // With a filter C keeps each side's own.
+        if self.filters.is_none() {
+            doing.limits = [
+                hap_config::proxy::http_rules::TimeoutKind::Client,
+                hap_config::proxy::http_rules::TimeoutKind::Server,
+            ]
+            .map(|kind| u32::try_from(self.timeouts.current(kind, backend)).unwrap_or(0));
+        }
+        doing.websocket = self.websocket;
     }
 
     /// Says for `show sess` which stream of a multiplexed connection the
@@ -920,6 +949,7 @@ pub(crate) fn message_flags(flags: LineFlags) -> u8 {
         | bit(LineFlags::CHNK, 0x02)
         | bit(LineFlags::XFER_LEN, 0x04)
         | bit(LineFlags::VER_11, 0x08)
+        | bit(LineFlags::CONN_UPG, 0x80)
         | bit(LineFlags::BODYLESS, 0x40)
 }
 

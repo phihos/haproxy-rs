@@ -5,6 +5,8 @@
 use crate::h1::split::{ReadHalf, WriteHalf};
 use std::cell::Cell;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::runtime::timer::sleep_until;
@@ -270,6 +272,11 @@ impl Activity {
     }
 }
 
+/// Counts `n` bytes more of a direction, which `show sess` reads. Each count has one writer.
+fn add(count: &AtomicU64, n: u64) {
+    count.store(count.load(Ordering::Relaxed) + n, Ordering::Relaxed);
+}
+
 /// What one direction needs to pass its bytes through pipes.
 struct Splice<'a> {
     lane: Lane,
@@ -350,7 +357,7 @@ async fn up(
     mut server: To<'_>,
     mut splice: Splice<'_>,
     activity: &Activity,
-    bytes: &Cell<u64>,
+    bytes: &AtomicU64,
     mut forwarding: Option<Forwarding<'_>>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
@@ -373,7 +380,7 @@ async fn up(
                 Spliced::Data(pipe) => {
                     let n = pipe.len();
                     client.pass_body(n as u64);
-                    bytes.set(bytes.get() + n as u64);
+                    add(bytes, n as u64);
                     splice.received(shared, n);
                     activity.passed(n, false);
                     activity.touch();
@@ -450,7 +457,7 @@ async fn up(
         {
             let n = log::payload(&message);
             if n != 0 {
-                bytes.set(bytes.get() + n);
+                add(bytes, n);
                 // In a box, as in `To::send`.
                 activity
                     .written(std::pin::pin!(rarely(stream.send_body(
@@ -468,7 +475,7 @@ async fn up(
         }
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
-                bytes.set(bytes.get() + data.len() as u64);
+                add(bytes, data.len() as u64);
                 activity
                     .written(std::pin::pin!(server.send(shared, data)))
                     .await?;
@@ -490,7 +497,7 @@ async fn down(
     client: &mut impl Response,
     mut splice: Splice<'_>,
     activity: &Activity,
-    bytes: &Cell<u64>,
+    bytes: &AtomicU64,
     mut forwarding: Option<Forwarding<'_>>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
@@ -500,7 +507,7 @@ async fn down(
                 .parse(&mut server.buffer, &mut message, shared.payload_limit())
                 .map_err(|_| Broken::Server)?;
             server.consume(parsed.consumed);
-            bytes.set(bytes.get() + log::payload(&message));
+            add(bytes, log::payload(&message));
             client
                 .send(&mut message, 0, None)
                 .await
@@ -520,7 +527,7 @@ async fn down(
                 Spliced::Data(pipe) => {
                     let n = pipe.len();
                     client.pass_body(n as u64);
-                    bytes.set(bytes.get() + n as u64);
+                    add(bytes, n as u64);
                     splice.received(shared, n);
                     activity.passed(n, true);
                     activity.arrived();
@@ -575,14 +582,14 @@ async fn down_stream(
     stream: &Handle,
     client: &mut impl Response,
     activity: &Activity,
-    bytes: &Cell<u64>,
+    bytes: &AtomicU64,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
         match stream.take(&mut message, true, shared.payload_limit()) {
             Taken::Something => {
                 let n = log::payload(&message);
-                bytes.set(bytes.get() + n);
+                add(bytes, n);
                 activity.passed(n as usize, true);
                 client
                     .send(&mut message, 0, None)
@@ -636,7 +643,7 @@ async fn server_gone(
     client_response: &mut impl Response,
     splice: Splice<'_>,
     activity: &Activity,
-    (sent, received): (&Cell<u64>, &Cell<u64>),
+    (sent, received): (&AtomicU64, &AtomicU64),
     forwarding: Option<Forwarding<'_>>,
 ) -> Result<bool, Broken> {
     down(
@@ -652,6 +659,7 @@ async fn server_gone(
     activity.server_first.set(!activity.client_closed.get());
     activity.server_closed.set(true);
     let mut message = Message::new(shared.message_capacity());
+    let mut unsent = 0;
     tokio::select! {
         biased;
         _ = client_request.receive(&mut message, None) => {}
@@ -659,10 +667,11 @@ async fn server_gone(
     }
     while let Some(block) = message.pop_front() {
         if let Block::Tunnel(data) = block {
-            sent.set(sent.get() + data.len() as u64);
+            unsent += data.len() as u64;
         }
     }
-    if sent.get() == 0 {
+    add(sent, unsent);
+    if unsent == 0 {
         Ok(true)
     } else {
         Err(Broken::Server)
@@ -685,16 +694,29 @@ fn closed(activity: &Activity, ended: Result<(), Broken>) -> Result<(), Broken> 
 /// ended in the middle.
 struct Counted<'a, 's> {
     stream: &'a mut Stream<'s>,
-    sent: &'a Cell<u64>,
-    received: &'a Cell<u64>,
+    sent: &'a AtomicU64,
+    received: &'a AtomicU64,
+}
+
+impl Counted<'_, '_> {
+    /// What the tunnel has passed on, of the request and of the response: the counts began
+    /// with what the stream had.
+    fn passed(&self) -> (u64, u64) {
+        let record = &self.stream.record;
+        (
+            self.sent.load(Ordering::Relaxed) - record.bytes_in,
+            self.received.load(Ordering::Relaxed) - record.bytes_out,
+        )
+    }
 }
 
 impl Drop for Counted<'_, '_> {
     fn drop(&mut self) {
-        self.stream.record.bytes_in += self.sent.get();
-        self.stream.record.bytes_out += self.received.get();
-        self.stream.sent.req_out += self.sent.get();
-        self.stream.sent.res_out += self.received.get();
+        let (sent, received) = self.passed();
+        self.stream.record.bytes_in += sent;
+        self.stream.record.bytes_out += received;
+        self.stream.sent.req_out += sent;
+        self.stream.sent.res_out += received;
     }
 }
 
@@ -747,7 +769,12 @@ pub(super) fn run(
         if let Server::H1(_, parser, ..) = &mut server {
             parser.set_tunnel();
         }
-        let (sent, received) = (Cell::new(0), Cell::new(0));
+        // In the stream's switch, which `show sess` reaches.
+        let kill = Arc::clone(&stream.kill);
+        let [sent, received] = &kill.passed;
+        sent.store(stream.record.bytes_in, Ordering::Relaxed);
+        received.store(stream.record.bytes_out, Ordering::Relaxed);
+        stream.publish_tunnel();
         let (upward, downward) = {
             let multiplexed = match &server {
                 Server::H1(..) => None,
@@ -765,8 +792,8 @@ pub(super) fn run(
         let switched = stream.status == 101;
         let counted = Counted {
             stream: &mut *stream,
-            sent: &sent,
-            received: &received,
+            sent,
+            received,
         };
         let client_multiplexed = client_response.multiplexed();
         let mut activity = Activity::new();
@@ -807,7 +834,7 @@ pub(super) fn run(
                                 proxies,
                             },
                             &activity,
-                            (&sent, &received),
+                            (sent, received),
                             downward,
                         )
                         .await?;
@@ -826,7 +853,7 @@ pub(super) fn run(
                                 server,
                                 splice,
                                 &activity,
-                                &sent,
+                                sent,
                                 upward,
                             )
                             .await?;
@@ -844,7 +871,7 @@ pub(super) fn run(
                                 proxies,
                             },
                             &activity,
-                            &sent,
+                            sent,
                             upward
                         ),
                         // A future which takes another by value holds it twice.
@@ -859,7 +886,7 @@ pub(super) fn run(
                                     proxies,
                                 },
                                 &activity,
-                                &received,
+                                received,
                                 downward,
                             )
                             .await;
@@ -878,7 +905,7 @@ pub(super) fn run(
                                 proxies,
                             },
                             &activity,
-                            &sent,
+                            sent,
                             upward
                         ),
                         async {
@@ -887,7 +914,7 @@ pub(super) fn run(
                                 stream,
                                 &mut client_response,
                                 &activity,
-                                &received,
+                                received,
                             )
                             .await;
                             closed(&activity, ended)
@@ -922,9 +949,8 @@ pub(super) fn run(
                     | u8::from(activity.server_closed.get()) << 1;
                 let (due, next) = counted.stream.woken(events, true);
                 if due {
-                    counted
-                        .stream
-                        .count_running((sent.get(), sent.get()), received.get());
+                    let (sent, received) = counted.passed();
+                    counted.stream.count_running((sent, sent), received);
                 }
                 Some(next)
             })

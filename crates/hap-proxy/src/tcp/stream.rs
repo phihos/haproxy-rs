@@ -358,7 +358,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
         if failed && matches!(verdict, Verdict::Reject | Verdict::Drop(_)) {
             stream.both(|c| c.failed_responses += 1);
         }
-        let Some(server) = pipe(stream) else {
+        let Some(server) = stream.pipe.as_deref_mut() else {
             return Next::End;
         };
         match verdict {
@@ -402,6 +402,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                 if deadline.is_none() {
                     deadline = delay.map(|d| Instant::now() + d);
                 }
+                server.note_passed(&stream.kill);
                 match woken_at(&at) {
                     Some(None) => {
                         crate::lua::turn().await;
@@ -988,8 +989,9 @@ async fn serve(
     }
     loop {
         let counted_by = stream.count_piped();
-        match pipe(stream) {
+        match stream.pipe.as_deref_mut() {
             Some(pipe) if !pipe.finished() => {
+                pipe.note_passed(&stream.kill);
                 pipe.step(counted_by).await;
             }
             _ => break,

@@ -399,6 +399,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
         }
         let wake = wake.into_iter().chain(counted_by).min();
         let until = if again { Some(Instant::now()) } else { wake };
+        pipe.note_passed(&stream.kill);
         pipe.step(until).await;
     }
 }

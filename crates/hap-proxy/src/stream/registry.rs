@@ -173,6 +173,8 @@ pub(crate) struct Doing {
     pub reused: bool,
     /// `HTTP_MSGF_*` of the response.
     pub response_flags: u8,
+    /// `SF_WEBSOCKET`, of a stream which has become a tunnel.
+    pub websocket: bool,
 }
 
 /// Which stream of a multiplexed connection a request is: of the client's

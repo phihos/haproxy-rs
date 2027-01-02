@@ -9,11 +9,13 @@
 //! steps again.
 
 use crate::h1::{Talk, small_ones_wait};
+use crate::server::shutdown::Kill;
 use std::cell::RefCell;
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tokio::task::yield_now;
@@ -281,6 +283,13 @@ pub struct Pipe {
 }
 
 impl Pipe {
+    /// Notes what has been read of both sides, which `show sess` shows of a tunnel. Called
+    /// ahead of each wait.
+    pub(crate) fn note_passed(&self, kill: &Kill) {
+        kill.passed[0].store(self.client.total, Ordering::Relaxed);
+        kill.passed[1].store(self.server.total, Ordering::Relaxed);
+    }
+
     /// A pipe with a client only, which is held for the rules. `received` is
     /// what has been read from it already.
     pub fn new(

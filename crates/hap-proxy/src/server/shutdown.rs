@@ -4,7 +4,7 @@
 //! C: server.c: srv_shutdown_streams
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Waker};
 
@@ -25,6 +25,9 @@ pub struct Kill {
     nice: AtomicU32,
     /// What `profiling.tasks on` measures of the task.
     pub(crate) timing: std::sync::OnceLock<crate::stream::timing::Timed>,
+    /// Bytes of the request and of the response of a stream which passes them on without
+    /// telling its entry of each turn, for `show sess`. Each has one writer.
+    pub(crate) passed: [AtomicU64; 2],
 }
 
 /// Above every `set-nice` value, so that a stored one is never 0.
