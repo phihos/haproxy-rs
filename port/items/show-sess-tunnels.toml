@@ -1,0 +1,11 @@
+title = "show sess all of a tunnel: bytes and timeouts"
+status = "ready"
+priority = 12
+depends_on = ["tunnel-memory"]
+touches = ["crates/hap-proxy/src/cli/sessions/"]
+subsystems = []
+upstream = ["src/stream.c: strm_dump_to_buffer()"]
+vtc = []
+details = """
+Seen by tunnel-memory beside C, the same before it: a WebSocket which passed 64 kB shows `in=137 out=0` on the client's side where C has the counts; a tunnel of mode tcp shows the client's and the server's timeout in `ioto=` and `rex=` where C shows `timeout tunnel` (cli/sessions/view.rs, live.rs). Compare every line of `show sess all` for a standing tunnel of each kind: mode tcp, TLS, WebSocket over HTTP/1, 2 and 3, CONNECT, to an HTTP/2 server, splicing, a filter; idle, in the middle of a transfer, with one side closed.
+"""

@@ -424,3 +424,6 @@ buffers for life: kB, C / before / after: `mode tcp` 3.7 / 47.9 / 7.1, with TLS 
 HTTP/2 with 64 streams, one thread, CPU a request C / before / twin / after: 15.9 / 18.7 / 18.7 / 16.1 us, p50 1000 / 1238 / 1249 / 1029 us: a walk over 64 idle server connections for a kind of which none waited. HTTP/3 with 64 streams on one core stays above C (13.4 and 10.4): item h3-steps. Splitting functions by profile (`-enable-split-machine-functions`) gained nothing.
 
 **service-bodies, 2 January 2027.** A small `return` keeps its 43.9k instructions.
+
+**tunnel-memory, 2 January 2027.** kB of a standing tunnel, 1000 of them, shipped builds, C / before / after: mode tcp 3.7 / 7.2 / 5.9, SNI passed through TLS termination 32.2 / 18.3 / 16.9, WebSocket over HTTP/1 4.9 / 16.4 / 13.6 (after a download 4.9 / 20.4 / 13.6), over HTTP/2 27.3 / 20.1 / 17.9; to an HTTP/2 server 14.4 / 32.1 / 28.7 (development build).
+After a download much of what TLS and HTTP/2 tunnels keep is memory glibc has not given back (`malloc_trim(0)`: 44.3 to 24.8 kB). What a WebSocket still holds is the future of the exchange which made it: item tunnel-own-task.
