@@ -44,6 +44,15 @@ started from in one call: what differs in both is not yours. Builds which are bo
 `pieces_quic_httpclient.py` does the same for answers from a QUIC server and to the internal HTTP client (Lua's
 `core.httpclient`), with a silent server, pauses over and under `timeout server`, and an early close.
 
+## Output of stalled HTTP/2 clients
+
+`scripts/h2stalled.py 400 BINARY...` (name the reference too) gives kB a connection for windows shut, default and open,
+one and ten streams, cache and server; `scripts/h2sums.py BINARY 30 SEED` checks every body while clients are slow, stall,
+resume, give small windows and leave (about two minutes: end it with `timeout 250`, not less).
+
+dhat cannot open its output file once haproxy has set its descriptor limit: give the configuration `chroot /`, as these
+scripts do. A buffer which is live "nowhere" in the code is one a connection kept empty: look at capacities, not lengths.
+
 ## Server states
 
 `server_states.py REF OURS FIRST SECONDS [http|tcp|log]` draws backends of every algorithm and commands (health, maint,
