@@ -195,7 +195,7 @@ mod tests {
                 0..=3 => assert_eq!(map.insert(key, step), tree.insert(key, step)),
                 4..=6 => assert_eq!(map.remove(&key), tree.remove(&key)),
                 7 if map.len() > 200 => assert_eq!(map.pop_first(), tree.pop_first()),
-                8 if x % 1000 == 0 => {
+                8 if x.is_multiple_of(1000) => {
                     map.retain(|k, _| k % 3 != 0);
                     tree.retain(|k, _| k % 3 != 0);
                 }
