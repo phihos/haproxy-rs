@@ -300,5 +300,5 @@ fn a_read_with_a_limit_holds_its_timer_and_the_read_only() {
     let mut reader = crate::h1::Reader::new(tokio::io::empty(), 16 * 1024);
     let read = std::mem::size_of_val(&reader.fill());
     let limited = std::mem::size_of_val(&reader.fill_before(None, None));
-    assert!(limited <= std::mem::size_of::<tokio::time::Sleep>() + read + 8);
+    assert!(limited <= std::mem::size_of::<crate::runtime::timer::Sleep>() + read + 8);
 }
