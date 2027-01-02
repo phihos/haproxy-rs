@@ -1,12 +1,13 @@
 title = "HTTP/2 frames of a body: settings against zero copy, small windows, the statistics page"
 status = "ready"
-priority = 12
+priority = 11
 depends_on = ["h2-bulk-last", "body-ends"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/service.rs"]
 subsystems = []
 upstream = ["src/mux_h2.c: h2_nego_ff(), h2_done_ff()"]
 vtc = []
 details = """
+0. First, from the review of h3-small-rest, 2 January, each run, on `main` of 1 January 17:45 too, C never: `h2frames.py cases_haterm_h2_random.py` with SEED=27001100 N=40 JOBS=4, case 12 (haterm, a POST of 16000 bytes answered at once with `C=`, its body, trailers on stream 3, then a request on stream 5): C ends the connection, `GOAWAY` with last stream 3 and code 5, ours refuses stream 5 (`RST_STREAM` code 7). Which frame makes C close, and does the same happen in front of a server?
 Left by h2-bulk-last, 1 January (compare-http-exchanges: `h2windows.py`, `hitsizes.py`; compare builds of one profile only).
 1. `forwarded` in stream/transfer/response.rs does not look at `tune.h2.zero-copy-fwd-send`, `tune.disable-zero-copy-forwarding` and `tune.h1.zero-copy-fwd-recv`: 13 to 18 cases of each setting differ, and as many with `tune.disable-fast-forward`. Returning `None` from `H2Response::reserve` for them made it worse (138 against 125 cases).
 2. Cache hits of 100000 bytes, client window 65535, after the window first ran out: C `226 16375 16375 1715 0`, ours `226 16149 16375 1941 0`.
