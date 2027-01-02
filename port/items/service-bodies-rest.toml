@@ -1,0 +1,16 @@
+title = "What a log counts of a request's body which the proxy answers itself, and short bodies over HTTP/2"
+status = "ready"
+priority = 11
+depends_on = ["service-bodies", "engine-steps"]
+touches = ["crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_frame_check_vs_state(), h2_frt_transfer_data()", "src/http_ana.c", "src/stats-html.c", "src/hlua.c", "src/cache.c"]
+vtc = []
+details = """
+service-bodies leaves these. Scripts: service_bodies.py, service_bodies_h2.py, service_bodies_cmp.py of compare-http-exchanges (30 to 40 s a run, C agrees with itself).
+1. Requests over HTTP/2 whose DATA ends short of `content-length` (40 told, 10 sent with END_STREAM), forwarded to an HTTP/1 server without `http-buffer-request`: C forwards the head and the 10 bytes, ours the head alone. Compare also several pieces, trailers, HTTP/3, HTTP/2 servers, and how long each side stays.
+2. Trailers in the same write as head and data, to `return`, `deny`, `redirect`, errorfile, no server, `monitor-uri`: C answers and then ends the connection (GOAWAY STREAM_CLOSED), ours serves the next stream: the demultiplexer takes the trailers while the stream is open, C's stops until the stream has taken the data. lua and cache count 168 where C counts 173.
+3. Under `http-buffer-request` the empty frame which ends a request counts a byte in C (169, ours 168): `hold_request` in stream/phases.rs.
+4. `%U` and `bin` of a body above a buffer go by what C's buffers hold and differ per service (stats C 32624, ours 40060; lua 32624 / 15367; HTTP/2 `return` 15280 / 40070, `arrived()` in stream/transfer/request.rs). Find the C line for each; what goes by the kernel's pieces is left.
+5. Not yet run: the new wait for the rest of a request over HTTP/3, and clients which never read.
+"""
