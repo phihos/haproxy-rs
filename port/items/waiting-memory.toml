@@ -1,5 +1,5 @@
 title = "Memory of an ordinary request which waits for its response"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["retry-memory"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/h1/"]
