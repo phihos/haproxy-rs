@@ -108,6 +108,20 @@ rest; ours reads on. Change the body's size by 1 and 2 and run the reference on 
 fault of the turns. To see who reads when, write from `bodies.lua` with `io.stderr:write` the side, what `forward`
 gave, `input()`, `output()` and `eom()`, and list where `input()` goes up.
 
+## A response whose end the filters lose
+
+C never calls `flt_http_end` then: the stream waits for `timeout client` (`cD`; `CD` on a reset; a half-close changes
+nothing), or ends at once with `SD` where the server's close was read together with the response's end, so try the
+server closing at once and 20 ms later. The HTTP/1 connection is kept. An HTTP/2 or HTTP/3 peer gets the whole trailer
+section once the write's count reaches it, whatever the count (`h2s_make_trailers`), so what is torn over HTTP/1 is
+lost over them. Sizes matter: with `limit 3` a response of 10 bytes ends `cD`, one of 40 bytes `ID` and one of 6 `--`.
+
+## How C reads small chunks
+
+With filters on the body, C reads twice from an HTTP/1 server before it calls them where chunk framing left most of the
+buffer free. The compressed chunks' sizes show it: `strace -f -e trace=%network` both (C uses `recvmsg`, ours
+`recvfrom`) and count the reads between two writes.
+
 ## Writes which end a chunked body
 
 `h1_make_trailers` is given the whole count of the write, data included, not the rest. To see which calls went into
