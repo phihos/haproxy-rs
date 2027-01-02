@@ -1,5 +1,5 @@
 title = "Where many kept requests over HTTP/3 cost more than in C, against HTTP/2"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["h3-small-rest"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/transport.rs"]
