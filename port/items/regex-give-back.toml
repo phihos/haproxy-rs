@@ -1,0 +1,14 @@
+title = "Giving back in an anchored expression, and loading long lists of them"
+status = "ready"
+priority = 12
+depends_on = ["regex-captures"]
+touches = ["crates/hap-sample/src/regex/", "crates/hap-sample/src/regex.rs", "scripts/release/"]
+subsystems = []
+upstream = ["src/regex.c", "src/pattern.c: pat_idx_list_reg()"]
+vtc = []
+details = """
+From regex-captures, shipped builds:
+1. `replace-header x-a ^([a-z0-9/_=&?.-]*)/([a-z]*)$` on 2,000 bytes: 57 us, C 37: some 28 ns a byte given back (backtrack/run.rs).
+2. The workload the release is made with has no list of expressions: 1,000 overlapping literals over 60 kB take 8.1 ms shipped, 4.7 in a build without profile, C 1.8. Add `path -m reg -i -f` with a few hundred and `replace-path ^/([a-z]+)/(.*)$ /\\1/\\2` to train/main.rs, and measure that nothing else gets slower.
+3. `-c` with 10,000 expressions 48 to 55 ms, C 31 to 34: compile of the program, `literals::required`, parsing.
+"""

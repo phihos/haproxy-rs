@@ -1,0 +1,14 @@
+title = "Server connections made after HTTP/2 clients with many streams have gone"
+status = "ready"
+priority = 9
+depends_on = ["h2-end-reached"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/connect.rs", "crates/hap-proxy/src/spop/conn.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_process(), h2_process_demux()", "src/backend.c: connect_server()", "src/queue.c"]
+vtc = []
+details = """
+1. `STREAMS=1000 h2churn.py reset` (compare-http-exchanges), runs of 8 s: after the clients have closed ours makes 1.2 to 3 times the server connections of C (seed 31: 16,628 and 5,706) and answered a new request later in four of five runs (8.4 to 24 s, C 2.6 to 26). With 100 streams both are alike. Repeat it first with a shipped build of today, the origin written so that it is not the limit (the one in Python is: a thread a connection).
+2. Count before reading code: streams made, streams told that the client has gone before they connect, after it, and in the queue; turns and frames taken after the last byte. C reads up to 12 times before it sends (`h2_process`) and gives up its input in error. One count which differs names the cause.
+3. `spop/conn.rs` tells the end to all streams on a read of nothing even while frames wait for one: the rule of h2-end-reached there.
+4. Refused streams have no `term_events` where C has `f2`.
+"""
