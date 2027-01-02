@@ -5,6 +5,7 @@
                                (callgrind_control stalls a listener), then split as attribute.py splits it
     MODE=ret|proxy             `return` of 100 bytes, or through an origin    SIZE=bytes of the body (proxy)
     CONNS=n                    n client connections in turns (one request at a time each: no batching)
+    BATCH=1                    the CONNS requests at once, as streams of one QUIC connection (`http-reuse always`)
     UP=bytes                   a request body of that size
     KEEP=prefix                keeps the two dumps (prefix.low, prefix.high), for `qcg.py --again prefix N`
     TOP=n                      also the n functions with the most instructions of their own
@@ -35,6 +36,7 @@ SIZE = int(os.environ.get("SIZE", "100"))
 UP = int(os.environ.get("UP", "0"))
 COPY = os.environ.get("COPY")
 CONNS = int(os.environ.get("CONNS", "1"))
+BATCH = os.environ.get("BATCH")
 
 
 def requests(clients, n):
@@ -43,9 +45,7 @@ def requests(clients, n):
     if UP:
         head = b"POST /%d HTTP/1.1\r\nhost: a\r\ncontent-length: %d\r\n" % (SIZE, UP)
     wanted = 100 if MODE == "ret" else SIZE
-    for i in range(n):
-        s = clients[i % len(clients)]
-        s.sendall(head + b"\r\n" + body)
+    def answer(s):
         got = b""
         while True:
             b = s.recv(262144)
@@ -55,6 +55,14 @@ def requests(clients, n):
             if end >= 0 and len(got) - end - 4 >= wanted:
                 assert got[9:12] == b"200", got[:300]
                 break
+
+    step = len(clients) if BATCH else 1
+    for i in range(0, n, step):
+        batch = [clients[(i + j) % len(clients)] for j in range(min(step, n - i))]
+        for s in batch:
+            s.sendall(head + b"\r\n" + body)
+        for s in batch:
+            answer(s)
 
 
 def run(binary, n, out):
@@ -91,7 +99,7 @@ frontend f
         under = subprocess.Popen(["valgrind", *tool, binary, "-f",
                                   f"{W}/under.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=open(W + "/vg.log", "w"))
         procs.append(under)
-        client = client_cfg(FRONT, QUIC).replace("timeout connect 3s", "timeout connect 30s").replace("  log stdout format raw local0\n  option httplog\n", "")
+        client = client_cfg(FRONT, QUIC, reuse="  http-reuse always" if BATCH else "").replace("timeout connect 3s", "timeout connect 30s").replace("  log stdout format raw local0\n  option httplog\n", "")
         procs.append(start(REF, client, "cli"))
         time.sleep(5)
         wait_port(FRONT)

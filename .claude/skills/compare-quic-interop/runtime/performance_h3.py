@@ -14,7 +14,7 @@ binary under test in cores, `beside` the MB/s of the large downloads beside the 
 the row's `cpu` is then in cores): a rate says nothing of a binary whose `busy` is far below its threads while `gen` is high.
 Figures: `cpu` in us a request (ms a MB in the rows with large bodies), `rate` requests/s (MB/s), `lost` the requests which failed
 in all rounds, p50/p99/p999 in ms at a
-fixed rate which is half of what the first binary does flat out, `sys` system calls a request (a MB) and `dg` datagrams a
+fixed rate which is half of what the first binary does flat out, `sys` system calls a request (a MB), `sent` datagrams and `dg` datagrams a
 sending call, both from a shorter run under strace. A loss is made by `load relay`, per datagram, seeded.
 With --out each run appends one JSON line with {row: {"ref": {...}, "ours": {...}, "twin": {...}}}, as performance.py
 of compare-http-exchanges writes it.
@@ -31,6 +31,12 @@ parser.add_argument("--rounds", type=int, default=1)
 parser.add_argument("--scale", type=float, default=1.0)
 parser.add_argument("--client-threads", type=int, default=2)
 parser.add_argument("--no-strace", action="store_true")
+# Binaries which serve the downloads beside small requests at different rates have different
+# p50 for that alone: this holds them to one rate (requests a second).
+parser.add_argument("--beside-rate", type=float, default=0.0)
+# Where the processes run decides what a lightly loaded proxy's requests cost (a wake-up on
+# another core): one build has given 25 and 47 us a request.
+parser.add_argument("--pin", default="", help="cores of proxy, client and load with origin, as 1,2,3")
 parser.add_argument("--out")
 args = parser.parse_args()
 
@@ -51,6 +57,8 @@ def row(conns, n, size=100, up=0, how="never", srv="", close=False, loss=0, besi
     return dict(conns=conns, n=n, size=size, up=up, how=how, srv=srv, close=close, loss=loss, beside=beside)
 
 ROWS = {
+    "kept, 1 stream": row(1, 10000, how="always"),
+    "kept, 8 streams": row(8, 20000, how="always"),
     "kept, 8 conns": row(8, 20000),
     "kept, 64 streams": row(64, 30000, how="always"),
     "kept, 500 conns": row(500, 20000),
@@ -122,9 +130,18 @@ backend ba
 procs = []
 
 
+def pin(core):
+    """Puts the process to be started on the core of `--pin` for its kind."""
+    if not args.pin:
+        return None
+    cores = [int(c) for c in args.pin.split(",")]
+    return lambda: os.sched_setaffinity(0, {cores[core]})
+
+
 def start(binary, text, name):
     open(f"{W}/{name}.cfg", "w").write(text)
-    p = subprocess.Popen([binary, "-f", f"{W}/{name}.cfg", "-db"], stdout=open(f"{W}/{name}.log", "w"), stderr=subprocess.STDOUT)
+    p = subprocess.Popen([binary, "-f", f"{W}/{name}.cfg", "-db"], stdout=open(f"{W}/{name}.log", "w"), stderr=subprocess.STDOUT,
+                         preexec_fn=pin(0 if name == "test" else 1))
     procs.append(p)
     return p
 
@@ -176,7 +193,7 @@ def load(r, n, rate=0.0, path=None, conns=None, up=None):
 
 
 def run(cmd_env):
-    out = subprocess.run(cmd_env[0], env=cmd_env[1], capture_output=True, text=True, timeout=300).stdout
+    out = subprocess.run(cmd_env[0], env=cmd_env[1], capture_output=True, text=True, timeout=300, preexec_fn=pin(2)).stdout
     got = json.loads(out)
     if got["bad"]:
         print(f"    ({got['bad']} requests failed)", file=sys.stderr)
@@ -241,7 +258,7 @@ def traced(r, n, proxy):
         else:
             datagrams += int(size[-1]) if m[1] == "sendmmsg" and size else 1
     os.unlink(out)
-    return calls, datagrams / max(sends, 1), got
+    return calls, datagrams, sends, got
 
 
 def measure(r, binary, nthreads, rate):
@@ -249,7 +266,7 @@ def measure(r, binary, nthreads, rate):
     lis, cli = configs(r, nthreads)
     n = max(r["conns"], int(r["n"] * args.scale))
     try:
-        procs.append(subprocess.Popen([LOAD, "serve", str(ORIGIN)]))
+        procs.append(subprocess.Popen([LOAD, "serve", str(ORIGIN)], preexec_fn=pin(2)))
         proxy = start(binary, lis, "test")
         time.sleep(0.2)
         if r["loss"]:
@@ -269,6 +286,7 @@ def measure(r, binary, nthreads, rate):
             time.sleep(0.5)
             cmd, env = load(dict(r, close=False, how="never"), 100000, path="/%d" % r["beside"], conns=4, up=0)
             cmd[2] = str(BULK)
+            cmd[-1] = str(args.beside_rate)
             beside = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL)
             procs.append(beside)
             time.sleep(0.5)
@@ -289,9 +307,11 @@ def measure(r, binary, nthreads, rate):
         out.update(p50=paced["p50"], p99=paced["p99"], p999=paced["p999"], lost=got["bad"] + paced["bad"])
         if not args.no_strace:
             k = max(r["conns"], n // 10)
-            calls, per_send, traced_got = traced(r, k, proxy)
+            calls, datagrams, sends, traced_got = traced(r, k, proxy)
             out["sys"] = calls / max(traced_got["bytes"] / 1e6 if big else traced_got["ok"], 1e-9)
-            out["dg"] = per_send
+            out["dg"] = datagrams / max(sends, 1)
+            # Datagrams of the binary under test, a request (a MB).
+            out["sent"] = datagrams / max(traced_got["bytes"] / 1e6 if big else traced_got["ok"], 1e-9)
         return out, got["ok"] / got["s"] / 2
     finally:
         stop_all()
