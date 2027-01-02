@@ -165,16 +165,20 @@ fn the_body_which_came_with_the_head_does_not_end_the_wait_for_the_rest() {
 #[test]
 fn haterm_answers_a_whole_request_before_the_next_stream() {
     let front = front();
-    let text = format!(
-        "defaults\n mode haterm\n timeout client 5s\nfrontend f\n bind {front} proto h2\n"
-    );
+    let text =
+        format!("defaults\n mode haterm\n timeout client 5s\nfrontend f\n bind {front} proto h2\n");
     let mut files = Files::new();
     let config = files.write("haterm-order.cfg", front, &text);
     let _proxy = start(&config, Stdio::null());
     let head = |expects: bool| {
         let mut out = Vec::new();
         let expect = expects.then_some(("expect", "100-continue"));
-        let fields = [(":method", "GET"), (":scheme", "http"), (":path", "/"), (":authority", "a")];
+        let fields = [
+            (":method", "GET"),
+            (":scheme", "http"),
+            (":path", "/"),
+            (":authority", "a"),
+        ];
         for (name, value) in fields.into_iter().chain(expect) {
             out.extend([0, name.len() as u8]);
             out.extend(name.as_bytes());

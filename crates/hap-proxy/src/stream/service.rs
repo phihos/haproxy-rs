@@ -917,8 +917,9 @@ pub(super) async fn run<C: Client>(
         // What a multiplexer holds of the body was in C's request buffer before the service ran:
         // only what comes after it ends the wait. One buffer of it is counted.
         if response.multiplexed() {
-            let mut first = true;
-            while !request.complete() {
+            // No more than that, so that a client which goes on sending does not extend this.
+            let (mut taken, most) = (0, 4 * shared.message_capacity() as u64);
+            while !request.complete() && taken < most {
                 let mut sink = Message::new(shared.message_capacity());
                 let received = tokio::select! {
                     biased;
@@ -929,9 +930,10 @@ pub(super) async fn run<C: Client>(
                 if received.is_err() || sink.is_empty() && !sink.eom() {
                     break;
                 }
-                if std::mem::take(&mut first) {
+                if taken == 0 {
                     stream.record.bytes_in += body_bytes(&sink, response.multiplexed());
                 }
+                taken += body_bytes(&sink, response.multiplexed());
             }
         }
         if !request.complete() {

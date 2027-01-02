@@ -393,11 +393,7 @@ impl H2Request<'_> {
             stream.settled = true;
             conn.wake.notify_one();
         }
-        if !rest
-            && !stream.unparsed
-            && ended
-            && !*self.tunnel
-        {
+        if !rest && !stream.unparsed && ended && !*self.tunnel {
             if let Some(mut trailers) = stream.rx.trailers.take() {
                 while let Some(block) = trailers.pop_front() {
                     // They were read into a message as large.
