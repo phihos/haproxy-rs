@@ -448,3 +448,6 @@ Memory of a connection 33.6 / 30.4 / 29.2 kB idle, of a stalled download 81 / 81
 
 **h2-stream-ring, 2 January 2027.** The streams of an HTTP/2 connection are in a sorted ring. Instructions a request with 64 streams 45.3k to 44.2k, with one stream 43.2k to 44.1k (the ring is made and freed for each lone request: item h2-ring-rest). CPU us a request, shipped builds, three runs, 64 streams, C / before / after: 17.7 / 18.8 / 16.3, 17.0 / 17.8 / 17.7, 18.6 / 19.2 / 18.6;
 HTTP/2 on both sides 13.5 / 15.9 / 14.3 and 11.7 / 14.5 / 13.8. Memory of a connection with 0, 1, 8 and 100 waiting streams: C 11.1, 14.7, 47.9 and 818 kB, ours 6.4, 13.5, 72.4 and 887.
+
+**regex-many, 2 January 2027.** A list of 8 or more expressions leaves out, in one pass over the value, those of whose literals none is in it. us above a plain request, shipped builds, C / before / after: 1,000 anchored 35.8 / 43.3 / 0.0, 1,000 as of a WAF 24.8 / 29.7 / 0.1, 50 2.2 / 2.4 / 0.5, 100 without literals 4.9 / 3.1 / 3.2. The pass is built by who loads or changes the list, never by a search:
+first look-up in 10,000 1.13 / 4.47 / 0.26 ms. Loading 10,000 takes 34 / 49 / 61 ms (item regex-captures); memory after many changes 37 to 42 / 43 to 51 / 50 to 54 MB.
