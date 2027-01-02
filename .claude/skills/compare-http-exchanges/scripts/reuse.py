@@ -83,7 +83,7 @@ class Server:
                         self.events.append(f"c{number} died on r{requests}")
                     return
                 if path.startswith("/slow"):
-                    time.sleep(int(path[5:]) / 1000)
+                    time.sleep(int(path[5:].split("-")[0]) / 1000)
                 body = f"c{number}r{requests}".encode()
                 status, extra = b"200 OK", b""
                 if path in ("/ntlm", "/nego"):
