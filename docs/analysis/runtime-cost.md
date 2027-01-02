@@ -459,3 +459,5 @@ What is left of the 11.0: the stream 1.4 kB, the two directions 1.9, the rest of
 The `recv` which looks whether a kept connection has been closed: HTTP/3 3.60 system calls a request with it, 2.64 without, C 3.15; less than 2 percent of the time, so it stays.
 
 **h2-end-reached, 2 January 2027.** Descriptors left after an HTTP/2 client which opens and resets streams on many connections has gone (`h2churn.py reset`, 100 streams each): C 8, before 1,062, after 13. Instructions of a GET unchanged.
+
+**regex-captures, 2 January 2027.** us above a plain request with a value of 2,000 bytes, shipped builds, C / before / after: `regsub('/([a-z]+)/([^/]+)$',..)` 0.46 / 5.69 / about 0, captures of `regex_lists.py` 5.43 / 2.40 / 0.76, `regsub(([a-z]+)/,..,g)` 1.07 / 0.93 / 0.15; runs scatter by 1. `-c` with 10,000 caseless literals 34 / 66 / 55 ms, anchored 31 / 58 / 48. Behind C: a group which gives back in an anchored expression, 57 us against 37.
