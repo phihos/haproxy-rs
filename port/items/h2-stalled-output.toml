@@ -1,0 +1,15 @@
+title = "Output which an HTTP/2 connection holds while its client does not read"
+status = "ready"
+priority = 8
+depends_on = ["cache-hit-last"]
+touches = ["crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_get_mbuf(), h2_release_mbuf(), h2_process_mux(), h2_snd_buf()", "include/haproxy/dynbuf.h"]
+vtc = []
+details = """
+From cache-hit-last, 2 January: a stalled cache hit over HTTP/2 takes 55 kB a connection with open windows and 50 with default ones, 26 and 24 in C (`hitmem.py` of compare-http-exchanges, 100 clients, shipped build). About 44 kB of it is live (DHAT, debug build, default windows): 30 kB the connection's output buffer (`Conn::reserve`, reached from `Conn::filling` in `h2/conn.rs`), 5.7 the stream's task, 1.9 the connection's.
+1. What does C hold in each of the two cases (the ring of `mbuf`, a stream's buffer), and when does it give it back? Table first: windows shut and socket full, one stream and ten, from the cache and from a server.
+2. Why is ours 30 kB where a buffer of C is 16: growth by doubling, the factor of `attached` in `reserve`, or two buffers' worth of data in one? Hold no more room than what waits.
+3. Whoever makes it smaller measures CPU, system calls and p99 of large downloads and of many small streams, before and after beside C: the room was given at once to save growing (see the comments there).
+4. What an idle connection keeps (4.4 kB) must not grow.
+"""
