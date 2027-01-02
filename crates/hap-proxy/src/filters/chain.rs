@@ -77,6 +77,8 @@ pub(crate) enum Which {
 #[derive(Default)]
 struct Flow {
     body: Body,
+    /// The peer which is written to is one of HTTP/2 or HTTP/3.
+    multiplexed: bool,
     /// What the removed blocks of a head still take of C's buffer while data which came with that head is
     /// held: C clamps to the free space before it packs the message (`htx_add_data`).
     holes: usize,
@@ -872,6 +874,11 @@ impl Chain {
         now
     }
 
+    /// What `direction` passes on goes to a peer of HTTP/2 or HTTP/3.
+    pub fn multiplexed(&self, direction: Direction) {
+        self.state.borrow_mut().flows[side(direction)].multiplexed = true;
+    }
+
     /// The request goes to a connection which is new, over HTTP/1.
     pub fn fresh_server(&self) {
         self.state.borrow_mut().flows[0].sends.fresh();
@@ -1080,8 +1087,9 @@ impl Chain {
         let gone = if failed.is_some() {
             0
         } else {
-            let waiting = self.state.borrow().flows[side].sends.waiting();
-            body.forward(upto, waiting, &mut out)
+            let flow = &self.state.borrow().flows[side];
+            let peer = (flow.sends.waiting(), flow.multiplexed);
+            body.forward(upto, peer, &mut out)
                 .map_err(|_| Failed::Error)?
         };
         for passed in &mut passed {

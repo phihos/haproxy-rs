@@ -128,11 +128,12 @@ impl Body {
 
     /// Moves what is before the position `upto` into `out`, and says how much that was. A trailer block
     /// goes once all of it is passed. `waiting` counts what was passed before and is part of the same
-    /// write (see [`super::sends::Sends`]).
+    /// write (see [`super::sends::Sends`]). A `multiplexed` peer is sent the whole trailer section with
+    /// the first of it, whatever the count: C: h2s_make_trailers, h3_resp_trailers_send
     pub fn forward(
         &mut self,
         upto: usize,
-        waiting: usize,
+        (waiting, multiplexed): (usize, bool),
         out: &mut Message,
     ) -> Result<usize, Full> {
         if self.data.is_empty() && self.trailers.is_empty() {
@@ -170,7 +171,7 @@ impl Body {
         let mut left = upto + waiting;
         let mut whole = 0;
         for block in &self.trailers {
-            if matches!(block, Block::Trailer(_)) {
+            if !multiplexed && matches!(block, Block::Trailer(_)) {
                 let Some(rest) = left.checked_sub(size(block)) else {
                     break;
                 };
@@ -219,7 +220,7 @@ mod tests {
         for upto in [6, 7, 8] {
             let mut body = body();
             let mut out = Message::new(100);
-            assert!(body.forward(upto, 0, &mut out).is_ok());
+            assert!(body.forward(upto, (0, false), &mut out).is_ok());
             assert!(!body.torn && body.len() == body.lost, "{upto}");
             assert_eq!(sent(&out).len(), 3, "{upto}");
         }
@@ -228,12 +229,12 @@ mod tests {
     #[test]
     fn a_field_which_a_write_is_too_short_for_is_torn() {
         let mut torn = body();
-        assert!(torn.forward(5, 0, &mut Message::new(100)).is_ok());
+        assert!(torn.forward(5, (0, false), &mut Message::new(100)).is_ok());
         assert!(!torn.torn);
-        assert!(torn.forward(1, 0, &mut Message::new(100)).is_ok());
+        assert!(torn.forward(1, (0, false), &mut Message::new(100)).is_ok());
         assert!(torn.torn);
         // The rest of the field, passed later, mends it.
-        assert!(torn.forward(2, 0, &mut Message::new(100)).is_ok());
+        assert!(torn.forward(2, (0, false), &mut Message::new(100)).is_ok());
         assert!(!torn.torn && torn.len() == torn.lost);
     }
 
@@ -241,15 +242,22 @@ mod tests {
     fn a_section_which_goes_out_early_is_not_told_as_the_end() {
         // All of the data and two bytes of the field: the whole section goes.
         let mut body = body();
-        assert_eq!(body.forward(7, 0, &mut Message::new(100)), Ok(8));
+        assert_eq!(body.forward(7, (0, false), &mut Message::new(100)), Ok(8));
         assert!(body.unending);
         // What was written past what was passed is seen once more.
         assert_eq!(body.len(), 1);
-        assert_eq!(body.forward(3, 0, &mut Message::new(100)), Ok(1));
+        assert_eq!(body.forward(3, (0, false), &mut Message::new(100)), Ok(1));
         assert_eq!(body.len(), 0);
         let mut body = self::body();
-        assert_eq!(body.forward(8, 0, &mut Message::new(100)), Ok(8));
+        assert_eq!(body.forward(8, (0, false), &mut Message::new(100)), Ok(8));
         assert!(!body.unending);
+    }
+
+    #[test]
+    fn a_multiplexed_peer_is_sent_the_whole_section_with_the_first_of_it() {
+        let mut body = body();
+        assert_eq!(body.forward(6, (0, true), &mut Message::new(100)), Ok(8));
+        assert!(body.unending && !body.torn);
     }
 
     #[test]
@@ -257,12 +265,12 @@ mod tests {
         let mut body = body();
         assert_eq!(body.len(), 8);
         let mut out = Message::new(1000);
-        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert_eq!(body.forward(2, (0, false), &mut out), Ok(2));
         assert_eq!(sent(&out), [Block::Data(b"he".to_vec())]);
         assert_eq!(body.data(0, 10), b"llo");
         // A write which is as long as the fields takes them.
         let mut out = Message::new(1000);
-        assert_eq!(body.forward(4, 0, &mut out), Ok(6));
+        assert_eq!(body.forward(4, (0, false), &mut out), Ok(6));
         assert_eq!(body.len(), body.lost);
     }
 
@@ -273,7 +281,7 @@ mod tests {
         body.splice(3, 3, b"end");
         body.splice(0, 0, b"<");
         let mut out = Message::new(1000);
-        assert_eq!(body.forward(6, 0, &mut out), Ok(6));
+        assert_eq!(body.forward(6, (0, false), &mut out), Ok(6));
         assert_eq!(
             sent(&out),
             [Block::Data(b"<abc".to_vec()), Block::Data(b"en".to_vec())]
@@ -287,11 +295,11 @@ mod tests {
         body.push_data(b"abcd".to_vec());
         body.splice(4, 4, b"ef");
         let mut out = Message::new(1000);
-        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert_eq!(body.forward(2, (0, false), &mut out), Ok(2));
         assert!(body.resumes);
-        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert_eq!(body.forward(2, (0, false), &mut out), Ok(2));
         assert!(!body.resumes);
-        assert_eq!(body.forward(2, 0, &mut out), Ok(2));
+        assert_eq!(body.forward(2, (0, false), &mut out), Ok(2));
         body.splice(0, 0, b"g");
         assert!(!body.resumes);
     }

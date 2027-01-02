@@ -1303,6 +1303,9 @@ pub(super) fn receive_response<'r>(
                         filters.expects(ana::RES_FLT_HTTP_HDRS | ana::RES_HTTP_XFER_BODY);
                         filters.after(ana::RES_HTTP_PROCESS);
                     }
+                    if client.multiplexed() {
+                        filters.multiplexed(Direction::Response);
+                    }
                     let had = stream.response.status_line().map(|line| line.status);
                     match filters.headers(Direction::Response, facts, stream) {
                         Ok(Step::Done) => filtered_head = true,
