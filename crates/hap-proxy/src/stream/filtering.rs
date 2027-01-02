@@ -317,6 +317,7 @@ async fn look_again<C: Client>(
     if !client.split().0.complete() {
         poller_asked().await;
     }
+    let mut asked = false;
     loop {
         let had = more.used();
         let (mut request, _) = client.split();
@@ -330,7 +331,12 @@ async fn look_again<C: Client>(
             () = std::future::ready(()) => {}
         }
         if more.used() == had {
-            break;
+            // The first read takes what the client's connection has in hand. What is behind it in the socket
+            // may take one more turn of the poller.
+            if std::mem::replace(&mut asked, true) {
+                break;
+            }
+            poller_asked().await;
         }
     }
     // The filters are not asked about a read with a fault in it (`HTX_FL_PARSING_ERROR`). What

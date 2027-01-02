@@ -348,3 +348,104 @@ fn a_request_with_trailers_which_passes_in_parts_is_cut_where_the_buffer_ends() 
     assert_eq!(&status, b"HTTP/1.1 200");
     within(|| answers.join()).unwrap();
 }
+
+/// A filter which passes three bytes a call meets trailers which no write of three bytes takes: the response
+/// fails. The log's end state says whose side C's analysers find shut first.
+fn end_state_of_a_torn_response(request: &[u8]) -> String {
+    let (server, to) = server();
+    let front = front();
+    let mut files = Files::new();
+    let script = files.write(
+        "three.lua",
+        front,
+        &payload_script(
+            "three",
+            "if msg:is_resp() then return math.min(msg:input(), 3) end",
+        ),
+    );
+    let config = files.write(
+        "torn.cfg",
+        front,
+        &format!(
+            "global\n lua-load {}\ndefaults\n mode http\n timeout client 5s\n \
+             timeout connect 5s\n timeout server 5s\n log stdout format raw local0\n \
+             log-format %ts\nlisten l\n bind {front}\n filter lua.three\n server s 127.0.0.1:{to}\n",
+            script.display()
+        ),
+    );
+    let mut proxy = start(&config, Stdio::piped());
+    let mut client = connect(front);
+    client.write_all(request).unwrap();
+    let mut peer = accept(&server);
+    let mut part = [0; 4096];
+    assert!(peer.read(&mut part).unwrap() > 0);
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\na\r\nabcdefghij\r\n0\r\nx-t: {}\r\n\r\n",
+        "v".repeat(100)
+    );
+    peer.write_all(response.as_bytes()).unwrap();
+    let end = line(&mut proxy);
+    drop((client, peer));
+    end
+}
+
+#[test]
+fn a_torn_response_is_the_clients_end_while_the_request_goes_on() {
+    assert_eq!(
+        end_state_of_a_torn_response(
+            b"POST / HTTP/1.1\r\nhost: h\r\ncontent-length: 10\r\n\r\nabcde"
+        ),
+        "CD\n"
+    );
+    assert_eq!(
+        end_state_of_a_torn_response(b"GET / HTTP/1.1\r\nhost: h\r\n\r\n"),
+        "ID\n"
+    );
+}
+
+/// What fills the first read of a request's body and a little more is all read before the filter is asked
+/// with nothing: this script raises then, and C serves the request.
+#[test]
+fn a_filter_is_given_all_of_a_request_which_just_exceeds_one_read() {
+    const SIZE: usize = 16_000;
+    let (server, to) = server();
+    let front = front();
+    let mut files = Files::new();
+    let script = files.write(
+        "byte.lua",
+        front,
+        &payload_script("byte", "if not msg:is_resp() then msg:body(1, 3) end"),
+    );
+    let config = files.write(
+        "byte.cfg",
+        front,
+        &format!(
+            "global\n lua-load {}\ndefaults\n mode http\n timeout client 5s\n \
+             timeout connect 5s\n timeout server 5s\nlisten l\n bind {front}\n \
+             filter lua.byte\n server s 127.0.0.1:{to}\n",
+            script.display()
+        ),
+    );
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
+    let mut request = format!(
+        "PUT /a HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: {SIZE}\r\n\r\n"
+    )
+    .into_bytes();
+    request.resize(request.len() + SIZE, b'q');
+    client.write_all(&request).unwrap();
+    let mut peer = accept(&server);
+    let mut got = Vec::new();
+    let mut part = [0; 65536];
+    // To the end of the chunked body which the server is sent.
+    while !got.ends_with(b"\r\n0\r\n\r\n") {
+        let n = peer.read(&mut part).unwrap();
+        assert!(n > 0, "{}", got.len());
+        got.extend_from_slice(&part[..n]);
+    }
+    peer.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+        .unwrap();
+    let mut status = [0; 12];
+    client.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200");
+}

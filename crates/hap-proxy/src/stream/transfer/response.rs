@@ -1540,7 +1540,12 @@ pub(super) fn receive_response<'r>(
                         stream.response = message;
                     }
                     if torn {
-                        return Err(ResponseError::Unwritable);
+                        // C shuts the client's side. The request's analyser, which runs first, finds
+                        // that where the request still has its body to pass on.
+                        return Err(match progress.request_done.get() {
+                            true => ResponseError::Unwritable,
+                            false => ResponseError::ClientGone,
+                        });
                     }
                     if data_filters.is_some_and(|f| f.unending(Direction::Response)) {
                         drop(guard);
