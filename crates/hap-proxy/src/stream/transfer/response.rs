@@ -907,6 +907,8 @@ pub(super) fn receive_response<'r>(
                 && source.chunked()
                 && source.buffered() < 32
                 && !source.is_done()
+                && room > shared.payload_limit() / 2
+                && stream.response.used().saturating_sub(used_before) < room / 4 * 3
                 && filters
                     .as_ref()
                     .is_some_and(|f| f.filters_data(Direction::Response));

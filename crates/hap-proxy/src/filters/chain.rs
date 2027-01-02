@@ -79,6 +79,8 @@ struct Flow {
     body: Body,
     /// The peer which is written to is one of HTTP/2 or HTTP/3.
     multiplexed: bool,
+    /// The bytes of data which have come to the filters.
+    taken: usize,
     /// What the removed blocks of a head still take of C's buffer while data which came with that head is
     /// held: C clamps to the free space before it packs the message (`htx_add_data`).
     holes: usize,
@@ -165,6 +167,7 @@ pub(crate) struct Chain {
     looked_again: Cell<bool>,
     /// The server's side is shut, as the filters are asked a last time.
     shut: Cell<bool>,
+    bufsize: usize,
     /// A fault of the look which C has after it has written the request's head (see [`Chain::fail_later`]).
     failed_later: Cell<Option<Failed>>,
     info: Rc<StreamInfo>,
@@ -262,6 +265,7 @@ impl Chain {
             traced: Cell::new(false),
             looked_again: Cell::new(false),
             shut: Cell::new(false),
+            bufsize: shared.global.tune.bufsize as usize,
             failed_later: Cell::new(None),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
@@ -868,7 +872,7 @@ impl Chain {
         let (now, writes) = flow.sends.pace(given, last, idle, flow.body.torn);
         flow.moved = writes || unwritten;
         // What waits has not met the multiplexer, and the end may pass with it.
-        if flow.sends.holds() {
+        if flow.sends.holds() && !flow.multiplexed {
             (flow.body.unending, flow.body.lost) = (false, 0);
         }
         now
@@ -893,7 +897,8 @@ impl Chain {
 
     /// Whether the end of the message of `direction` is not told (see [`Body::unending`]).
     pub fn unending(&self, direction: Direction) -> bool {
-        self.state.borrow().flows[side(direction)].body.unending
+        let flow = &self.state.borrow().flows[side(direction)];
+        flow.body.unending && !(flow.multiplexed && flow.sends.holds())
     }
 
     /// Whether the request's end can no longer be told: the writing of it has emptied C's buffer before
@@ -993,7 +998,11 @@ impl Chain {
         };
         for block in message.take_body() {
             match block {
-                Block::Data(data) => body.push_data(data),
+                Block::Data(data) => {
+                    let flow = &mut self.state.borrow_mut().flows[side];
+                    flow.taken = flow.taken.saturating_add(data.len());
+                    body.push_data(data);
+                }
                 block => body.push_trailer(block),
             }
         }
@@ -1024,6 +1033,13 @@ impl Chain {
         let mut failed = None;
         // The end is hidden from the filters behind one which holds it.
         let ends = body.ended;
+        // How C's writes fall to the trailers has been compared for a response of a buffer, and of two
+        // over HTTP/1. A longer one ends as if they had passed in one. A request's analyser keeps it.
+        let unproven = {
+            let flow = &self.state.borrow().flows[side];
+            let buffers = if flow.multiplexed { 1 } else { 2 };
+            direction == Direction::Response && flow.taken >= buffers * self.bufsize
+        };
         let (mut held_end, mut again) = (false, false);
         // The fetches of a script's first call still find the head in the stream.
         let shown = match &mut target {
@@ -1096,12 +1112,19 @@ impl Chain {
             *passed = passed.saturating_sub(gone);
         }
         body.ended = ends;
+        body.unending &= !unproven;
         let moved = failed.is_none() && (upto > before || again);
         // An end which is lost holds back a request's. A response's has gone to the client with the
         // trailers, which an HTTP/2 one is told by this; that the filters never learn of it ends the
         // stream late ([`Chain::unending`]).
         let lost = body.unending && direction == Direction::Request;
-        if !lost {
+        // Where the write waits, the multiplexer has not met the trailers yet, and the filters are asked
+        // for the rest of them first.
+        let waits = !lost && body.unending && {
+            let flow = &self.state.borrow().flows[side];
+            flow.multiplexed && flow.sends.would_hold()
+        };
+        if !lost && !waits {
             body.lost = 0;
         }
         let complete = ends && !held_end && body.len() == 0 && failed.is_none() && !lost;

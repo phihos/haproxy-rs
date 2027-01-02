@@ -139,6 +139,8 @@ impl Body {
         if self.data.is_empty() && self.trailers.is_empty() {
             let gone = upto.min(self.lost);
             self.lost -= gone;
+            // A multiplexed peer has the whole section, which a write meets with all of it passed on.
+            self.unending &= !multiplexed || self.lost > 0;
             return Ok(gone);
         }
         let mut gone = upto.min(self.data.len());

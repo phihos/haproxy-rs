@@ -46,6 +46,11 @@ impl Sends {
         self.left.is_some()
     }
 
+    /// Whether what is given next waits for the next wake.
+    pub fn would_hold(&self) -> bool {
+        self.count == 2 && !self.spare
+    }
+
     /// The bytes of the body which wait.
     pub fn waiting(&self) -> usize {
         self.left.as_ref().map_or(0, |left| {
