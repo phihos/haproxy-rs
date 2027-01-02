@@ -1,5 +1,5 @@
 title = "show sess all of a tunnel: half closed, filters, in the middle of a transfer"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["show-sess-tunnels", "tunnel-own-task"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-net/src/"]
