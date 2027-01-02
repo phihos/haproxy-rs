@@ -427,3 +427,15 @@ HTTP/2 with 64 streams, one thread, CPU a request C / before / twin / after: 15.
 
 **tunnel-memory, 2 January 2027.** kB of a standing tunnel, 1000 of them, shipped builds, C / before / after: mode tcp 3.7 / 7.2 / 5.9, SNI passed through TLS termination 32.2 / 18.3 / 16.9, WebSocket over HTTP/1 4.9 / 16.4 / 13.6 (after a download 4.9 / 20.4 / 13.6), over HTTP/2 27.3 / 20.1 / 17.9; to an HTTP/2 server 14.4 / 32.1 / 28.7 (development build).
 After a download much of what TLS and HTTP/2 tunnels keep is memory glibc has not given back (`malloc_trim(0)`: 44.3 to 24.8 kB). What a WebSocket still holds is the future of the exchange which made it: item tunnel-own-task.
+
+**unmeasured-uses, 2 January 2027.** Shipped builds, before / after / C. With the system's 115 authorities as `ca-file`, each server and each line of a crt-list had its own parsed copy; now they share one, as in C:
+
+| case | memory MB | ready s |
+|---|---|---|
+| 1,000 servers `verify required ca-file` | 503 / 31 / 63 | 0.55 / 0.07 / 0.24 |
+| 5,000 servers `verify none check` | 239 / 97 / 177 | 0.47 / 0.34 / 0.53 |
+| crt-list of 1,000 lines with `ca-file` | 514 / 42 / 154 | 1.13 / 0.22 / 1.16 |
+| crt-list of 10,000 lines with `ca-file` | 4959 / 228 / 1230 | 11.5 / 1.69 / 8.9 |
+
+`set ssl cert` with commit beside 10,000 certificates 2.6 / 1.1 / 0.4 ms of CPU. At or below C without a change (ours / C): 10,000 certificates from a directory 226 / 286 MB and 1.25 to 1.6 / 1.9 s, a handshake by SNI 221 / 420 us, `-c` of them 0.46 / 2.16 s, no request lost in 18 reloads, log-forward the same CPU a message, `jwt_verify` HS256 4.8 / 5.9, RS256 20 / 22, ES256 55 / 66 us,
+passwords with SHA-512 1100 / 1360 us, a server-template of 1,000 23.8 / 33.2 MB, maps of a million lines ready in 0.8 to 1.1 / 2.4 to 3.0 s with as much memory. Above C: 1,000 regular expressions 61 / 36 us, md5 passwords 120 / 104 us (item regex-many). The start with the smallest configuration is no longer than C's (39 / 45 ms to the first answer).

@@ -1,0 +1,15 @@
+title = "Many regular expressions in one list cost 1.7 times C"
+status = "ready"
+priority = 9
+depends_on = ["unmeasured-uses"]
+touches = ["crates/hap-sample/", "crates/hap-core/src/"]
+subsystems = []
+upstream = ["src/pattern.c: pat_match_reg(), pat_match_beg()", "include/haproxy/regex.h"]
+vtc = []
+details = """
+From unmeasured-uses (shipped build, `uses.py` of compare-http-exchanges):
+1. An ACL file with 1,000 anchored regular expressions which do not match: 61 us a look-up, C 36 (`uses.py maps 1000000 DIR`, row `reg`). Lists of block rules for bots and paths are common, and each request walks them. Where does it go: our engine's start, captures nobody asked for, a copy of the subject? Shapes to measure: anchored, with a literal inside, with alternatives, case ignored; subjects of 20 and 2000 bytes; one that matches; capture groups in `http-request replace-path` and `regsub`. What matches and what is captured must stay (regex-translate has the comparison).
+   Better than C is possible here: a set which tells by one pass which patterns can match at all. It must keep the order of C (the first which matches) and its cost for hostile subjects stays bounded.
+2. `http_auth` with an md5 hash: 120 us, C 104 (`uses.py tokens`, hap-core/src/crypt).
+3. A map of a million prefixes (`beg`): 3.3 us, C 2.3 in one noisy run, 340 MB and 317: first measure it again.
+"""
