@@ -31,7 +31,7 @@ Noise, the reference against itself: `fB`/`FB` for `f2`/`F2` (`poll()` saw the h
 A change is measured against a build of `main` run on the same sets: `cases_h2b_tunnel_end.py` (35 to 47 of 102),
 `cli_ends.py` and `cases_h2srv.py` differ from the reference in rows which change from run to run, so compare which
 cases differ in several runs, not one count. All sets for three binaries take 5 minutes under
-`catch-up/side.py -j 6`; `exchange.py`/`h2backend.py` sets take `OURS=` and need no reference run of their own.
+`catch-up/side.py -j 6 -t 400` (its limit of 120 s ends the HTTP/2 sets without a word in their output); `exchange.py`/`h2backend.py` sets take `OURS=` and need no reference run of their own.
 
 Sets beside `ends.py`, each run with both binaries (their first lines say how):
 
