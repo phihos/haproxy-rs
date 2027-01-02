@@ -1,5 +1,5 @@
 title = "Regular expressions: captures on long subjects, overlapping literals"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["regex-many"]
 touches = ["crates/hap-sample/src/"]
