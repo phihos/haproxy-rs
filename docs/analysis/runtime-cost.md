@@ -445,3 +445,6 @@ Memory of a connection 33.6 / 30.4 / 29.2 kB idle, of a stalled download 81 / 81
 
 **idle-index, 2 January 2027.** Idle server connections are found by kind, key, name and age without a walk. CPU a request, shipped builds, C / before / twin / after, `pool-conn-name`: one key 19.5 / 21.2 / 18.0 / 16.7 us (instructions 59.3k / 50.6k / 50.5k / 50.6k), 100 keys 18.8 / 27.2 / 29.2 / 29.7 (not explained: item reuse-look),
 9,000 keys 25.2 / 118.0 / 117.2 / 27.3 and on four threads 93.8 / 215.5 / 205.5 / 60.0, 3,000 keys to an HTTP/2 server on two threads 77.3 / 90.7 / 89.7 / 53.7. An idle connection takes 16 bytes more and no more memory than before in sum (8.3 kB).
+
+**h2-stream-ring, 2 January 2027.** The streams of an HTTP/2 connection are in a sorted ring. Instructions a request with 64 streams 45.3k to 44.2k, with one stream 43.2k to 44.1k (the ring is made and freed for each lone request: item h2-ring-rest). CPU us a request, shipped builds, three runs, 64 streams, C / before / after: 17.7 / 18.8 / 16.3, 17.0 / 17.8 / 17.7, 18.6 / 19.2 / 18.6;
+HTTP/2 on both sides 13.5 / 15.9 / 14.3 and 11.7 / 14.5 / 13.8. Memory of a connection with 0, 1, 8 and 100 waiting streams: C 11.1, 14.7, 47.9 and 818 kB, ours 6.4, 13.5, 72.4 and 887.

@@ -1,0 +1,15 @@
+title = "HTTP/2: a lone stream's ring, memory of eight waiting streams"
+status = "ready"
+priority = 9
+depends_on = ["h2-stream-ring", "h2-end-reached"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-quic/src/id_map.rs", "crates/hap-proxy/src/server/queue.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c"]
+vtc = []
+details = """
+From h2-stream-ring:
+1. One stream at a time is how most HTTP/2 connections are used, and there the ring is made and freed for each request (some 200 instructions; 43.2k to 44.1k in all, the rest may be inlining). Keep a ring of four places while the connection is in use and give it back when it idles, as its other buffers are. QUIC's idle connections must not hold more than now.
+2. HTTP/2 to the server, 64 streams: 13.8 to 14.3 us, C 11.7 to 13.5. `perf` of the shipped build first.
+3. A connection with 8 waiting streams takes 72 kB, C 48 (`h2churn.py mem`), with none or one less than C: what do 8 tasks hold? Each stream is some 8 kB, C some 5.
+4. `waiting: BTreeMap` of server/queue.rs makes a node for each insert into an empty queue (0.3 to 0.45 percent of the samples with 64 and 256 streams).
+"""
