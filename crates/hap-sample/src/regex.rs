@@ -493,6 +493,14 @@ fn packed(set: Option<Vec<Vec<u8>>>) -> Box<[u8]> {
     packed.into_boxed_slice()
 }
 
+/// What the group `number` of `found` took of `text`, if it is set. `\K` in a
+/// lookaround may put the start of a match behind its end, which is taken as
+/// empty.
+pub fn group<'t>(found: &Captures, number: usize, text: &'t [u8]) -> Option<&'t [u8]> {
+    let (from, to) = (*found.get(number)?)?;
+    Some(text.get(from..to).unwrap_or_default())
+}
+
 /// `exp_replace()`: expands `\0`-`\9`, `\xNN` and other escapes of
 /// `replacement` with the captures of `text`. `None` if the escape is truncated
 /// or the result does not stay below `size`.
@@ -534,11 +542,11 @@ fn expand(
         } else {
             match rest.next().filter(|&c| c != 0)? {
                 d @ b'0'..=b'9' => {
-                    if let Some((from, to)) = found[usize::from(d - b'0')] {
-                        if out.len() + (to - from) >= end {
+                    if let Some(part) = group(found, usize::from(d - b'0'), text) {
+                        if out.len() + part.len() >= end {
                             return None;
                         }
-                        out.extend_from_slice(&text[from..to]);
+                        out.extend_from_slice(part);
                     }
                     continue;
                 }
@@ -586,6 +594,17 @@ mod tests {
                 .is_match(b"a")
         );
         assert!(Regex::new(b"(", false).is_err());
+    }
+
+    #[test]
+    fn a_match_which_starts_behind_its_end_is_empty() {
+        let r = Regex::new(b"(?(DEFINE)(?<k>ab\\K))(?=(?&k))", false).expect("regex");
+        let found = r.captures(b"xabyab").expect("match");
+        assert_eq!(found[0], Some((3, 1)));
+        assert_eq!(
+            replace(b"<\\0>", b"xabyab", &found, 64),
+            Some(b"<>".to_vec())
+        );
     }
 
     #[test]

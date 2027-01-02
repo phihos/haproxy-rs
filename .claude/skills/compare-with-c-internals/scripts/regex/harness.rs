@@ -77,7 +77,9 @@ fn main() {
                             .iter()
                             .map(|m| match m {
                                 None => "u".to_string(),
-                                Some((a, b)) => format!("{a}:{b}"),
+                                // A match may start behind its end, which is taken
+                                // as empty, as diff.py writes it.
+                                Some((a, b)) => format!("{a}:{}", b.max(a)),
                             })
                             .collect::<Vec<_>>()
                             .join(","),

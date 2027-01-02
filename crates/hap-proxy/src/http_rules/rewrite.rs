@@ -8,7 +8,7 @@ use hap_core::number::decode_varint;
 use hap_http::message::{Message, NameMatch as HeaderMatch};
 use hap_http::uri;
 use hap_sample::logformat::LogFormat;
-use hap_sample::regex::{Captures, Regex};
+use hap_sample::regex::{self, Captures, Regex};
 
 use super::{Error, remove_headers};
 
@@ -47,11 +47,11 @@ fn expand(replacement: &[u8], text: &[u8], found: &Captures, size: usize) -> Opt
         match tail.split_first() {
             Some((&digit, tail)) if c == b'\\' && digit.is_ascii_digit() => {
                 rest = tail;
-                if let Some((from, to)) = found[usize::from(digit - b'0')] {
-                    if out.len() + (to - from) >= size {
+                if let Some(part) = regex::group(found, usize::from(digit - b'0'), text) {
+                    if out.len() + part.len() >= size {
                         return None;
                     }
-                    out.extend_from_slice(&text[from..to]);
+                    out.extend_from_slice(part);
                 }
             }
             _ => {
@@ -272,6 +272,15 @@ mod tests {
 
     fn regex(source: &str) -> Regex {
         Regex::new(source.as_bytes(), false).expect("regex")
+    }
+
+    #[test]
+    fn a_match_which_starts_behind_its_end_is_empty() {
+        let found = regex("(?(DEFINE)(?<k>ab\\K))(?=(?&k))")
+            .captures(b"xabyab")
+            .expect("match");
+        let new = expand(b"<\\0>", b"xabyab", &found, 64);
+        assert_eq!(new, Some(b"<>".to_vec()));
     }
 
     #[test]
