@@ -708,150 +708,98 @@ pub(super) fn run(
     mut server: Server,
 ) -> impl Future<Output = Outcome> {
     async move {
-    let shared = stream.shared;
-    let timeouts = shared.proxies[stream.backend].timeouts;
-    stream.timeouts.tunnelled();
-    // The response's head has gone: its blocks' room is not kept for as long
-    // as the tunnel stands.
-    release(&mut stream.response, shared);
-    // Without a tunnel timeout each side keeps its own. The client's ends the
-    // tunnel; the server's, when it runs out first, only ends what the client
-    // is sent.
-    let (client_limit, server_limit) =
-        (stream.timeouts.client(), stream.timeouts.server(&timeouts));
-    let (limit, server_first) = match stream.timeouts.tunnel(&timeouts) {
-        Some(tunnel) => (Some(tunnel), None),
-        None => match (client_limit, server_limit) {
-            (client, Some(server)) if client.is_none_or(|client| server < client) => {
-                (client, Some(server))
-            }
-            (client, server) => (client.or(server), None),
-        },
-    };
-    let half_closed = stream.timeouts.tunnel(&timeouts).or(server_limit);
-    // `timeout client` is the shorter of the two, and no tunnel timeout.
-    let client_alone = stream.timeouts.tunnel(&timeouts).is_none()
-        && client_limit.is_some_and(|client| server_limit.is_none_or(|server| client < server));
-    let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
-    client_request.tunnel();
-    let proxies = (stream.session.frontend, stream.backend);
-    let lane = |from| {
-        Lane::new(shared.splicing.when(
-            &shared.proxies[proxies.0],
-            &shared.proxies[proxies.1],
-            from,
-            true,
-        ))
-    };
-    let (lane_up, lane_down) = (lane(Direction::Request), lane(Direction::Response));
-    if let Server::H1(_, parser, ..) = &mut server {
-        parser.set_tunnel();
-    }
-    let (sent, received) = (Cell::new(0), Cell::new(0));
-    let (upward, downward) = {
-        let multiplexed = match &server {
-            Server::H1(..) => None,
-            Server::H2(handle) => Some(&**handle),
-        };
-        let client = Some(Mux::of_client(&client_response));
-        (
-            stream
-                .forwarding(shared, Direction::Request, Mux::of_server(multiplexed))
-                .map(Forwarding::late),
-            stream.forwarding(shared, Direction::Response, client),
-        )
-    };
-    let contstats = stream.counts_running();
-    let switched = stream.status == 101;
-    let counted = Counted {
-        stream: &mut *stream,
-        sent: &sent,
-        received: &received,
-    };
-    let client_multiplexed = client_response.multiplexed();
-    let mut activity = Activity::new();
-    activity.server_limit = server_first;
-    let backend = &counted.stream.shared.proxies[counted.stream.backend];
-    activity.nolinger = backend.options.on.contains(Flags::NOLINGER);
-    activity.write_limit = half_closed;
-    activity.client_multiplexed = client_response.multiplexed();
-    if !client_response.multiplexed() {
-        activity.client_socket = counted.stream.session.probe.clone();
-        if matches!(server, Server::H1(..)) {
-            activity.server_socket = counted
-                .stream
-                .server_conn
-                .as_ref()
-                .and_then(|c| c.probe.clone());
-        }
-    }
-    // Only an HTTP/1 client has been seen to matter.
-    let gone = match &mut server {
-        Server::H1(reader, ..) if !client_response.multiplexed() => has_closed(reader).await,
-        _ => false,
-    };
-    // Both are pinned where they are made: a future which is moved into one
-    // which awaits it is held twice.
-    let ended = {
-        let both = std::pin::pin!(async {
-            match &mut server {
-                Server::H1(reader, parser, writer, socket, _) if gone => {
-                    let silent = server_gone(
-                        shared,
-                        (reader, parser),
-                        &mut client_request,
-                        &mut client_response,
-                        Splice {
-                            lane: lane_down,
-                            server: socket.as_ref(),
-                            proxies,
-                        },
-                        &activity,
-                        (&sent, &received),
-                        downward,
-                    )
-                    .await?;
-                    // Behind a `101` a client with nothing more is closed with the
-                    // response; a `CONNECT` waits for it.
-                    if silent && !switched {
-                        let splice = Splice {
-                            lane: lane_up,
-                            server: socket.as_ref(),
-                            proxies,
-                        };
-                        let server = To::H1(writer);
-                        up(
-                            shared,
-                            &mut client_request,
-                            server,
-                            splice,
-                            &activity,
-                            &sent,
-                            upward,
-                        )
-                        .await?;
-                    }
-                    Ok(())
+        let shared = stream.shared;
+        let timeouts = shared.proxies[stream.backend].timeouts;
+        stream.timeouts.tunnelled();
+        // The response's head has gone: its blocks' room is not kept for as long
+        // as the tunnel stands.
+        release(&mut stream.response, shared);
+        // Without a tunnel timeout each side keeps its own. The client's ends the
+        // tunnel; the server's, when it runs out first, only ends what the client
+        // is sent.
+        let (client_limit, server_limit) =
+            (stream.timeouts.client(), stream.timeouts.server(&timeouts));
+        let (limit, server_first) = match stream.timeouts.tunnel(&timeouts) {
+            Some(tunnel) => (Some(tunnel), None),
+            None => match (client_limit, server_limit) {
+                (client, Some(server)) if client.is_none_or(|client| server < client) => {
+                    (client, Some(server))
                 }
-                Server::H1(reader, parser, writer, socket, _) => tokio::try_join!(
-                    up(
-                        shared,
-                        &mut client_request,
-                        To::H1(writer),
-                        Splice {
-                            lane: lane_up,
-                            server: socket.as_ref(),
-                            proxies,
-                        },
-                        &activity,
-                        &sent,
-                        upward
-                    ),
-                    // A future which takes another by value holds it twice.
-                    async {
-                        let ended = down(
+                (client, server) => (client.or(server), None),
+            },
+        };
+        let half_closed = stream.timeouts.tunnel(&timeouts).or(server_limit);
+        // `timeout client` is the shorter of the two, and no tunnel timeout.
+        let client_alone = stream.timeouts.tunnel(&timeouts).is_none()
+            && client_limit.is_some_and(|client| server_limit.is_none_or(|server| client < server));
+        let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
+        client_request.tunnel();
+        let proxies = (stream.session.frontend, stream.backend);
+        let lane = |from| {
+            Lane::new(shared.splicing.when(
+                &shared.proxies[proxies.0],
+                &shared.proxies[proxies.1],
+                from,
+                true,
+            ))
+        };
+        let (lane_up, lane_down) = (lane(Direction::Request), lane(Direction::Response));
+        if let Server::H1(_, parser, ..) = &mut server {
+            parser.set_tunnel();
+        }
+        let (sent, received) = (Cell::new(0), Cell::new(0));
+        let (upward, downward) = {
+            let multiplexed = match &server {
+                Server::H1(..) => None,
+                Server::H2(handle) => Some(&**handle),
+            };
+            let client = Some(Mux::of_client(&client_response));
+            (
+                stream
+                    .forwarding(shared, Direction::Request, Mux::of_server(multiplexed))
+                    .map(Forwarding::late),
+                stream.forwarding(shared, Direction::Response, client),
+            )
+        };
+        let contstats = stream.counts_running();
+        let switched = stream.status == 101;
+        let counted = Counted {
+            stream: &mut *stream,
+            sent: &sent,
+            received: &received,
+        };
+        let client_multiplexed = client_response.multiplexed();
+        let mut activity = Activity::new();
+        activity.server_limit = server_first;
+        let backend = &counted.stream.shared.proxies[counted.stream.backend];
+        activity.nolinger = backend.options.on.contains(Flags::NOLINGER);
+        activity.write_limit = half_closed;
+        activity.client_multiplexed = client_response.multiplexed();
+        if !client_response.multiplexed() {
+            activity.client_socket = counted.stream.session.probe.clone();
+            if matches!(server, Server::H1(..)) {
+                activity.server_socket = counted
+                    .stream
+                    .server_conn
+                    .as_ref()
+                    .and_then(|c| c.probe.clone());
+            }
+        }
+        // Only an HTTP/1 client has been seen to matter.
+        let gone = match &mut server {
+            Server::H1(reader, ..) if !client_response.multiplexed() => has_closed(reader).await,
+            _ => false,
+        };
+        // Both are pinned where they are made: a future which is moved into one
+        // which awaits it is held twice.
+        let ended = {
+            let both = std::pin::pin!(async {
+                match &mut server {
+                    Server::H1(reader, parser, writer, socket, _) if gone => {
+                        let silent = server_gone(
                             shared,
                             (reader, parser),
+                            &mut client_request,
                             &mut client_response,
                             Splice {
                                 lane: lane_down,
@@ -859,121 +807,178 @@ pub(super) fn run(
                                 proxies,
                             },
                             &activity,
-                            &received,
+                            (&sent, &received),
                             downward,
                         )
-                        .await;
-                        closed(&activity, ended)
-                    },
-                )
-                .map(|_| ()),
-                Server::H2(stream) => tokio::try_join!(
-                    up(
-                        shared,
-                        &mut client_request,
-                        To::H2(stream),
-                        Splice {
-                            lane: lane_up,
-                            server: None,
-                            proxies,
-                        },
-                        &activity,
-                        &sent,
-                        upward
-                    ),
-                    async {
-                        let ended =
-                            down_stream(shared, stream, &mut client_response, &activity, &received)
-                                .await;
-                        closed(&activity, ended)
-                    },
-                )
-                .map(|_| ()),
-            }
-        });
-        let ended = std::pin::pin!(async {
-            tokio::select! {
-                biased;
-                ended = both => ended,
-                idle = async {
-                    loop {
-                        let idle = activity.expired(limit, half_closed, fin).await;
-                        if !client_alone
-                            || activity.stalled.get()
-                            || activity.client_closed.get()
-                            || activity.server_closed.get()
-                        {
-                            break idle;
+                        .await?;
+                        // Behind a `101` a client with nothing more is closed with the
+                        // response; a `CONNECT` waits for it.
+                        if silent && !switched {
+                            let splice = Splice {
+                                lane: lane_up,
+                                server: socket.as_ref(),
+                                proxies,
+                            };
+                            let server = To::H1(writer);
+                            up(
+                                shared,
+                                &mut client_request,
+                                server,
+                                splice,
+                                &activity,
+                                &sent,
+                                upward,
+                            )
+                            .await?;
                         }
-                        activity.cut_client();
+                        Ok(())
                     }
-                } => Err(idle),
-            }
-        });
-        counting(ended, contstats, || {
-            // `TUNNEL`: apart from what the transfer before has seen.
-            let events = TUNNEL
-                | u8::from(activity.client_closed.get())
-                | u8::from(activity.server_closed.get()) << 1;
-            let (due, next) = counted.stream.woken(events, true);
-            if due {
-                counted
-                    .stream
-                    .count_running((sent.get(), sent.get()), received.get());
-            }
-            Some(next)
-        })
-        .await
-    };
-    drop(counted);
-    let silenced = ended == Err(Broken::Silenced);
-    stream.ends.silenced = silenced && !activity.server_closed.get();
-    let ended = if silenced { Ok(()) } else { ended };
-    let stalled = ended == Err(Broken::Idle) && activity.stalled.get();
-    if stalled {
-        activity.step(Step::Stalled);
-    } else if ended == Err(Broken::Idle) && !activity.server_silent.get() {
-        activity.step(
-            if activity.client_silent.get() || activity.client_closed.get() {
-                Step::ServerSilent
-            } else if activity.server_closed.get() {
-                Step::ClientSilent
-            } else {
-                Step::Silent
-            },
-        );
-    }
-    if !client_multiplexed || matches!(server, Server::H2(..)) {
-        stream.ends.steps = activity.steps.get();
-    }
-    stream.ends.tunnelled = true;
-    stream.ends.tunnel = ended.is_ok().then(|| activity.server_first.get());
-    // A tunnel given up for its silence is closed towards the server, not reset.
-    if ended == Err(Broken::Idle)
-        && let Server::H1(_, _, writer, ..) = &mut server
-    {
-        let _ = writer.shutdown().await;
-    }
-    // C: process_stream counts the error of the server's side apart from the abort.
-    if ended == Err(Broken::Server) && matches!(server, Server::H1(..)) {
-        stream.both(|c| c.failed_responses += 1);
-    }
-    match ended {
-        // The client ran out first, whatever ended the rest.
-        _ if activity.client_silent.get() => stream.end(b"cD"),
-        _ if stalled => stream.end(b"sD"),
-        Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
-        Ok(()) | Err(Broken::Silenced) => {}
-        Err(Broken::Client) => stream.end(b"CD"),
-        Err(Broken::Server) => stream.end(b"SD"),
-        // The side still open is the one that was waited for.
-        Err(Broken::Idle) if activity.client_closed.get() => stream.end(b"sD"),
-        Err(Broken::Idle) => stream.end(b"cD"),
-    }
-    if let Server::H1(reader, _, writer, _, (counted, lease)) = server {
-        let transport = reader.into_inner().unsplit(writer);
-        stream.parting = Some(Parting::new(counted, transport, lease));
-    }
-    Outcome::Close
+                    Server::H1(reader, parser, writer, socket, _) => tokio::try_join!(
+                        up(
+                            shared,
+                            &mut client_request,
+                            To::H1(writer),
+                            Splice {
+                                lane: lane_up,
+                                server: socket.as_ref(),
+                                proxies,
+                            },
+                            &activity,
+                            &sent,
+                            upward
+                        ),
+                        // A future which takes another by value holds it twice.
+                        async {
+                            let ended = down(
+                                shared,
+                                (reader, parser),
+                                &mut client_response,
+                                Splice {
+                                    lane: lane_down,
+                                    server: socket.as_ref(),
+                                    proxies,
+                                },
+                                &activity,
+                                &received,
+                                downward,
+                            )
+                            .await;
+                            closed(&activity, ended)
+                        },
+                    )
+                    .map(|_| ()),
+                    Server::H2(stream) => tokio::try_join!(
+                        up(
+                            shared,
+                            &mut client_request,
+                            To::H2(stream),
+                            Splice {
+                                lane: lane_up,
+                                server: None,
+                                proxies,
+                            },
+                            &activity,
+                            &sent,
+                            upward
+                        ),
+                        async {
+                            let ended = down_stream(
+                                shared,
+                                stream,
+                                &mut client_response,
+                                &activity,
+                                &received,
+                            )
+                            .await;
+                            closed(&activity, ended)
+                        },
+                    )
+                    .map(|_| ()),
+                }
+            });
+            let ended = std::pin::pin!(async {
+                tokio::select! {
+                    biased;
+                    ended = both => ended,
+                    idle = async {
+                        loop {
+                            let idle = activity.expired(limit, half_closed, fin).await;
+                            if !client_alone
+                                || activity.stalled.get()
+                                || activity.client_closed.get()
+                                || activity.server_closed.get()
+                            {
+                                break idle;
+                            }
+                            activity.cut_client();
+                        }
+                    } => Err(idle),
+                }
+            });
+            counting(ended, contstats, || {
+                // `TUNNEL`: apart from what the transfer before has seen.
+                let events = TUNNEL
+                    | u8::from(activity.client_closed.get())
+                    | u8::from(activity.server_closed.get()) << 1;
+                let (due, next) = counted.stream.woken(events, true);
+                if due {
+                    counted
+                        .stream
+                        .count_running((sent.get(), sent.get()), received.get());
+                }
+                Some(next)
+            })
+            .await
+        };
+        drop(counted);
+        let silenced = ended == Err(Broken::Silenced);
+        stream.ends.silenced = silenced && !activity.server_closed.get();
+        let ended = if silenced { Ok(()) } else { ended };
+        let stalled = ended == Err(Broken::Idle) && activity.stalled.get();
+        if stalled {
+            activity.step(Step::Stalled);
+        } else if ended == Err(Broken::Idle) && !activity.server_silent.get() {
+            activity.step(
+                if activity.client_silent.get() || activity.client_closed.get() {
+                    Step::ServerSilent
+                } else if activity.server_closed.get() {
+                    Step::ClientSilent
+                } else {
+                    Step::Silent
+                },
+            );
+        }
+        if !client_multiplexed || matches!(server, Server::H2(..)) {
+            stream.ends.steps = activity.steps.get();
+        }
+        stream.ends.tunnelled = true;
+        stream.ends.tunnel = ended.is_ok().then(|| activity.server_first.get());
+        // A tunnel given up for its silence is closed towards the server, not reset.
+        if ended == Err(Broken::Idle)
+            && let Server::H1(_, _, writer, ..) = &mut server
+        {
+            let _ = writer.shutdown().await;
+        }
+        // C: process_stream counts the error of the server's side apart from the abort.
+        if ended == Err(Broken::Server) && matches!(server, Server::H1(..)) {
+            stream.both(|c| c.failed_responses += 1);
+        }
+        match ended {
+            // The client ran out first, whatever ended the rest.
+            _ if activity.client_silent.get() => stream.end(b"cD"),
+            _ if stalled => stream.end(b"sD"),
+            Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
+            Ok(()) | Err(Broken::Silenced) => {}
+            Err(Broken::Client) => stream.end(b"CD"),
+            Err(Broken::Server) => stream.end(b"SD"),
+            // The side still open is the one that was waited for.
+            Err(Broken::Idle) if activity.client_closed.get() => stream.end(b"sD"),
+            Err(Broken::Idle) => stream.end(b"cD"),
+        }
+        if let Server::H1(reader, _, writer, _, (counted, lease)) = server {
+            let transport = reader.into_inner().unsplit(writer);
+            stream.parting = Some(Parting::new(counted, transport, lease));
+        }
+        Outcome::Close
     }
 }

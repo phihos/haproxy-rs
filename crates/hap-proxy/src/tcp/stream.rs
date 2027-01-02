@@ -642,7 +642,11 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
 }
 
 /// Picks a server and connects to it, while the client is watched.
-async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Box<Held>>) -> Next {
+async fn connect(
+    stream: &mut Stream<'_>,
+    shared: &Arc<Shared>,
+    held: &mut Option<Box<Held>>,
+) -> Next {
     let Some(mut server) = server_for(stream).await else {
         return Next::End;
     };
@@ -858,7 +862,11 @@ fn traced(stream: &Stream<'_>, back: bool) -> pt::Conn {
 }
 
 /// The stream from the accepted connection to its end.
-async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<Box<Held>>) -> Next {
+async fn serve(
+    stream: &mut Stream<'_>,
+    shared: &Arc<Shared>,
+    held: &mut Option<Box<Held>>,
+) -> Next {
     let frontend = &shared.proxies[stream.session.frontend];
     if !filtering::start(stream).await {
         return Next::End;
@@ -869,7 +877,13 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     }
     // Boxed, as what follows of the rules and services: a tunnel waits for
     // hours in this future, which each of them would make larger.
-    match Box::pin(inspect_request(stream, content_lists(frontend, None), frontend)).await {
+    match Box::pin(inspect_request(
+        stream,
+        content_lists(frontend, None),
+        frontend,
+    ))
+    .await
+    {
         Next::Go => {}
         next => return next,
     }
