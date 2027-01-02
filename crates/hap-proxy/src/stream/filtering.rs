@@ -5,6 +5,9 @@ use crate::runtime::timer::sleep_until;
 use crate::stream::rarely::rarely;
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
+use hap_stick::Event;
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::Instant;
 
@@ -428,4 +431,33 @@ pub(super) async fn end_waiting(stream: &mut Stream<'_>, from: Direction) {
         }
     }
     filters.release();
+}
+
+/// Ends a stream whose response is all with the client but, its end lost in the filters
+/// (`Body::unending`), is never over for C's analyser: at `timeout client`, or at once with `SD`
+/// where the server's close has come with the end. A client which closes its side meanwhile changes
+/// nothing. C: http_ana.c: http_response_forward_body
+pub(super) async fn end_unseen(
+    stream: &RefCell<&mut Stream<'_>>,
+    client_unheard: &Cell<bool>,
+    server_shut: bool,
+    client_timeout: Option<Duration>,
+) {
+    client_unheard.set(true);
+    if !server_shut {
+        match client_timeout {
+            Some(limit) => sleep_until(Instant::now() + limit).await,
+            None => std::future::pending().await,
+        }
+    }
+    let mut stream = stream.borrow_mut();
+    if server_shut {
+        stream.count_tracked(Event::HttpFail);
+        stream.end(b"SD");
+    } else {
+        stream.end(b"cD");
+    }
+    if let Some(filters) = &stream.filters {
+        filters.completed(Direction::Response, stream.assigned);
+    }
 }

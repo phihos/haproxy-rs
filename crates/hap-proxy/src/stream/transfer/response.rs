@@ -18,6 +18,7 @@ use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
 use crate::stream::count::Mux;
 use crate::stream::debug;
+use crate::stream::filtering;
 use crate::stream::phases::{self, Intercept, ResponseRules};
 use crate::stream::rarely::{Rare, rarely};
 use crate::stream::turns;
@@ -1520,6 +1521,17 @@ pub(super) fn receive_response<'r>(
                     }
                     if torn {
                         return Err(ResponseError::Unwritable);
+                    }
+                    if data_filters.is_some_and(|f| f.unending(Direction::Response)) {
+                        drop(guard);
+                        let shut = closed
+                            || matches!(
+                                look_again(source, None).await,
+                                Err(ReadError::Closed | ReadError::Failed)
+                            );
+                        let unheard = &progress.client_unheard;
+                        rarely(filtering::end_unseen(cell, unheard, shut, client_timeout)).await;
+                        return Ok(());
                     }
                     // Behind a made-up `1xx` only the server's close ends the
                     // response.

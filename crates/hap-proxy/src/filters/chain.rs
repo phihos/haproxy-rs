@@ -1089,12 +1089,14 @@ impl Chain {
         }
         body.ended = ends;
         let moved = failed.is_none() && (upto > before || again);
-        // The request's alone.
-        body.unending &= direction == Direction::Request;
-        if !body.unending {
+        // An end which is lost holds back a request's. A response's has gone to the client with the
+        // trailers, which an HTTP/2 one is told by this; that the filters never learn of it ends the
+        // stream late ([`Chain::unending`]).
+        let lost = body.unending && direction == Direction::Request;
+        if !lost {
             body.lost = 0;
         }
-        let complete = ends && !held_end && body.len() == 0 && failed.is_none() && !body.unending;
+        let complete = ends && !held_end && body.len() == 0 && failed.is_none() && !lost;
         let already = {
             let mut state = self.state.borrow_mut();
             let flow = &mut state.flows[side];
