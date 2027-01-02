@@ -187,8 +187,9 @@ fn path_of(name: &[u8]) -> &[u8] {
     }
 }
 
-/// Gives every file without a chosen id the next one that is free
-/// (`pattern_finalize_config`).
+/// What is done when every file has been read (`pattern_finalize_config`):
+/// gives every file without a chosen id the next one that is free, and the long
+/// lists of expressions what their searches need.
 pub fn number_files(files: &[Arc<File>]) {
     let taken: HashSet<i32> = files
         .iter()
@@ -202,6 +203,9 @@ pub fn number_files(files: &[Arc<File>]) {
         }
         file.set_id(next);
         next += 1;
+    }
+    for file in files {
+        file.loaded();
     }
 }
 

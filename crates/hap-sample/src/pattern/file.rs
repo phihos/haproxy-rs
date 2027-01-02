@@ -293,6 +293,9 @@ impl Contents {
         let place = self.place(generation);
         for (index, parsed) in self.indexes.iter().zip(parsed) {
             index.reindex(place, |tables| tables.insert(id, parsed));
+            if place.is_none() {
+                index.screen(false);
+            }
         }
         let line = Line {
             key,
@@ -319,6 +322,9 @@ impl Contents {
         let place = self.place(generation);
         for index in &self.indexes {
             index.reindex(place, |tables| tables.remove(id));
+            if place.is_none() {
+                index.screen(false);
+            }
         }
         self.count(u64::MAX);
         self.freed += 1;
@@ -388,6 +394,14 @@ impl File {
             two_columns,
             id: AtomicI32::new(-1),
             contents: Mutex::new(contents),
+        }
+    }
+
+    /// The configuration has been read: the lists get their screens, also
+    /// for what came after those they had.
+    pub(super) fn loaded(&self) {
+        for index in &self.lock().indexes {
+            index.screen(true);
         }
     }
 

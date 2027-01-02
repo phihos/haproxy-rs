@@ -1,4 +1,4 @@
-use super::store::parse_file;
+use super::store::{number_files, parse_file};
 use super::*;
 
 const PARSER: Parser<'static> = Parser {
@@ -551,4 +551,37 @@ fn a_long_list_of_expressions() {
         }
         assert!(there.len() > 16, "{}", there.len());
     }
+}
+
+/// A search never builds the screen of a list: it is there once the list is
+/// loaded, follows it as it changes, and comes with a committed version.
+#[test]
+fn a_list_gets_its_screen_from_who_changes_it() {
+    let (file, regs) = index(Match::Reg, false, &[]);
+    let add = |n: u32| {
+        let pattern = format!("ab{n}cd");
+        file.add(pattern.as_bytes(), None, PARSER).expect("pattern");
+    };
+    (0..7).for_each(add);
+    assert_eq!(regs.screened(), (false, 0));
+    add(7);
+    assert_eq!(regs.screened(), (true, 0));
+    (8..40).for_each(add);
+    assert_eq!(regs.screened(), (true, 32));
+    add(40);
+    assert_eq!(regs.screened(), (true, 0));
+    add(41);
+    number_files(std::slice::from_ref(&file));
+    assert_eq!(regs.screened(), (true, 0));
+    let next = file.prepare();
+    for n in 0..20 {
+        let pattern = format!("ef{n}gh");
+        file.add_to(next, pattern.as_bytes(), None, PARSER)
+            .expect("pattern");
+    }
+    drop(file.commit(next).expect("committed"));
+    assert_eq!(regs.screened(), (true, 0));
+    assert!(found(&regs, "ef19gh").is_some() && found(&regs, "ab1cd").is_none());
+    drop(file.clear(file.versions().0));
+    assert_eq!(regs.screened(), (false, 0));
 }

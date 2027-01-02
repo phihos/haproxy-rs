@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::OnceLock;
 
 use hap_core::ip;
 use hap_http::method::Method;
@@ -23,9 +22,9 @@ pub(super) struct Tables {
     pub(super) entries: Ordered<Slot>,
     /// The patterns matched one by one, in order.
     pub(super) listed: Ordered<Listed>,
-    /// What leaves out expressions of a long list, once it was searched, and
-    /// how often the list has changed since.
-    screen: OnceLock<Box<Screen>>,
+    /// What leaves out expressions of a long list, built by who loads or
+    /// changes it, and how often the list has changed since.
+    screen: Option<Box<Screen>>,
     changes: usize,
     /// Whole strings and prefixes, the ids of each in order.
     keys: HashMap<Text, Ids>,
@@ -128,14 +127,37 @@ impl Tables {
 
     /// The list got the entry `added`, or lost one.
     fn changed(&mut self, added: Option<u64>) {
-        let Some(screen) = self.screen.get() else {
+        let Some(screen) = &self.screen else {
             return;
         };
         self.changes += 1;
-        if !screen.serves(self.changes, added) {
-            self.screen = OnceLock::new();
-            self.changes = 0;
+        // One which would not find the new entry must not stay.
+        if !added.is_none_or(|id| screen.finds_added(id)) {
+            self.screen = None;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn screened(&self) -> (bool, usize) {
+        (self.screen.is_some(), self.changes)
+    }
+
+    /// A screen for the list as it is, if it has none or `any` change, or one
+    /// change too many, has come since it was built.
+    pub(super) fn new_screen(&self, any: bool) -> Option<Box<Screen>> {
+        let wanted = match &self.screen {
+            _ if self.listed.len() < screen::FEWEST => false,
+            None => true,
+            Some(screen) => self.changes > 0 && (any || !screen.serves(self.changes)),
+        };
+        wanted.then(|| Box::new(Screen::new(&self.listed)))
+    }
+
+    /// Puts `screen`, which was built for the list as it is, in the place of
+    /// the one there was, and hands that over.
+    pub(super) fn set_screen(&mut self, screen: Box<Screen>) -> Option<Box<Screen>> {
+        self.changes = 0;
+        self.screen.replace(screen)
     }
 
     /// The first result of `found` for the expressions which may match `text`,
@@ -145,13 +167,9 @@ impl Tables {
         text: &[u8],
         mut found: impl FnMut(u64, &Listed) -> Option<T>,
     ) -> Option<T> {
-        if self.listed.len() >= screen::FEWEST {
-            let screen = self
-                .screen
-                .get_or_init(|| Box::new(Screen::new(&self.listed)));
-            if let Some(mut candidates) = screen.candidates(&self.listed, text) {
-                return candidates.find_map(|(id, pattern)| found(id, pattern));
-            }
+        let screen = self.screen.as_ref();
+        if let Some(mut candidates) = screen.and_then(|s| s.candidates(&self.listed, text)) {
+            return candidates.find_map(|(id, pattern)| found(id, pattern));
         }
         self.listed
             .iter()

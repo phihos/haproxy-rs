@@ -55,14 +55,43 @@ impl Index {
         domain: u64,
     ) -> Index {
         let listed = others.values().chain([&current]).map(|t| t.listed.len());
-        Index {
+        let index = Index {
             state,
             domain,
             listed: AtomicUsize::new(listed.sum()),
             kind,
             current: RwLock::new(current),
             others: Mutex::new(others),
+        };
+        index.screen(false);
+        index
+    }
+
+    /// Whether the patterns are expressions, which a screen serves.
+    fn is_expressions(&self) -> bool {
+        matches!(self.kind.method, Match::Reg | Match::Regm)
+    }
+
+    /// Builds the screen of the tables in use where they want one (`any`: also
+    /// for a change or two). They are searched as they were in the meantime:
+    /// a search waits only for the new screen to be put in place. Only the
+    /// file, which no one else changes then, may ask.
+    pub(super) fn screen(&self, any: bool) {
+        if !self.is_expressions() {
+            return;
         }
+        let screen = self.read().new_screen(any);
+        if let Some(screen) = screen {
+            let old = self.write().set_screen(screen);
+            drop(old);
+        }
+    }
+
+    /// Whether the tables in use have a screen, and how many changes it is
+    /// behind.
+    #[cfg(test)]
+    pub(super) fn screened(&self) -> (bool, usize) {
+        self.read().screened()
     }
 
     /// The patterns, in the order they were declared.
@@ -129,7 +158,13 @@ impl Index {
     /// cache must not give out in the meantime.
     pub(super) fn swap(&self, previous: Option<u32>, next: u32, forget: bool) {
         let mut others = self.others();
-        let tables = others.remove(&next).unwrap_or_default();
+        let mut tables = others.remove(&next).unwrap_or_default();
+        // Before any search sees them.
+        if self.is_expressions()
+            && let Some(screen) = tables.new_screen(true)
+        {
+            tables.set_screen(screen);
+        }
         let mut current = self.write();
         let old = std::mem::replace(&mut *current, tables);
         if forget {

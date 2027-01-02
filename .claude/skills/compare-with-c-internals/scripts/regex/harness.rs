@@ -12,11 +12,8 @@ fn main() {
         let mut w = line.split(' ');
         let pattern = hex(w.next().unwrap());
         let flags = w.next().unwrap();
-        let re = if flags.contains('n') {
-            Regex::without_captures(&pattern, flags.contains('i'))
-        } else {
-            Regex::new(&pattern, flags.contains('i'))
-        };
+        // As an expression of a list, which keeps its literals.
+        let re = Regex::in_list(&pattern, flags.contains('i'), !flags.contains('n'));
         if flags.contains('a') {
             let r = re.unwrap();
             let mut out = Vec::new();

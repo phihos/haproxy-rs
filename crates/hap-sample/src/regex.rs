@@ -197,9 +197,9 @@ pub struct Regex {
     linear: OnceLock<Option<Box<Linear>>>,
     /// The searches made while there was none.
     searches: Searches,
-    /// The literals of which a match needs one, once a long list asked for
-    /// them: each behind its length.
-    literals: OnceLock<Box<[u8]>>,
+    /// The literals of which a match needs one, each behind its length; none
+    /// but for an expression of a list.
+    literals: Box<[u8]>,
     /// The linear program for searches inside a text, if the pattern has a
     /// `^`: few expressions ever search there.
     inside: OnceLock<Option<Box<Linear>>>,
@@ -232,16 +232,28 @@ impl Drop for Searches {
 impl Regex {
     /// Compiles `source`. The error is a complete message.
     pub fn new(source: &[u8], ignore_case: bool) -> Result<Regex, Vec<u8>> {
-        Regex::compile(source, ignore_case, true)
+        Regex::compile(source, ignore_case, true, false)
     }
 
     /// As [`Regex::new`] where C asks for no captures (`PCRE2_NO_AUTO_CAPTURE`),
     /// with which plain parentheses cannot be referred to.
     pub fn without_captures(source: &[u8], ignore_case: bool) -> Result<Regex, Vec<u8>> {
-        Regex::compile(source, ignore_case, false)
+        Regex::compile(source, ignore_case, false, false)
     }
 
-    fn compile(source: &[u8], ignore_case: bool, captures: bool) -> Result<Regex, Vec<u8>> {
+    /// An expression of a list of patterns, without captures unless
+    /// `captures`, which keeps what lets a long list leave it out
+    /// ([`Regex::required_literals`]).
+    pub fn in_list(source: &[u8], ignore_case: bool, captures: bool) -> Result<Regex, Vec<u8>> {
+        Regex::compile(source, ignore_case, captures, true)
+    }
+
+    fn compile(
+        source: &[u8],
+        ignore_case: bool,
+        captures: bool,
+        listed: bool,
+    ) -> Result<Regex, Vec<u8>> {
         let source = c_string(source);
         let invalid = |e: Error| {
             msg!(
@@ -252,6 +264,11 @@ impl Regex {
             )
         };
         let parsed = pcre2_compile(source, ignore_case, captures).map_err(invalid)?;
+        let literals = if listed {
+            packed(literals::required(source, &parsed))
+        } else {
+            Box::default()
+        };
         let program = backtrack::compile(source, &parsed);
         let no_linear = program
             .as_ref()
@@ -288,7 +305,7 @@ impl Regex {
             circumflex,
             linear: built,
             searches: Searches::default(),
-            literals: OnceLock::new(),
+            literals,
             inside: OnceLock::new(),
         })
     }
@@ -329,29 +346,10 @@ impl Regex {
     }
 
     /// Literals in lower case of which one is in every text the pattern
-    /// matches, letters in either case; none if there is no such list.
+    /// matches, letters in either case; none if there is no such list, or the
+    /// expression is not one of a list ([`Regex::in_list`]).
     pub fn required_literals(&self) -> impl Iterator<Item = &[u8]> {
-        let kept = self.literals.get_or_init(|| {
-            // The check of what was refused when it was compiled is not asked
-            // again: reading the pattern is enough.
-            let mut options = 0;
-            if self.ignore_case {
-                options |= parse::CASELESS;
-            }
-            if !self.captures {
-                options |= parse::NO_AUTO_CAPTURE;
-            }
-            let set = parse::parse(&self.source, options)
-                .ok()
-                .and_then(|parsed| literals::required(&self.source, &parsed));
-            let mut kept = Vec::new();
-            for literal in set.unwrap_or_default() {
-                kept.push(literal.len() as u8);
-                kept.extend(literal);
-            }
-            kept.into_boxed_slice()
-        });
-        let mut rest = &kept[..];
+        let mut rest = &self.literals[..];
         std::iter::from_fn(move || {
             let (&length, after) = rest.split_first()?;
             let (literal, after) = after.split_at_checked(usize::from(length))?;
@@ -428,6 +426,16 @@ impl Regex {
             None => program.find(text, not_bol),
         }
     }
+}
+
+/// Each literal behind its length.
+fn packed(set: Option<Vec<Vec<u8>>>) -> Box<[u8]> {
+    let mut packed = Vec::new();
+    for literal in set.unwrap_or_default() {
+        packed.push(literal.len() as u8);
+        packed.extend(literal);
+    }
+    packed.into_boxed_slice()
 }
 
 /// `exp_replace()`: expands `\0`-`\9`, `\xNN` and other escapes of

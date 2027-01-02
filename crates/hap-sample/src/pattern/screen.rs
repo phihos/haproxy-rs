@@ -3,9 +3,9 @@
 //! matched one by one in the order of the list, so the first which matches is
 //! the one it was.
 //!
-//! The pass is built by the first search of a list and stays until the list
-//! has changed too much. Entries added since are always tried, those removed
-//! are skipped.
+//! The pass is built when a list becomes live, and again by who changes it
+//! too much: never by a search. Entries added since are always tried, those
+//! removed are skipped.
 
 use super::ordered::Ordered;
 use super::parse::Listed;
@@ -48,10 +48,14 @@ impl Screen {
         }
     }
 
-    /// Whether it still serves after `changes` to the list, one of which gave
-    /// the list the entry `id`.
-    pub(super) fn serves(&self, changes: usize, added: Option<u64>) -> bool {
-        changes <= CHANGES.max(self.covered / 8) && added.is_none_or(|id| id > self.last)
+    /// Whether it still serves after `changes` to the list.
+    pub(super) fn serves(&self, changes: usize) -> bool {
+        changes <= CHANGES.max(self.covered / 8)
+    }
+
+    /// Whether a search with it tries the entry `id`, added since.
+    pub(super) fn finds_added(&self, id: u64) -> bool {
+        id > self.last
     }
 
     /// The expressions of `listed` which may match `text`, in order.

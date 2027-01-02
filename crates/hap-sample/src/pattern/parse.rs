@@ -225,11 +225,8 @@ impl IndexKind {
                 list(Listed::Text(bytes.into()))
             }
             Match::Reg | Match::Regm => {
-                let regex = if self.method == Match::Reg {
-                    Regex::without_captures(key, self.flags.ignore_case)?
-                } else {
-                    Regex::new(key, self.flags.ignore_case)?
-                };
+                let captures = self.method == Match::Regm;
+                let regex = Regex::in_list(key, self.flags.ignore_case, captures)?;
                 list(Listed::Regex(Box::new(regex)))
             }
             Match::Meth => list(Listed::Meth(Meth::new(key))),
