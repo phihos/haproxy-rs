@@ -5,6 +5,9 @@
                [--conns 1,100] [--rate 8000] [--cpus 0/1/2] [--strace]
     tunnels.py LABEL=BINARY... --idle 2000        kB of VmRSS a connection: idle, and after a burst each way
                                                   (DHAT=FILE: under dhat, one row and binary; dhat_live.py FILE N)
+                                                  Rows only asked for by name: h2s (a WebSocket of HTTP/1 to a
+                                                  server of HTTP/2, which the reference in front of the echo plays; to
+                                                  one of HTTP/3 the reference has none), flt (`mode tcp` with a filter), splice, sendproxy.
     tunnels.py LABEL=BINARY... --leave 15         clients and servers which leave at any time: descriptors and VmRSS
 
 The binaries take turns row by row, so that the load of the machine hits them alike: give a copy of one build as twin
@@ -398,10 +401,15 @@ def free_port():
     return port
 
 
+# Rows of --idle which run only where asked for: the kind of the load.
+FEW = {"h2s": "ws1", "flt": "raw", "splice": "raw", "sendproxy": "raw"}
+
+
 class Setup:
     def __init__(self, cpus):
         self.cpus = cpus.split("/")
         self.work = tempfile.mkdtemp(prefix="tunnels-")
+        self.fronts = []
         self.server, self.server_tls = free_port(), free_port()
         self.child = subprocess.Popen(["taskset", "-c", self.cpus[1], sys.executable, "-B", os.path.abspath(__file__),
                                        "--serve", str(self.server), str(self.server_tls)])
@@ -413,8 +421,9 @@ class Setup:
         s, st = "127.0.0.1:%d" % self.server, "127.0.0.1:%d ssl verify none" % self.server_tls
         tcp = ["plain", "tls", "tlss"]
         # valgrind cannot write its file otherwise.
-        text = ("global\n%s maxconn 9000\n nbthread %d\n log stdout format raw local0\n" % (
-                    " chroot /\n" if os.environ.get("DHAT") else "", threads)
+        # Splicing asks for descriptors of pipes too.
+        text = ("global\n%s maxconn %d\n nbthread %d\n log stdout format raw local0\n" % (
+                    " chroot /\n" if os.environ.get("DHAT") else "", 4000 if row == "splice" else 9000, threads)
                 + "defaults\n mode tcp\n timeout client 120s\n timeout server 120s\n timeout connect 5s\n"
                 + " timeout tunnel 120s\n")
         binds = {"plain": "", "tls": " ssl crt %s" % CERT, "tlss": "", "ws1": "", "ws2": " proto h2"}
@@ -425,6 +434,18 @@ class Setup:
                 text += " mode http\n"
             if row == "new" and name == "plain":
                 text += " log global\n option tcplog\n"
+        for name in [row] if row in FEW else []:
+            ports[name] = free_port()
+            if name == "h2s":
+                far = free_port()
+                self.front(far)
+                text += "listen lh2s\n mode http\n bind 127.0.0.1:%d\n server s 127.0.0.1:%d proto h2\n" % (
+                    ports[name], far)
+            else:
+                text += "listen l%s\n bind 127.0.0.1:%d\n %s\n server s %s%s\n" % (
+                    name, ports[name], {"flt": "filter trace quiet", "splice": "option splice-auto",
+                                        "sendproxy": "timeout queue 5s"}[name], s,
+                    " send-proxy" if name == "sendproxy" else "")
         text += ("frontend fsni\n bind 127.0.0.1:%d\n tcp-request inspect-delay 5s\n" % ports["sni"]
                  + " tcp-request content accept if { req.ssl_hello_type 1 }\n"
                  + " use_backend bsni if { req.ssl_sni -i one.example.com }\n"
@@ -432,6 +453,17 @@ class Setup:
         path = os.path.join(self.work, "p.cfg")
         open(path, "w").write(text)
         return ports, path
+
+    def front(self, port):
+        """The reference as a server of HTTP/2 which passes WebSockets on to the echoing server."""
+        path = os.path.join(self.work, "front.cfg")
+        open(path, "w").write("global\n maxconn 9000\ndefaults\n mode http\n timeout client 120s\n timeout server 120s\n"
+                              " timeout connect 5s\n timeout tunnel 120s\nfrontend f\n bind 127.0.0.1:%d proto h2\n default_backend b\n"
+                              "backend b\n server s 127.0.0.1:%d\n" % (port, self.server))
+        self.fronts.append(subprocess.Popen(["taskset", "-c", self.cpus[2], os.environ.get("UPSTREAM", "/home/user/upstream/ref")
+                                             + "/haproxy", "-db", "-f", path], stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL))
+        time.sleep(0.5)
 
     def start(self, binary, row, threads):
         ports, path = self.config(row, threads)
@@ -441,12 +473,19 @@ class Setup:
         if os.environ.get("DHAT"):
             prefix += ["valgrind", "--tool=dhat", "--num-callers=20", "--dhat-out-file=" + os.environ["DHAT"]]
         p = subprocess.Popen(prefix + [binary, "-db", "-f", path], stdout=subprocess.DEVNULL, stderr=err)
-        listens(ports["ws2"])
+        try:
+            listens(ports["ws2"])
+        except SystemExit:
+            p.kill()
+            sys.exit("%s did not start: %s" % (binary, open(os.path.join(self.work, "err")).read()[-1500:]))
         if p.poll() is not None:
             sys.exit("%s did not start: %s" % (binary, open(os.path.join(self.work, "err")).read()))
         return p, ports
 
     def end(self):
+        for child in self.fronts:
+            child.kill()
+            child.wait()
         self.child.kill()
         self.child.wait()
         for f in os.listdir(self.work):
@@ -579,7 +618,7 @@ def idle(setup, bins, args):
     n = args.idle
     print("kB a connection with %d of them, one thread: idle | after 64 kB up | after 64 kB down each" % n)
     kinds = [("tcp", "raw", "plain"), ("tls", "tls", "tls"), ("ws1", "ws1", "ws1"), ("ws2", "ws2", "ws2")]
-    for name, kind, port in kinds:
+    for name, kind, port in kinds + [(name, kind, name) for name, kind in FEW.items()]:
         if name not in args.rows.split(","):
             continue
         cells = []
