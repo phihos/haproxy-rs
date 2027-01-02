@@ -1,0 +1,15 @@
+title = "HTTP/2 frames where zero copy is off, and the end of the statistics page"
+status = "ready"
+priority = 13
+depends_on = ["h2-frame-settings", "engine-steps"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h1/reader.rs", "crates/hap-proxy/src/stream/service.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_nego_ff(), SE_FL_MAY_FASTFWD_CONS", "src/mux_h1.c", "src/stream.c: 2528, 2713"]
+vtc = []
+details = """
+Left by h2-frame-settings, 2 January; only sizes of DATA frames, never their bytes.
+1. `tune.h2.zero-copy-fwd-send off`, `tune.disable-zero-copy-forwarding`, `tune.h1.zero-copy-fwd-recv off`, `tune.disable-fast-forward`: after a part was sent C receives into the free room of its buffer of 16 kB and sends full frames (16328, without fast forward 15304); ours tops up the reader's buffer and counts what it still holds, which leaves small pieces. Of 48 sizes 10 to 13 differ for each setting, 6 by default. Setting `forwarded` false for them made it worse (16 to 23).
+   Small pieces also cost: CPU of a 1 MB download with each setting beside C first. Without a gap this point is of little use.
+2. Statistics page and CSV where the client's window does not take the first 13532 bytes at once (0, 10, 1000, 13000): C sends `13547E`, ours `13532 15E`. `deliver` in stream/service.rs would hold the send while the client takes nothing; Lua services which wait must not stand still for it.
+3. Does ours use zero copy with HTTP/2 servers where C does not? Cache hits with filters and on many connections were not compared.
+"""
