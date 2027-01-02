@@ -765,7 +765,8 @@ pub(super) async fn frame_room(
     // C: a buffer with little room left is not filled up.
     let free = bufsize.saturating_sub(conn.pending());
     let mut room = conn.tail_room();
-    if free < size && free < bufsize / 4 || room <= header {
+    // [`turn`] has seen to it that the last buffer has room where there is no other.
+    if !conn.buffers_taken() && (free < size && free < bufsize / 4 || room <= header) {
         conn.new_buffer();
         room = bufsize;
     }
@@ -1211,11 +1212,15 @@ impl Response for H2Response<'_> {
         };
         let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
         let header = hap_http::h2::FRAME_HEADER_SIZE;
-        let take = usize::try_from(left)
+        let mut take = usize::try_from(left)
             .unwrap_or(usize::MAX)
             .min(conn.peer_frame_size as usize)
             .min(conn.config.bufsize - header)
             .min(window.max(0) as usize);
+        // Where it gets no further buffer the frame is cut.
+        if conn.buffers_taken() {
+            take = take.min(conn.data_room().saturating_sub(header));
+        }
         // C writes each frame as it is made, so none is cut for what still waits: it begins a
         // buffer of its own, and leaves with the one before.
         if conn.pending() != 0 && (header + 1..take + header).contains(&conn.tail_room()) {

@@ -451,6 +451,8 @@ pub struct Conn {
     pub expires: Option<Instant>,
     /// Bytes handed to the writer and not written yet.
     pub writing: usize,
+    /// The client took nothing when last asked, and not all that waited then has gone.
+    pub blocked: bool,
     /// What the last of C's output buffers holds (`br_tail(h2c->mbuf)`), where anything waits.
     tail: usize,
     /// Request data held for the streams.
@@ -541,6 +543,7 @@ impl Conn {
             glitches: Arc::default(),
             out: Vec::new(),
             writing: 0,
+            blocked: false,
             tail: 0,
             held: 0,
             held_up: false,
@@ -661,10 +664,7 @@ impl Conn {
         let mut context = Context::from_waker(Waker::noop());
         match Pin::new(&mut *writer).poll_write(&mut context, &self.out) {
             Poll::Ready(Ok(0) | Err(_)) => self.send_failed(),
-            Poll::Ready(Ok(written)) => {
-                self.out.drain(..written);
-                self.wake_sender();
-            }
+            Poll::Ready(Ok(written)) => self.wrote_now(written),
             Poll::Pending => {}
         }
         // What is left, or what has gone wrong, is the task's.
@@ -673,12 +673,23 @@ impl Conn {
         }
     }
 
+    /// The first `written` bytes of the output have gone out at once.
+    pub(super) fn wrote_now(&mut self, written: usize) {
+        self.out.drain(..written);
+        // The room of a frame is not kept by a connection with nothing to say.
+        if self.out.is_empty() {
+            retire(&mut self.out);
+        }
+        self.wake_sender();
+    }
+
     /// Notes that the connection takes nothing more.
     pub fn send_failed(&mut self) {
         self.note(event::SND_ERR);
         self.err_pending = true;
         self.out.clear();
         self.writing = 0;
+        self.blocked = false;
         self.wake_sender();
     }
 
@@ -700,7 +711,22 @@ impl Conn {
     /// are filled.
     pub fn data_room(&self) -> usize {
         let buffers = (self.open as usize + 1).min(OUTPUT_BUFFERS);
-        (buffers * self.config.bufsize).saturating_sub(self.pending())
+        let room = (buffers * self.config.bufsize).saturating_sub(self.pending());
+        if !self.buffers_taken() {
+            return room;
+        }
+        // The last one is filled up, unless little is left of it.
+        match self.tail_room() {
+            last if last >= self.config.bufsize / 4 => last.min(room),
+            _ => 0,
+        }
+    }
+
+    /// Whether data gets no further buffer of output: the client takes nothing, and as many
+    /// as there are streams wait for it. C: h2s_make_data, h2_nego_ff
+    pub fn buffers_taken(&self) -> bool {
+        let streams = (self.open as usize).clamp(1, OUTPUT_BUFFERS);
+        self.blocked && self.pending() + self.config.bufsize > streams * self.config.bufsize
     }
 
     /// What can still be written behind the last frame, a buffer holding no part of the next one.
@@ -786,6 +812,9 @@ impl Conn {
         let length = self.out.len() - at - header;
         if length == 0 {
             self.out.truncate(at);
+            if at == 0 {
+                retire(&mut self.out);
+            }
             return 0;
         }
         let made = FrameHeader {

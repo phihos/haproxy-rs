@@ -28,7 +28,7 @@ use hap_core::term_events::{TermLog, event};
 use hap_http::h1::Options;
 use hap_net::Transport;
 use hap_stick::Event as Counted;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::coop::has_budget_remaining;
 use tokio::task::{spawn_local, yield_now};
@@ -628,7 +628,15 @@ fn serve(
                 let deadline = timers.deadline;
                 let event = tokio::select! {
                     biased;
-                    wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+                    // The write is asked first: where it has to wait the client takes
+                    // nothing now, and no more room is held than what waits.
+                    wrote = poll_fn(|cx| {
+                        let wrote = Pin::new(&mut writer).poll_write(cx, &output[written..]);
+                        if wrote.is_pending() {
+                            hold_what_waits(&link, &mut output, &mut written);
+                        }
+                        wrote
+                    }), if writing => Event::Wrote(wrote.unwrap_or(0)),
                     () = &mut woken => {
                         woken.set(wake.notified());
                         // What was said again before now is looked at in the same
@@ -656,11 +664,6 @@ fn serve(
                 };
                 if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
                     timers.blocked = true;
-                }
-                // The write is asked first: where something else has come, the
-                // client takes nothing now.
-                if writing && !matches!(event, Event::Wrote(_)) {
-                    join_output(&link, &mut output, &mut written);
                 }
                 match event {
                     Event::Read(0) => {
@@ -700,6 +703,7 @@ fn serve(
                         let mut conn = link.borrow_mut();
                         conn.writing = output.len() - written;
                         if written == output.len() {
+                            conn.blocked = false;
                             retire(&mut output);
                             written = 0;
                             // Nothing is left to look at the timer again for.
@@ -770,6 +774,7 @@ fn serve(
             // Only a client's connection is counted.
             conn.committed = None;
             conn.writing = 0;
+            conn.blocked = false;
             output.drain(..written);
             output.append(&mut conn.out);
             conn.writing = output.len();
@@ -807,21 +812,33 @@ fn serve(
     }
 }
 
-/// Keeps what waits for a client which takes nothing in one buffer, without
-/// what has been written of it. Two buffers, each as large as the connection
-/// may fill, held twice what C's buffers do, which are freed as they are sent.
-fn join_output(link: &Link, output: &mut Vec<u8>, written: &mut usize) {
+/// Keeps no more room than what waits for a client which takes nothing: C frees each
+/// buffer as it is sent.
+fn hold_what_waits(link: &Link, output: &mut Vec<u8>, written: &mut usize) {
     let mut conn = link.borrow_mut();
-    // Not where little waits: a write which was only put off, for the other
-    // tasks, says nothing of the client.
-    if conn.out.is_empty() || conn.pending() <= conn.config.bufsize {
-        return;
+    conn.blocked = true;
+    let bufsize = conn.config.bufsize;
+    // Two buffers, each as large as the connection may fill, would hold twice what C's do.
+    // Not where little waits: a write which was only put off, for the other tasks, says
+    // nothing of the client.
+    if !conn.out.is_empty() && conn.pending() > bufsize {
+        output.drain(..std::mem::take(written));
+        output.reserve_exact(conn.out.len());
+        output.extend_from_slice(&conn.out);
+        conn.writing = output.len();
+        conn.out.clear();
     }
-    output.drain(..std::mem::take(written));
-    output.reserve_exact(conn.out.len());
-    output.extend_from_slice(&conn.out);
-    conn.writing = output.len();
-    retire(&mut conn.out);
+    if conn.out.is_empty() {
+        retire(&mut conn.out);
+    }
+    // One buffer is what C holds of what it has sent a part of. More room than that, and
+    // than what waits, was for what has gone.
+    let waits = output.len() - *written;
+    if output.capacity() > bufsize + bufsize / 4 && output.capacity() > waits + waits / 4 {
+        let rest = output[*written..].to_vec();
+        spare::give(spare::Use::Output, std::mem::replace(output, rest));
+        *written = 0;
+    }
 }
 
 /// What one read takes beside the `held` bytes of the buffer. Into an empty

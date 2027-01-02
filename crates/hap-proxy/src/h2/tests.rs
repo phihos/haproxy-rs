@@ -608,17 +608,56 @@ fn output_which_waits_is_kept_in_one_buffer() {
     let mut written = 8;
     link.borrow_mut().writing = 11;
     // Nothing new, and then little which waits: the buffers stay as they are.
-    super::join_output(&link, &mut output, &mut written);
+    super::hold_what_waits(&link, &mut output, &mut written);
     link.borrow_mut().out.extend_from_slice(b" more");
-    super::join_output(&link, &mut output, &mut written);
+    super::hold_what_waits(&link, &mut output, &mut written);
     assert_eq!(
         (output.as_slice(), written),
         (&b"written and waiting"[..], 8)
     );
     link.borrow_mut().out.resize(16384, b'x');
-    super::join_output(&link, &mut output, &mut written);
+    super::hold_what_waits(&link, &mut output, &mut written);
     assert_eq!((output.len(), written), (11 + 16384, 0));
     assert!(output.starts_with(b"and waiting more"));
     let conn = link.borrow();
     assert_eq!((conn.out.len(), conn.pending()), (0, 11 + 16384));
+}
+
+/// The client takes nothing: the room of what has been sent is not kept.
+#[test]
+fn a_stalled_connection_holds_no_more_room_than_what_waits() {
+    let link = std::rc::Rc::new(std::cell::RefCell::new(Conn::new(config())));
+    let mut output = vec![b'x'; 3 * 16384];
+    let mut written = 3 * 16384 - 100;
+    link.borrow_mut().writing = 100;
+    link.borrow_mut().out.reserve(16384);
+    super::hold_what_waits(&link, &mut output, &mut written);
+    assert_eq!((output.len(), written), (100, 0));
+    assert!(output.capacity() < 4096);
+    assert_eq!(link.borrow().out.capacity(), 0);
+}
+
+/// Nor after a frame which the stream has written itself, or did not make.
+#[test]
+fn a_frame_which_is_gone_leaves_no_room_behind() {
+    let mut conn = Conn::new(config());
+    conn.frame(frame_type::DATA, 0, 1, &vec![b'x'; 16375]);
+    conn.wrote_now(16384);
+    assert_eq!(conn.out.capacity(), 0);
+    assert_eq!(conn.data_from(1, 16375, |_| false), 0);
+    assert_eq!(conn.out.capacity(), 0);
+}
+
+/// C: h2s_make_data: no more buffers hold data than there are streams.
+#[test]
+fn a_client_which_takes_nothing_gets_one_buffer_a_stream() {
+    let mut conn = Conn::new(config());
+    let size = conn.config.bufsize;
+    conn.open = 1;
+    conn.frame(frame_type::DATA, 0, 1, &[b'x'; 5000]);
+    assert_eq!(conn.data_room(), 2 * size - 5009);
+    conn.blocked = true;
+    assert_eq!(conn.data_room(), size - 5009);
+    conn.frame(frame_type::DATA, 0, 1, &vec![b'x'; size - 5018]);
+    assert_eq!(conn.data_room(), 0);
 }
