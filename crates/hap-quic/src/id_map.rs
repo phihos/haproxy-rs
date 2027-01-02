@@ -1,5 +1,6 @@
 //! A map of what is numbered mostly one after another: the streams of a
-//! connection, and their places in the lists which order them.
+//! connection (QUIC and HTTP/2), and their places in the lists which order
+//! them.
 //!
 //! Such a map is asked several times for each frame, and holds no more than
 //! the streams which are open: a sorted ring, which is looked at where the key
@@ -11,6 +12,12 @@ use std::collections::VecDeque;
 pub trait Key: Copy + Ord {
     /// How far `self` lies below `last`, which is not smaller.
     fn below(self, last: Self) -> u64;
+}
+
+impl Key for u32 {
+    fn below(self, last: u32) -> u64 {
+        u64::from(last.wrapping_sub(self))
+    }
 }
 
 impl Key for u64 {
@@ -29,7 +36,7 @@ impl Key for i64 {
 const SPARE: usize = 64;
 
 /// A map in the order of its keys, whose neighbours are mostly `STEP` apart:
-/// 4 for the streams of one type.
+/// 4 for the streams of one type in QUIC, 2 for those of one side in HTTP/2.
 #[derive(Debug, Clone)]
 pub struct IdMap<K, V, const STEP: u64 = 4> {
     entries: VecDeque<(K, V)>,
@@ -88,6 +95,18 @@ impl<K: Key, V, const STEP: u64> IdMap<K, V, STEP> {
         self.entries.get_mut(at).map(|e| &mut e.1)
     }
 
+    /// The entry of `key` with the key as it is held.
+    pub fn get_key_value(&self, key: &K) -> Option<(&K, &V)> {
+        let at = self.find(*key).ok()?;
+        self.entries.get(at).map(|(key, value)| (key, value))
+    }
+
+    /// The values at and behind `from`, in the order of their keys.
+    pub fn values_mut_from(&mut self, from: K) -> impl Iterator<Item = &mut V> {
+        let at = self.find(from).unwrap_or_else(|at| at);
+        self.entries.range_mut(at..).map(|e| &mut e.1)
+    }
+
     /// Puts `value` at `key`, and gives what was there.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         match self.find(key) {
@@ -138,7 +157,7 @@ impl<K: Key, V, const STEP: u64> IdMap<K, V, STEP> {
         self.entries.get(at).map(|(key, value)| (*key, value))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&K, &V)> {
         self.entries.iter().map(|(key, value)| (key, value))
     }
 
@@ -152,6 +171,16 @@ impl<K: Key, V, const STEP: u64> IdMap<K, V, STEP> {
 
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.entries.iter_mut().map(|e| &mut e.1)
+    }
+}
+
+impl<K: Key, V, const STEP: u64> std::ops::Index<&K> for IdMap<K, V, STEP> {
+    type Output = V;
+
+    /// As the maps of the standard library: `key` has to be there.
+    #[allow(clippy::expect_used)]
+    fn index(&self, key: &K) -> &V {
+        self.get(key).expect("no entry for the key")
     }
 }
 
@@ -202,6 +231,11 @@ mod tests {
                 _ => {
                     assert_eq!(map.get(&key), tree.get(&key));
                     assert_eq!(map.contains_key(&key), tree.contains_key(&key));
+                    assert_eq!(map.get_key_value(&key), tree.get_key_value(&key));
+                    assert!(
+                        map.values_mut_from(key)
+                            .eq(tree.range_mut(key..).map(|(_, v)| v))
+                    );
                     assert_eq!(
                         map.first_from(key),
                         tree.range(key..).next().map(|(&k, v)| (k, v))
@@ -215,6 +249,29 @@ mod tests {
             assert_eq!(map.remove(&key), tree.remove(&key));
         }
         assert_eq!(map.entries.capacity(), 0);
+    }
+
+    /// The streams of an HTTP/2 connection: every second number, up to the
+    /// last one there is, and ending in any order.
+    #[test]
+    fn numbers_two_apart() {
+        let mut map: IdMap<u32, u32, 2> = IdMap::default();
+        let last = (1u32 << 31) - 1;
+        let sids: Vec<u32> = (0..100).map(|n| last - 198 + 2 * n).collect();
+        for &sid in &sids {
+            map.insert(sid, sid);
+        }
+        for &sid in sids.iter().step_by(3) {
+            assert_eq!(map.remove(&sid), Some(sid));
+        }
+        for (n, sid) in sids.iter().enumerate() {
+            assert_eq!(map.get(sid), (n % 3 != 0).then_some(sid));
+            assert_eq!(map.get(&(sid - 1)), None);
+        }
+        // The highest one left: the last of all was among those removed.
+        let highest = last - 2;
+        assert_eq!(map.iter().next_back(), Some((&highest, &highest)));
+        assert_eq!(map.get(&u32::MAX), None);
     }
 
     #[test]

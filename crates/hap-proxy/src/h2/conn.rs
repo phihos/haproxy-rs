@@ -4,7 +4,7 @@
 //! C: mux_h2.c: struct h2c, struct h2s
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
@@ -19,6 +19,7 @@ use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
 use hap_http::hpack::Decoder;
 use hap_http::message::Message;
 use hap_net::Transport;
+use hap_quic::id_map::IdMap;
 use hap_quic::streams::Elasticity;
 use tokio::io::AsyncWrite;
 use tokio::sync::Notify;
@@ -422,8 +423,8 @@ pub struct Conn {
     pub peer_frame_size: u32,
     /// The send window of the connection.
     pub window: i64,
-    /// Boxed: the map moves its entries about as streams come and go.
-    pub streams: BTreeMap<u32, Box<H2s>>,
+    /// By number, boxed: the ring moves its entries as streams come and go.
+    pub streams: IdMap<u32, Box<H2s>, 2>,
     /// Streams not closed yet.
     pub open: u32,
     /// Streams whose task has not finished (`nb_sc`).
@@ -529,7 +530,7 @@ impl Conn {
             peer_window: 65535,
             peer_frame_size: 16384,
             window: 65535,
-            streams: BTreeMap::new(),
+            streams: IdMap::default(),
             open: 0,
             attached: 0,
             receiving: 0,

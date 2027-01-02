@@ -235,7 +235,7 @@ pub(in super::super) fn goaway(conn: &mut Conn, last: u32, code: u32) {
         conn.last_sid = Some(last);
     }
     if last != 0 {
-        for (_, stream) in conn.streams.range_mut(last.saturating_add(1)..) {
+        for stream in conn.streams.values_mut_from(last.saturating_add(1)) {
             stream.gone = true;
             stream.unheard = false;
             if stream.state < State::Error {
