@@ -30,6 +30,7 @@ mod parse;
 mod screen;
 mod store;
 mod tables;
+mod trie;
 
 use std::io;
 use std::net::Ipv4Addr;

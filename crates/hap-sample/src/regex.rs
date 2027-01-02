@@ -197,6 +197,9 @@ pub struct Regex {
     linear: OnceLock<Option<Box<Linear>>>,
     /// The searches made while there was none.
     searches: Searches,
+    /// The literals of which a match needs one, once a long list asked for
+    /// them: each behind its length.
+    literals: OnceLock<Box<[u8]>>,
     /// The linear program for searches inside a text, if the pattern has a
     /// `^`: few expressions ever search there.
     inside: OnceLock<Option<Box<Linear>>>,
@@ -285,6 +288,7 @@ impl Regex {
             circumflex,
             linear: built,
             searches: Searches::default(),
+            literals: OnceLock::new(),
             inside: OnceLock::new(),
         })
     }
@@ -325,11 +329,35 @@ impl Regex {
     }
 
     /// Literals in lower case of which one is in every text the pattern
-    /// matches, letters in either case; `None` if there is no such list. Read
-    /// from the pattern anew: what asks for it keeps what it needs.
-    pub fn required_literals(&self) -> Option<Vec<Vec<u8>>> {
-        let parsed = pcre2_compile(&self.source, self.ignore_case, self.captures).ok()?;
-        literals::required(&self.source, &parsed)
+    /// matches, letters in either case; none if there is no such list.
+    pub fn required_literals(&self) -> impl Iterator<Item = &[u8]> {
+        let kept = self.literals.get_or_init(|| {
+            // The check of what was refused when it was compiled is not asked
+            // again: reading the pattern is enough.
+            let mut options = 0;
+            if self.ignore_case {
+                options |= parse::CASELESS;
+            }
+            if !self.captures {
+                options |= parse::NO_AUTO_CAPTURE;
+            }
+            let set = parse::parse(&self.source, options)
+                .ok()
+                .and_then(|parsed| literals::required(&self.source, &parsed));
+            let mut kept = Vec::new();
+            for literal in set.unwrap_or_default() {
+                kept.push(literal.len() as u8);
+                kept.extend(literal);
+            }
+            kept.into_boxed_slice()
+        });
+        let mut rest = &kept[..];
+        std::iter::from_fn(move || {
+            let (&length, after) = rest.split_first()?;
+            let (literal, after) = after.split_at_checked(usize::from(length))?;
+            rest = after;
+            Some(literal)
+        })
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {

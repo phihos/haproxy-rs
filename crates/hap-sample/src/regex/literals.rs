@@ -183,9 +183,10 @@ mod tests {
 
     fn of(pattern: &str, ignore_case: bool) -> Option<Vec<String>> {
         let regex = Regex::new(pattern.as_bytes(), ignore_case).expect(pattern);
-        let set = regex.required_literals()?;
-        let text = |l: Vec<u8>| String::from_utf8_lossy(&l).into_owned();
-        Some(set.into_iter().map(text).collect())
+        let set = regex.required_literals();
+        let text = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
+        let all: Vec<String> = set.map(text).collect();
+        (!all.is_empty()).then_some(all)
     }
 
     #[test]

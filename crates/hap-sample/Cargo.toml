@@ -9,7 +9,6 @@ workspace = true
 
 [dependencies]
 aes = "0.9"
-aho-corasick = "1"
 blake2 = "0.11.0"
 getrandom = "0.4"
 ghash = "0.6"
