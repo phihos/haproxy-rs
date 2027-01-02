@@ -683,7 +683,7 @@ async fn run(
             demux.run(conn, &parsing, closed, &mut events);
             conn.held_up = demux.held_up;
             reads.looked_at(demux.in_progress());
-            if closed && running && !demux.held_up {
+            if closed && running && demux.exhausted {
                 conn.note_end(demux.in_progress());
             }
             if conn.phase == Phase::Error {
@@ -692,7 +692,8 @@ async fn run(
             }
             // The server's close counts once what it sent before has been gone
             // through (`H2_CF_END_REACHED`).
-            let ended = (closed || conn.goaway_failed) && !demux.held_up;
+            conn.goaway_failed |= closed && demux.exhausted && conn.err_pending;
+            let ended = closed && demux.exhausted || conn.goaway_failed && !demux.held_up;
             if !aborted && (ended || conn.phase == Phase::Failed) {
                 aborted = true;
                 conn.abort_streams(conn.phase == Phase::Failed);
@@ -755,8 +756,9 @@ async fn run(
         let (done, attached) = {
             let conn = link.borrow();
             let closing = conn.server.as_ref().is_none_or(|s| s.closing);
-            let gone =
-                (closed || conn.goaway_failed) && !demux.held_up || conn.phase == Phase::Failed;
+            let gone = closed && demux.exhausted
+                || conn.goaway_failed && !demux.held_up
+                || conn.phase == Phase::Failed;
             // A server which has said goodbye is left once nothing of ours
             // waits for it.
             let done =
@@ -858,7 +860,6 @@ async fn run(
         match event {
             Event::Read(0) => {
                 let mut conn = link.borrow_mut();
-                conn.goaway_failed |= conn.err_pending;
                 if let Some(state) = conn.server.as_mut() {
                     state.closed = true;
                 }

@@ -115,6 +115,16 @@ pub struct Demux {
     pub too_many: bool,
     /// A frame is all there and waits until a stream has taken what it holds.
     pub held_up: bool,
+    /// The last run stopped for want of input, or in error, and not with
+    /// frames still to be taken (`H2_CF_DEM_SHORT_READ`): only then does the
+    /// end of the input end the connection (`H2_CF_END_REACHED`).
+    pub exhausted: bool,
+    /// The frame at hand waits for a stream to leave or to take what it holds
+    /// (`H2_CF_DEM_BLOCK_ANY`).
+    blocked: bool,
+    /// The end of the input was there with the last bytes of it, which C reads
+    /// in one: the demultiplexer has one run with both.
+    pub ended_with_data: bool,
     /// The header block being joined, and whether its last frame is in.
     block: Vec<u8>,
     joining: bool,
@@ -165,9 +175,14 @@ impl Demux {
     /// client has closed its side.
     pub fn run(&mut self, conn: &mut Conn, parsing: &Parsing, closed: bool, events: &mut Events) {
         if conn.phase >= Phase::Error {
+            self.exhausted = true;
             return;
         }
         self.held_up = false;
+        // C runs no demultiplexer while one of these stands, even with nothing
+        // left for it: nothing then says that the input was all there was.
+        self.blocked = self.too_many && !std::mem::take(&mut self.ended_with_data);
+        self.exhausted = false;
         self.runs += 1;
         conn.untold = None;
         // C: h2_process runs the demultiplexer only with something to take.
@@ -196,9 +211,11 @@ impl Demux {
                 conn.trace(&h2t::FAILED_TO_RECEIVE_PREFACE, None);
                 events.bad_preface = Some(!self.buffer.is_empty());
                 events.logs += 1;
+                self.exhausted = true;
                 return;
             }
             if have.len() < PREFACE.len() {
+                self.exhausted = true;
                 if looks {
                     conn.trace(&h2t::OUT_DEMUX, None);
                 }
@@ -228,10 +245,14 @@ impl Demux {
         let mut resets = conn.config.rst_at_once;
         let mut resumed = self.frame.is_some();
         loop {
-            if conn.phase >= Phase::Error || conn.output_full() {
+            // Where nothing more is to come, the frames which ask for no
+            // answer are taken while output waits too, as C takes them.
+            let full = conn.output_full() && !(closed && self.asks_no_answer(at));
+            if conn.phase >= Phase::Error || full {
                 if at < self.buffer.len() && conn.phase >= Phase::Error {
                     conn.trace(&h2t::END_OF_CONNECTION_REPORTED, None);
                 }
+                self.blocked |= full && at < self.buffer.len();
                 break;
             }
             // C: h2_process_demux looks at nothing without a byte of input, so
@@ -271,6 +292,8 @@ impl Demux {
         }
         // C's loop ends where it finds nothing left.
         let out_of_input = at == self.buffer.len() && conn.phase < Phase::Error;
+        self.exhausted = conn.phase >= Phase::Error
+            || !self.blocked && !events.yielded && conn.turn != Turn::Now;
         self.buffer.drain(..at);
         if looks && out_of_input {
             conn.trace(&h2t::NO_MORE_RX_DATA, None);
@@ -311,6 +334,17 @@ impl Demux {
         if looks {
             conn.trace(&h2t::OUT_DEMUX, None);
         }
+    }
+
+    /// Whether the frame at `at`, or the one begun, has C say nothing back.
+    fn asks_no_answer(&self, at: usize) -> bool {
+        let next = match self.frame {
+            Some(frame) => Some((frame.ft, frame.flags)),
+            None => FrameHeader::parse(&self.buffer[at..]).map(|h| (h.ft, h.flags)),
+        };
+        next.is_some_and(|(ft, flags)| {
+            !matches!(ft, frame_type::SETTINGS | frame_type::PING) || flags & flag::ACK != 0
+        })
     }
 
     fn header(&mut self, conn: &mut Conn, at: &mut usize, events: &mut Events) -> Step {
@@ -857,6 +891,7 @@ impl Demux {
                 .is_none_or(|s| s.received_offset + length as u64 <= s.advertised);
         if conn.held != 0 && conn.held + length > budget && !within {
             self.held_up = back;
+            self.blocked = true;
             return Step::Wait;
         }
         let end = current.flags & flag::END_STREAM != 0;
@@ -1043,6 +1078,7 @@ impl Demux {
         if waits != 0 {
             self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, waits));
             self.held_up = true;
+            self.blocked = true;
             if let Some(stream) = conn.streams.get_mut(&sid) {
                 stream.seen.held = true;
                 // A block which is all there is looked at before the
@@ -1075,6 +1111,7 @@ impl Demux {
             s.unparsed =
                 s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
             if s.unparsed {
+                self.blocked = true;
                 conn.trace(&h2t::WAITING_FOR_ROOM_IN_H2C_RXBUF, None);
                 let left = conn.streams.get(&sid).map_or(0, |s| s.rx.length);
                 self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, left));
@@ -1093,6 +1130,7 @@ impl Demux {
                 return Step::Stop;
             }
             if self.too_many {
+                self.blocked = true;
                 return Step::Wait;
             }
             let most = conn.config.max_total_streams;

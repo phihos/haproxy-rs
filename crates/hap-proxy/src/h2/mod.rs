@@ -460,6 +460,17 @@ fn serve(
                 {
                     let mut conn = link.borrow_mut();
                     let conn = &mut *conn;
+                    // C: h2_detach, h2c_is_dead: where the last stream leaves
+                    // a connection whose input has ended, nothing of what is
+                    // left over is taken.
+                    if closed
+                        && !demux.exhausted
+                        && conn.closed_streams
+                        && conn.streams.is_empty()
+                        && conn.pending() == 0
+                    {
+                        break false;
+                    }
                     if demux.too_many && conn.attached <= config.streams {
                         demux.too_many = false;
                     }
@@ -469,7 +480,7 @@ fn serve(
                     // What the end of the input was to the multiplexer, ahead of
                     // any GOAWAY of ours.
                     events.term = conn.term;
-                    if closed && running && !conn.streams.values().any(|s| s.unparsed) {
+                    if closed && running && demux.exhausted {
                         conn.note_end(demux.in_progress());
                     }
                     // One which was due before anything could be said goes out now.
@@ -569,17 +580,21 @@ fn serve(
                     let mut conn = link.borrow_mut();
                     let conn = &mut *conn;
                     conn.discard_output();
-                    // A close is noted once the demultiplexer is through with
-                    // what came before it (`H2_CF_END_REACHED`).
-                    let through = closed && !conn.streams.values().any(|s| s.unparsed);
-                    if !aborted && (through || conn.phase == Phase::Failed || conn.goaway_failed) {
+                    // A close counts once the demultiplexer is through with what
+                    // came before it (`H2_CF_END_REACHED`): the streams of all of
+                    // that are there then, to be told together.
+                    let ended = closed && demux.exhausted;
+                    // C: h2_send: a write which failed before is an error from
+                    // here on.
+                    conn.goaway_failed |= ended && conn.err_pending;
+                    if !aborted && (ended || conn.phase == Phase::Failed || conn.goaway_failed) {
                         aborted = true;
                         conn.abort_streams(conn.phase == Phase::Failed);
                     }
                     if repaired {
                         break false;
                     }
-                    let over = closed || conn.phase == Phase::Failed || conn.goaway_failed;
+                    let over = ended || conn.phase == Phase::Failed || conn.goaway_failed;
                     let done = conn.streams.is_empty() && conn.reached_last_stream();
                     let idle = conn.attached == 0 && conn.pending() == 0;
                     // C looks whether the last stream is gone once it has
@@ -600,7 +615,10 @@ fn serve(
                         written = 0;
                         conn.writing = output.len();
                     }
-                    if std::mem::take(&mut conn.closed_streams)
+                    // With frames left over behind the end, that a stream has
+                    // left is kept until what is written for it has gone.
+                    if !(closed && !demux.exhausted)
+                        && std::mem::take(&mut conn.closed_streams)
                         && conn.attached == 0
                         && conn.pending() == 0
                     {
@@ -668,8 +686,7 @@ fn serve(
                 match event {
                     Event::Read(0) => {
                         closed = true;
-                        let mut conn = link.borrow_mut();
-                        conn.goaway_failed |= conn.err_pending;
+                        demux.ended_with_data = !waited;
                     }
                     Event::Read(n) => {
                         link.borrow_mut().read_waited = waited;
