@@ -27,6 +27,7 @@ mod file;
 mod index;
 mod ordered;
 mod parse;
+mod screen;
 mod store;
 mod tables;
 

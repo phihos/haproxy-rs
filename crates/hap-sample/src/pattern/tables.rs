@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::OnceLock;
 
 use hap_core::ip;
 use hap_http::method::Method;
@@ -10,6 +11,7 @@ use hap_http::method::Method;
 use super::cache::{self, Ticket};
 use super::ordered::{Ids, Ordered};
 use super::parse::{Listed, Parsed, Shape, Slot, Value};
+use super::screen::{self, Screen};
 use super::{Entry, IndexKind, Match, Retired, Text};
 use crate::sample::Data;
 
@@ -21,6 +23,10 @@ pub(super) struct Tables {
     pub(super) entries: Ordered<Slot>,
     /// The patterns matched one by one, in order.
     pub(super) listed: Ordered<Listed>,
+    /// What leaves out expressions of a long list, once it was searched, and
+    /// how often the list has changed since.
+    screen: OnceLock<Box<Screen>>,
+    changes: usize,
     /// Whole strings and prefixes, the ids of each in order.
     keys: HashMap<Text, Ids>,
     /// How many keys there are of each length.
@@ -83,6 +89,7 @@ impl Tables {
         }
         if let Some(listed) = parsed.listed {
             self.listed.insert(id, listed);
+            self.changed(Some(id));
         }
         self.entries.insert(id, parsed.slot);
     }
@@ -114,8 +121,41 @@ impl Tables {
             }
             Shape::Listed => {
                 self.listed.remove(id);
+                self.changed(None);
             }
         }
+    }
+
+    /// The list got the entry `added`, or lost one.
+    fn changed(&mut self, added: Option<u64>) {
+        let Some(screen) = self.screen.get() else {
+            return;
+        };
+        self.changes += 1;
+        if !screen.serves(self.changes, added) {
+            self.screen = OnceLock::new();
+            self.changes = 0;
+        }
+    }
+
+    /// The first result of `found` for the expressions which may match `text`,
+    /// in the order of the list.
+    pub(super) fn first_expression<T>(
+        &self,
+        text: &[u8],
+        mut found: impl FnMut(u64, &Listed) -> Option<T>,
+    ) -> Option<T> {
+        if self.listed.len() >= screen::FEWEST {
+            let screen = self
+                .screen
+                .get_or_init(|| Box::new(Screen::new(&self.listed)));
+            if let Some(mut candidates) = screen.candidates(&self.listed, text) {
+                return candidates.find_map(|(id, pattern)| found(id, pattern));
+            }
+        }
+        self.listed
+            .iter()
+            .find_map(|(id, pattern)| found(id, pattern))
     }
 
     /// Hands over everything it holds, to be freed a part at a time.
@@ -233,6 +273,11 @@ impl Tables {
     /// The first of the patterns matched one by one which matches `text`.
     fn search(&self, kind: IndexKind, text: &[u8]) -> Option<u64> {
         let method = kind.method;
+        if method == Match::Reg {
+            return self.first_expression(text, |id, pattern| {
+                matches!(pattern, Listed::Regex(r) if r.is_match(text)).then_some(id)
+            });
+        }
         let equals = |a: &[u8], b: &[u8]| {
             if kind.flags.ignore_case {
                 a.eq_ignore_ascii_case(b)
@@ -247,7 +292,6 @@ impl Tables {
                     let len = text.len() as u64;
                     low.is_none_or(|l| l as u64 <= len) && high.is_none_or(|h| len <= h as u64)
                 }
-                Listed::Regex(r) => r.is_match(text),
                 Listed::Text(p) => match method {
                     Match::Str => equals(p, text),
                     Match::Bin => **p == *text,

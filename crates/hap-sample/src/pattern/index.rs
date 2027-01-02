@@ -222,7 +222,7 @@ impl Index {
             return None;
         }
         let tables = self.read();
-        tables.listed.iter().find_map(|(id, p)| {
+        tables.first_expression(text, |id, p| {
             let Listed::Regex(r) = p else { return None };
             let found = r.captures(text)?;
             Some((tables.entry(id)?, found))

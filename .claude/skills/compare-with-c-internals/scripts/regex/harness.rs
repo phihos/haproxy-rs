@@ -42,8 +42,11 @@ fn main() {
         }
         let answer = match re {
             Err(_) => "invalid".to_string(),
-            Ok(r) => w
-                .map(|s| {
+            Ok(r) => {
+                // A list leaves out a pattern none of whose literals is in the
+                // text, so each match has to have one.
+                let literals = r.required_literals();
+                w.map(|s| {
                     let (inside, s) = match s.strip_prefix('^') {
                         Some(s) => (true, s),
                         None => (false, s),
@@ -58,6 +61,11 @@ fn main() {
                     if !inside && r.is_match(&text) != found.is_some() {
                         return "ISMATCH".to_string();
                     }
+                    let lower = text.to_ascii_lowercase();
+                    let has = |l: &Vec<u8>| lower.windows(l.len()).any(|w| w == l);
+                    if found.is_some() && literals.as_ref().is_some_and(|set| !set.iter().any(has)) {
+                        return "SCREEN".to_string();
+                    }
                     match found {
                         None => "-".to_string(),
                         Some(c) => c
@@ -71,7 +79,8 @@ fn main() {
                     }
                 })
                 .collect::<Vec<_>>()
-                .join(" "),
+                .join(" ")
+            }
         };
         let mut o = out.lock();
         writeln!(o, "{answer}").unwrap();

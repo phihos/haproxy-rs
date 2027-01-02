@@ -505,3 +505,50 @@ fn lines_of_a_file_end_where_c_ends_them() {
     ];
     assert_eq!(read, wanted);
 }
+
+/// A long list of expressions is searched with a pass which leaves out most
+/// of them: the first which matches is the same, also after changes.
+#[test]
+fn a_long_list_of_expressions() {
+    let words = ["abc", "bcd", "cab", "dab", "AbD", "ddd", "b.c", "c[ab]d"];
+    let shapes = ["", "^", "x(?=y)|"];
+    let mut patterns = Vec::new();
+    for shape in shapes {
+        for (i, a) in words.iter().enumerate() {
+            patterns.push(format!("{shape}{a}{}", words[(i * 3 + shape.len()) % 8]));
+            patterns.push(format!("{shape}{a}$"));
+        }
+    }
+    let mut seed = 1u64;
+    let mut draw = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for ignore_case in [false, true] {
+        let (file, regs) = index(Match::Reg, ignore_case, &[]);
+        let mut there: Vec<String> = Vec::new();
+        for round in 0..600 {
+            // Grow, then shrink and grow in turns.
+            if round < 30 || draw(3) == 0 {
+                let p = &patterns[draw(patterns.len())];
+                file.add(p.as_bytes(), None, PARSER).expect("pattern");
+                there.push(p.clone());
+            } else if draw(8) == 0 && !there.is_empty() {
+                let p = there[draw(there.len())].clone();
+                assert!(file.delete_key(p.as_bytes()));
+                there.retain(|q| *q != p);
+            }
+            let text: String = (0..draw(12))
+                .map(|_| ['a', 'b', 'c', 'd', 'x', 'y', 'A', 'B'][draw(8)])
+                .collect();
+            let first = there.iter().find(|p| {
+                let r = crate::regex::Regex::new(p.as_bytes(), ignore_case).expect("regex");
+                !text.is_empty() && r.is_match(text.as_bytes())
+            });
+            assert_eq!(found(&regs, &text).as_ref(), first, "{text} in {there:?}");
+        }
+        assert!(there.len() > 16, "{}", there.len());
+    }
+}

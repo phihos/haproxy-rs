@@ -12,6 +12,7 @@ use hap_core::msg;
 mod backtrack;
 mod compile;
 mod errors;
+mod literals;
 #[cfg(test)]
 mod matches;
 mod parse;
@@ -321,6 +322,14 @@ impl Regex {
             WARMED.fetch_add(1, Relaxed);
         }
         self.linear(inside)
+    }
+
+    /// Literals in lower case of which one is in every text the pattern
+    /// matches, letters in either case; `None` if there is no such list. Read
+    /// from the pattern anew: what asks for it keeps what it needs.
+    pub fn required_literals(&self) -> Option<Vec<Vec<u8>>> {
+        let parsed = pcre2_compile(&self.source, self.ignore_case, self.captures).ok()?;
+        literals::required(&self.source, &parsed)
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
