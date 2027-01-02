@@ -19,8 +19,8 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use hap_core::addr::Address;
