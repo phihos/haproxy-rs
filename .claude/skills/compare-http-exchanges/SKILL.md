@@ -585,6 +585,19 @@ picks one of three queues by chance.
 - Started as root haproxy chroots into an empty directory: what a file of the system is read for late (time zones)
   is not found, though the same run as another user finds it.
 
+## Many certificates, reloads, log forwarding, tokens, templates, maps
+
+`uses.py` has one row a run (its first lines say which), each within about a minute, every binary in turn: `certs` and
+`ca` (servers and `crt-list` lines which verify with the system's authorities), `reload`, `logfwd`, `tokens`,
+`templates`, `maps`, `start`. A DIR keeps the certificates between runs.
+
+- Give configurations the system's authorities (`/etc/ssl/certs/ca-certificates.crt`, 115 of them): a test CA of one
+  certificate hid 500 kB a server.
+- A proxy left behind by a script which died answers for the next one on the same port, which then is ready in 0.00 s:
+  `pgrep -af 'haproxy .*\.cfg'`.
+- Under valgrind ours does not get to its start where it uses TLS: graviola panics on the CPU it is shown. For time
+  spent loading, compare sizes and variants of the configuration instead.
+
 ## What rules and Lua cost
 
 `scripts/rules_cost.py LABEL=BINARY...` (reference first) has one frontend a kind of rule, converter, matching method,
