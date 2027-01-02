@@ -549,6 +549,12 @@ async fn run<Q: Request, R: Response>(
             hs.flags |= flag::CONN_ERROR;
             hs.over(shared);
             hs.released = true;
+            // C's HTTP/2 mux forgets the stream with it: what the client
+            // still sends of the request finds it closed, and trailers end
+            // the connection.
+            if matches!(stream.session.mux, ClientMux::H2(..)) {
+                return End::Close;
+            }
         }
     }
 
