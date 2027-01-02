@@ -466,9 +466,6 @@ impl Regex {
         if verified || self.own_captures || program.anchored() {
             return program.try_find(text, not_bol, budget);
         }
-        let Some(linear) = self.warmed(not_bol) else {
-            return program.try_find(text, not_bol, budget);
-        };
         // Most matches are near the start and short.
         let short = budget.min(64 + text.len() as u64 / 2);
         if let Some(found) = program.try_find_from(text, not_bol, 0, FEW_PLACES, short) {
@@ -476,6 +473,9 @@ impl Regex {
         }
         // The linear program goes over the places before the match once, which
         // this one would try one by one.
+        let Some(linear) = self.warmed(not_bol) else {
+            return program.try_find(text, not_bol, budget);
+        };
         match linear.start(text) {
             Some(from) => program.try_find_from(text, not_bol, from, u32::MAX, budget),
             None => Some(None),

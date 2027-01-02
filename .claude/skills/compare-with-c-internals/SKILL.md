@@ -214,6 +214,12 @@ the library's answers:
   differences it found in one hour.
 - `Regex` tries the matcher which goes back first and asks the linear one only past `backtrack::budget()`. To compare
   the linear way too, build a second harness with `budget()` answering 0 and `WARM` 0.
+- The harness searches each subject once or so, so no pattern gets warm and the paths through the linear program are
+  not taken: run one seed with `WARMED=1` in the environment. To send every search through one such path (a bound of
+  `regex.rs` at 0 or 1), edit a copy, `git archive HEAD crates Cargo.toml Cargo.lock
+  .claude/skills/compare-with-c-internals | tar -x -C DIR/forced`, and run that copy's `diff.py`.
+- Under load the harness takes more than ten minutes to build: give `side.py -t` that much more, or it ends the run
+  without a word.
 - The library keeps the frame memory of the last search, so under a small `(*LIMIT_HEAP)` use new match data for
   each call, or the answer depends on what ran before.
 - `scripts/regex/ucd.py DIR` rewrites `regex/ucd.rs`: where the library's Unicode tables differ from those of

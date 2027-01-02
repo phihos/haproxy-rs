@@ -40,6 +40,14 @@ fn main() {
         let answer = match re {
             Err(_) => "invalid".to_string(),
             Ok(r) => {
+                // A pattern searched often has its linear program built,
+                // which then says where a match is, or that there is none.
+                if std::env::var_os("WARMED").is_some() {
+                    for _ in 0..20 {
+                        r.captures(b"");
+                        r.captures_inside(b"");
+                    }
+                }
                 // A list leaves out a pattern none of whose literals is in the
                 // text, so each match has to have one.
                 let literals: Vec<Vec<u8>> = r.required_literals().map(<[u8]>::to_vec).collect();
