@@ -832,6 +832,16 @@ pub(super) fn receive_response<'r>(
                             let at = out.len();
                             read = source.lend(context, out, room, behind);
                             lent = out.len() - at;
+                            // C's multiplexer ends a response without a length where the server's
+                            // end is read behind the last of it: one frame says both.
+                            if forwarded
+                                && lent != 0
+                                && matches!(read, Poll::Ready(Err(ReadError::Closed)))
+                                && source.buffered() == 0
+                            {
+                                // The stream's message is told below.
+                                source.end_of_input(&mut Message::new(0));
+                            }
                             source.is_done()
                         });
                         Poll::Ready(sent)
