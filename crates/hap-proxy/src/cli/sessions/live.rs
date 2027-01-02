@@ -97,7 +97,12 @@ impl Described<'_> {
         }
         self.since_last(view);
         self.blocked(view);
-        self.streaming(view, [request - heads[0], response - heads[1]]);
+        // Between the `101` and the tunnel's start its counts are still those of no tunnel.
+        let passed = [
+            request.saturating_sub(heads[0]),
+            response.saturating_sub(heads[1]),
+        ];
+        self.streaming(view, passed);
     }
 
     /// A direction of a tunnel whose peer takes no more: the side which writes waits for room
