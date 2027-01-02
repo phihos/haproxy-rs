@@ -436,14 +436,15 @@ pub(super) async fn end_waiting(stream: &mut Stream<'_>, from: Direction) {
 /// Ends a stream whose response is all with the client but, its end lost in the filters
 /// (`Body::unending`), is never over for C's analyser: at `timeout client`, or at once with `SD`
 /// where the server's close has come with the end. A client which closes its side meanwhile changes
-/// nothing. C: http_ana.c: http_response_forward_body
+/// nothing. Without `timeout client` there is no end to wait for, and the client's leaving, which only
+/// the request's side hears of, ends the stream. C: http_ana.c: http_response_forward_body
 pub(super) async fn end_unseen(
     stream: &RefCell<&mut Stream<'_>>,
     client_unheard: &Cell<bool>,
     server_shut: bool,
     client_timeout: Option<Duration>,
 ) {
-    client_unheard.set(true);
+    client_unheard.set(client_timeout.is_some());
     if !server_shut {
         match client_timeout {
             Some(limit) => sleep_until(Instant::now() + limit).await,
