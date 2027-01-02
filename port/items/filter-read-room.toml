@@ -1,7 +1,7 @@
 title = "Where reads of a filtered body end: an answer 500 where C serves the request"
 status = "ready"
 priority = 9
-depends_on = ["lua-arguments", "waiting-memory"]
+depends_on = ["lua-arguments", "waiting-memory", "filters-rare"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/"]
 subsystems = []
 upstream = ["src/htx.c: htx_cut_data_blk(), htx_add_data_type(), htx_reserve_max_data(), htx_defrag()", "src/filters.c: flt_http_payload(), flt_http_end()", "src/hlua.c: hlua_http_msg_forward()"]
@@ -14,4 +14,8 @@ Why: C stops calling the filter of the request once the request is done, and los
    Only for streams with a filter on the body's data: others must not pay for it.
 3. Where both lose the end the number of calls differs by 2 to 4, also with 30 bytes: chunked PUT with a trailer, filter `forward - req`, 31 lines in C and 33 in ours; `msg:output()` says 3, 3, 6 in C and 3 each time in ours.
 4. Then seeds 46939000 case 2, 270102000 case 6, 418273000 cases 39 and 128.
+5. From filters-rare, 2 January, which follow from where reads end: `set` 40000 (C reads two buffers before `PH`, ours one), `three` and `forward` 40000 chunked over HTTP/1 (`--` in C, `ID` in ours), and the counts of calls of seeds 318811000/13, 41760/1, 48213000/12, 58120000/64 and 126, 94501000/13 and 28, 771001/134, 771003/63; 99102000/4 (`CD` in C, `ID` in ours).
+6. `filter lua.m set` on an HTTP/2 request whose DATA comes in a write behind HEADERS: ours asks the filter without data first, the script raises `offset out of range` and the client gets 400 `PR`; C mostly answers 200, 400 now and then. Seen by everybody who has such a filter: early.
+7. A compressed request of 40000 bytes reaches the server as 594 bytes in C and 674 in ours: the filter gets two reads a call for a request (the top-up through `take_in`), in C one.
+8. A compressed request of 16000 or 40000 bytes with `option http-buffer-request` and `retry-on all-retryable-errors` whose first server closes: C answers 502 `SH` without a retry, as the request was not complete when it was first sent (`stconn.c` 1539 to 1570), ours retries and answers 200 (`transfer/replay.rs`).
 """
