@@ -197,7 +197,7 @@ the offset of a limit's error does not follow from upstream's source, measure it
 `crates/hap-sample/src/regex/recorded.rs` holds the recorded answers.
 
 Matching: `scripts/regex/diff.py SEED SECONDS DIR` compares random patterns and subjects (about 500,000 a minute a
-process; run two seeds side by side) and `scripts/regex/record.py` records `regex/matches.rs`. What it takes to read
+process; run two seeds side by side, with `side.py -t 900`: its 120 s end them during the harness build, silently) and `scripts/regex/record.py` records `regex/matches.rs`. What it takes to read
 the library's answers:
 - `pcre2_match_8` in UTF mode rechecks the subject at each call; loops over every code point need
   `PCRE2_NO_UTF_CHECK` (0x40000000).
