@@ -98,6 +98,16 @@ every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--c
 - A request can lose its end (`Body::unending`): the stream then ends at `timeout server` with `sD`, after one
   last payload call.
 
+## Calls which go on after the request, and counts which differ
+
+Request callbacks at each turn of the response mean that the request's end was lost (`Body::unending`; the log ends
+in `sD` and `msg:forward` gives -1 last). Both binaries call the same then: compare whether each loses it. With a
+`forward` or `limit` script and a body above one buffer that goes by where the reads end: C's buffer gets no room back
+for what has left the front of a data block until it is empty (`htx_cut_data_blk`), so C reads, drains, then reads the
+rest; ours reads on. Change the body's size by 1 and 2 and run the reference on each before calling a call count a
+fault of the turns. To see who reads when, write from `bodies.lua` with `io.stderr:write` the side, what `forward`
+gave, `input()`, `output()` and `eom()`, and list where `input()` goes up.
+
 ## Writes which end a chunked body
 
 `h1_make_trailers` is given the whole count of the write, data included, not the rest. To see which calls went into
