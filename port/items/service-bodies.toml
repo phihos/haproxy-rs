@@ -1,5 +1,5 @@
 title = "Requests with a body which a service answers, and the order of answers on one connection"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = []
 touches = ["crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/"]
