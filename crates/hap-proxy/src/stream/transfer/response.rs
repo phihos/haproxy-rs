@@ -834,7 +834,13 @@ pub(super) fn receive_response<'r>(
                             lent = out.len() - at;
                             // C's multiplexer ends a response without a length where the server's
                             // end is read behind the last of it: one frame says both.
+                            // Not where zero-copy is off: C then gives the end in an empty frame.
+                            let tune = &shared.global.tune;
                             if forwarded
+                                && tune.fast_forward
+                                && tune.zero_copy_forwarding
+                                && tune.h1_zero_copy_recv
+                                && tune.h2_zero_copy_send
                                 && lent != 0
                                 && matches!(read, Poll::Ready(Err(ReadError::Closed)))
                                 && source.buffered() == 0
