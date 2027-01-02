@@ -3,6 +3,7 @@
 binary in turn, so the machine's load falls on all alike. Counts, memory and CPU time first; waiting times last.
 
     uses.py certs N DIR BINARY...        N certificates (1 in 20 RSA): -c, start, memory, handshakes, CLI, commit
+    uses.py ca servers|servers-crt|servers-noverify|list N DIR BINARY...  TLS with the system's authorities
     uses.py reload small|backends|certs N DIR MODE BINARY...   MODE: mw (master-worker) sf
     uses.py logfwd udp|tcp|ring BINARY...  messages a second until loss, CPU a message, memory with a still target
     uses.py tokens BINARY...             CPU a request of jwt_verify and http_auth, and who waits meanwhile
@@ -12,7 +13,7 @@ binary in turn, so the machine's load falls on all alike. Counts, memory and CPU
 
 DIR keeps the generated certificates and files for later runs. Needs Python's `cryptography` and `openssl`.
 """
-import os, random, re, resource, select, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time
+import atexit, os, random, re, resource, select, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("USES_PORT", "21700"))
@@ -69,12 +70,25 @@ def get(port, path="/", timeout=1.0, headers=""):
             got += more
 
 
+def listening(port):
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
 class Proxy:
     def __init__(self, binary, cfg, args=("-db",), wait=120, port=PORT):
+        if "-sf" not in args and listening(port):
+            sys.exit(f"port {port} is taken: a proxy left behind?")
         begin = time.time()
         self.err = tempfile.TemporaryFile()
         self.p = subprocess.Popen([binary, *args, "-f", cfg], stdout=subprocess.DEVNULL, stderr=self.err)
         self.pid = self.p.pid
+        atexit.register(self.stop)  # also where the script dies
         while True:
             if self.p.poll() is not None and "-D" not in args:
                 self.err.seek(0)
@@ -234,6 +248,35 @@ def certs(count, folder, binaries):
             took, used = time.time() - begin, cpu(proxy.pid) - before
             print(f"    set+commit: {took * 1000:.1f} ms, {used * 1000:.1f} ms CPU, {b'Success!' in answer}; beside: {light.done(begin, begin + took + .05)}")
             proxy.stop()
+
+
+# ---------------------------------------------------------------- the system's authorities
+
+AUTHORITIES = "/etc/ssl/certs/ca-certificates.crt"
+
+
+def authorities(kind, count, folder, binaries):
+    """`count` servers, or certificates of a bind line, which verify with the system's authorities."""
+    tls = "ssl verify required ca-file " + AUTHORITIES
+    text = BASE.format(g=" nbthread 4\n") + READY
+    if kind in ("servers", "servers-crt", "servers-noverify"):
+        where = certificates(folder, 1000)[0] if kind == "servers-crt" else ""
+        for i in range(count):
+            line = {"servers": f"{tls} sni str(h{i}.test)", "servers-crt": f"{tls} crt {where}/{i % 1000}.pem",
+                    "servers-noverify": "ssl verify none check"}[kind]
+            text += f"backend b{i}\n server s 127.0.0.1:{1000 + i} {line}\n"
+    else:
+        where = certificates(folder, count)[0]
+        listing = write(f"{folder}/ca-list.txt", "".join(
+            f"{where}/{i}.pem [ca-file {AUTHORITIES} verify optional] h{i}.test\n" for i in range(count)))
+        text += f"frontend t\n bind 127.0.0.1:{PORT + 1} ssl crt-list {listing}\n"
+    cfg = write(f"{folder}/ca.cfg", text)
+    for binary in binaries:
+        wall, used, code = check_time(binary, cfg)
+        proxy = Proxy(binary, cfg)
+        print(f"ca {kind} {count} {binary}: -c {wall:.2f} s (exit {code}), ready {proxy.ready:.2f} s, memory "
+              f"{memory(proxy.pid):.0f} MB (peak {memory(proxy.pid, 'VmHWM'):.0f}), load {load()}", flush=True)
+        proxy.stop()
 
 
 # ---------------------------------------------------------------- reload
@@ -666,6 +709,8 @@ if __name__ == "__main__":
     row, rest = sys.argv[1], sys.argv[2:]
     if row == "certs":
         certs(int(rest[0]), rest[1], rest[2:])
+    elif row == "ca":
+        authorities(rest[0], int(rest[1]), rest[2], rest[3:])
     elif row == "reload":
         reload(rest[0], int(rest[1]), rest[2], rest[3], rest[4:])
     elif row == "logfwd":

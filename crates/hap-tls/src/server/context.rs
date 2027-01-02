@@ -136,16 +136,40 @@ fn integer(content: &[u8]) -> Vec<u8> {
 }
 
 /// What goes into a context, each part with its length.
-struct Parts(<Sha256 as Hash>::Context);
+#[derive(Default)]
+struct Parts(Vec<u8>);
 
 impl Parts {
     fn add(&mut self, part: &[u8]) {
-        self.0.update(&(part.len() as u64).to_be_bytes());
-        self.0.update(part);
+        self.0.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        self.0.extend_from_slice(part);
     }
 
     fn name(&mut self, name: &Name) {
         self.add(&sha256(&name.der));
+    }
+
+    /// What the store of `files` holds.
+    fn add_store(&mut self, files: &[&CaFile]) {
+        let mut store = Store::default();
+        for file in files {
+            store.load(file);
+        }
+        self.add(&(store.objects.len() as u64).to_be_bytes());
+        for object in store.objects {
+            match object {
+                Object::Certificate(certificate) => {
+                    self.add(&[1]);
+                    self.certificate(certificate);
+                }
+                Object::List(list) => {
+                    self.add(&[2]);
+                    let (issuer, number) = crl::identity(list).unwrap_or_default();
+                    self.add(&sha256(&issuer));
+                    self.add(&number.map_or_else(Vec::new, |n| integer(&n)));
+                }
+            }
+        }
     }
 
     /// `ssl_ctx_hash_X509()`
@@ -157,7 +181,7 @@ impl Parts {
 }
 
 pub(super) fn id(common: &Common, instance: &InstanceSpec) -> ContextId {
-    let mut parts = Parts(Sha256::new());
+    let mut parts = Parts::default();
     parts.certificate(&instance.data.certificate);
     parts.add(&(instance.filters.len() as u64).to_be_bytes());
     for filter in instance.filters {
@@ -170,30 +194,24 @@ pub(super) fn id(common: &Common, instance: &InstanceSpec) -> ContextId {
         instance.context.ca_verify_file,
         instance.context.crl_file,
     ];
-    let mut store = Store::default();
-    let verifies = instance.context.verify != Verify::None;
-    for file in files.into_iter().flatten().filter(|_| verifies) {
-        store.load(file);
-    }
-    parts.add(&(store.objects.len() as u64).to_be_bytes());
-    for object in store.objects {
-        match object {
-            Object::Certificate(certificate) => {
-                parts.add(&[1]);
-                parts.certificate(certificate);
-            }
-            Object::List(list) => {
-                parts.add(&[2]);
-                let (issuer, number) = crl::identity(list).unwrap_or_default();
-                parts.add(&sha256(&issuer));
-                parts.add(&number.map_or_else(Vec::new, |n| integer(&n)));
-            }
+    match files {
+        _ if instance.context.verify == Verify::None => parts.add_store(&[]),
+        // Every certificate of a `crt-list` may name the same authorities,
+        // and going through them took most of the start.
+        [Some(file), None, None] | [None, Some(file), None] => {
+            let made = file.made.context.get_or_init(|| {
+                let mut of_file = Parts::default();
+                of_file.add_store(&[file]);
+                of_file.0.into()
+            });
+            parts.0.extend_from_slice(made);
         }
+        _ => parts.add_store(&files.into_iter().flatten().collect::<Vec<_>>()),
     }
     parts.add(&common.ignore_ca.to_be_bytes());
     parts.add(&common.ignore_crt.to_be_bytes());
     let mut id = ContextId::default();
-    id.copy_from_slice(&parts.0.finish().as_ref()[..8]);
+    id.copy_from_slice(&sha256(&parts.0)[..8]);
     id
 }
 

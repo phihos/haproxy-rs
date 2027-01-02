@@ -43,6 +43,8 @@ pub(crate) struct Made {
     pub certificates: OnceLock<Option<Arc<[Arc<Info>]>>>,
     pub revocation_lists: OnceLock<Option<Arc<[Arc<Crl>]>>>,
     pub names: OnceLock<Arc<[DistinguishedName]>>,
+    /// Of the file alone, as it goes into the id of a context.
+    pub context: OnceLock<Arc<[u8]>>,
 }
 
 /// One object of a [`CaFile`]: its place among its kind.
