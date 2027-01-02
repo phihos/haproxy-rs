@@ -198,7 +198,7 @@ pub fn prepare(
             segment.reset_if_abandoned();
         }
         let Some(slot) = segment.take_slot() else {
-            let why = ", all slots are occupied\n";
+            let why = ", all slots are occupied";
             diag.warning(about(
                 "config: failed to get shm stats file slot for ",
                 path,
