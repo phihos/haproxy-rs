@@ -399,3 +399,12 @@ fn servers_share_what_a_ca_file_holds() {
     let second = trusted(client(&ca, Some(b"a.test"), true, true));
     assert!(!first.is_empty() && Arc::ptr_eq(&first, &second));
 }
+
+/// rustls would keep room for 256 sessions in each server's configuration,
+/// which no connection is made with as it is.
+#[test]
+fn no_session_cache_beside_the_one_of_each_thread() {
+    let kept = client(&ca(), None, true, true).base.resumption.clone();
+    let kept = format!("{kept:?}");
+    assert!(kept.contains("NoClientSessionStorage"), "{kept}");
+}

@@ -503,6 +503,9 @@ impl Client {
             .filter(|&g| g != 0);
         base.kx_selector = Shares::of(marked.collect());
         base.alpn_protocols = spec.alpn.to_vec();
+        // `make` says what a connection keeps; the builder's cache of 256
+        // sessions was 14 kB for each server and never looked at.
+        base.resumption = Resumption::disabled();
         base.max_fragment_size =
             (spec.max_record > 0).then(|| (spec.max_record as usize).clamp(27, 16384) + 5);
         // rustls refuses to make a connection of this, before it has written
