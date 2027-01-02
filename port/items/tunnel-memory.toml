@@ -1,0 +1,16 @@
+title = "Memory of a standing tunnel, the rest: WebSockets over HTTP/1, mode tcp, after a download"
+status = "ready"
+priority = 9
+depends_on = ["tcp-paths"]
+touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stream.c: stream_release_buffers()", "src/mux_pt.c", "src/ssl_sock.c"]
+vtc = []
+details = """
+Left by tcp-paths, 2 January; `tunnels.py --idle 2000` of compare-http-exchanges, kB a tunnel in C and ours, idle: WebSocket over HTTP/1 5.0 and 15.4, `mode tcp` 3.7 and 7.1. Such connections stay for hours, and a proxy holds a hundred thousand of them.
+1. WebSocket over HTTP/1: the future of `serve_request` (4.6 kB) lives on beside that of the tunnel (`run`, 5.1 kB, whose parts `up`, `down`, `closing` and `server_gone` are held side by side), `H1s` 456 B, the listing 360 B, `Session` 328 B, a slot block of a message 768 B. A tunnel needs nothing of the exchange before it: could it be served from the connection's task once `serve_request` has ended, with what it needs moved over? `server_gone` is rare: a box. Changes in session/ and stream/transfer belong to engine-steps while it is active: as few lines as possible.
+2. `mode tcp`: the future of `run` in tcp/stream.rs is 3.9 kB, of which `Stream` 1456 and `Pipe` 816.
+3. After 64 kB down: TLS 35 to 43 (C 32), WebSocket over HTTP/2 36 to 53 (C 46): what is kept, by whom (rustls' buffers, a grown output buffer, the allocator)?
+4. Tunnels over HTTP/2 and HTTP/3 servers, `mode tcp` with a filter, with `option splice-auto`, with send-proxy: one row each, to see that none is far off.
+5. CPU and p50 of small exchanges stay, with a twin. Descriptors and memory after clients which leave.
+"""

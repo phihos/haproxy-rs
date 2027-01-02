@@ -412,3 +412,7 @@ not change: 10.4 us a request in C, 13.4 in ours. HTTP/3 pays nothing extra for 
 **waiting-memory, 2 January 2027.** A small request which waits for its response, kB, C / before / after: 5.2 / 8.4 / 8.1, over TLS 32.6 / 17.5 /
 17.1. Of ours 4.5 kB are one box (`Stream` 1456 bytes, `forward` 2552), some 2.5 kB a dozen small blocks; C's structs come to 4.0. CPU and
 p50 did not change.
+
+**tcp-paths, 2 January 2027.** Small exchanges through `mode tcp`, by SNI and over WebSockets cost C's CPU or less. An idle tunnel held its two
+buffers for life: kB, C / before / after: `mode tcp` 3.7 / 47.9 / 7.1, with TLS at the bind line 31.8 / 62.6 / 17.6, WebSocket over HTTP/1 5.0 /
+21.6 / 15.4, over HTTP/2 27.0 / 26.1 / 19.3. An empty buffer now goes to a list of its thread.
