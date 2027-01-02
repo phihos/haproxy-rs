@@ -366,6 +366,11 @@ What the reference does, where guessing goes wrong:
   end; the reference agrees with itself on all of it).
 - C reads 16337 bytes into an empty buffer and what is free into one with something in it: a frame of 16000 bytes
   behind a head is cut in two, and a stream which is gone answers each part.
+- A connection error behind a stream which looked over (`GOAWAY` with code 5 where ours refused or reset the next
+  stream): frames behind a full stream buffer wait until the stream goes, and then find it closed. `-dt
+  h2:developer:complete -dt haterm:developer` on the reference (2>FILE in a wrapper for `REF=`) names the frame and
+  the state it met; the same options on ours give the same lines to compare. A backtrace shows nothing in our builds.
+- `JOBS=8` can give a case the port of a neighbour (`client trailing b'HTTP/1.1 200 ...`): take 4, and repeat such.
 - A comparison case of `cases_h2_random.py` is repeated alone with its name as argument (`h2frames.py cases_h2_random.py r352`,
   same `SEED` and `N`); `SHOW=1` runs the reference only, whatever `OURS` says.
 - A client which takes nothing gets RST_STREAM CANCEL after `timeout client`, `cL--` with the response all in.
