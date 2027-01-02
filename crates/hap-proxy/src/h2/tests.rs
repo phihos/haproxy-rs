@@ -661,3 +661,31 @@ fn a_client_which_takes_nothing_gets_one_buffer_a_stream() {
     conn.frame(frame_type::DATA, 0, 1, &vec![b'x'; size - 5018]);
     assert_eq!(conn.data_room(), 0);
 }
+
+/// `H2_CF_END_REACHED`: the input is used up only once nothing of it waits.
+/// Behind its end, what asks for no answer is taken while the output is full.
+#[test]
+fn the_end_of_the_input_waits_for_what_is_left_of_it() {
+    let (mut conn, mut demux) = open(config());
+    conn.out.resize(1 << 20, 0);
+    demux.buffer = frame(1, 5, 1, &block("GET"));
+    let mut events = Events::default();
+    demux.run(&mut conn, &parsing(), false, &mut events);
+    assert!(!demux.exhausted && events.new.is_empty());
+    demux.run(&mut conn, &parsing(), true, &mut events);
+    assert!(demux.exhausted && events.new.len() == 1);
+    // One which asks for an answer waits for room, as in C.
+    demux.buffer = frame(6, 0, 0, &[0; 8]);
+    demux.run(&mut conn, &parsing(), true, &mut events);
+    assert!(!demux.exhausted && !demux.buffer.is_empty());
+
+    // C runs no demultiplexer which waits for a stream to leave, but has one
+    // run with the last bytes and the end which came with them.
+    let (mut conn, mut demux) = open(config());
+    demux.too_many = true;
+    demux.run(&mut conn, &parsing(), true, &mut events);
+    assert!(!demux.exhausted);
+    demux.ended_with_data = true;
+    demux.run(&mut conn, &parsing(), true, &mut events);
+    assert!(demux.exhausted);
+}
