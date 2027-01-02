@@ -1,5 +1,5 @@
 title = "Find an idle server connection by its key without a walk"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["engine-steps"]
 touches = ["crates/hap-proxy/src/server/"]
