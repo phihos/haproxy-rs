@@ -1555,6 +1555,19 @@ and with `idle-ping`: 20 cases, 15 s.
 - Behaviour of idle connections: `softstop_clients.py REF OURS` (compare-master-worker; only its `spread` cases may differ)
   and `softstop_waiting.py` beside it.
 
+## The memory of a request which waits for its response
+
+- The figure: `scripts/retry_memory.py BINARY 1000 none-get` (also `none-filter-get`, `none-tls-get`, `none-buffer-get`);
+  reference and builds side by side, 2 to 13 s. Given up requests: `scripts/waiting_leave.py BINARY 22000`.
+- The blocks of one: `DHAT=FILE idle_memory.py BINARY active 1000` on a `quick` build with
+  `CARGO_PROFILE_QUICK_DEBUG=line-tables-only`, then `dhat_live.py FILE 1020 900 12`. The largest is the box of
+  `serve_request`: `Stream`, then `forward`, which is the two phases (`send_request`, `receive_response`).
+- Its size: `typesize.py SIZES 'session/mod.rs:<line>'`, `'forward.rs:<line>=<size>'` and down. A wait which is not
+  the one the request stands in costs as much: look at every `Suspend` near the largest (`--layout`).
+- What made it large and was not in the code being read: a wait whose rare arm is larger than the usual one (an
+  HTTP/2 server's inside `Source::fill_before`), an `async` block around a wait which keeps its limits beside it,
+  and a value of a rare branch made outside the branch's box.
+
 ## How a server's connection ends
 
 `python3 -B .claude/skills/compare-http-exchanges/scripts/server_ends.py [name-part...]` runs each kind of end

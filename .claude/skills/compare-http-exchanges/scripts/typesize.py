@@ -6,7 +6,10 @@
 
 The second argument is a part of the type's name; of several which have it, the first `async fn` is taken. DEPTH (default
 6) awaits deep, fields of MIN bytes and more (default 100). A field which is as large as two of what it names is a
-future taken by value in an `async fn`, which holds it twice.
+future taken by value in an `async fn`, which holds it twice. The instances of a generic `async` block
+have one name: `name=SIZE` takes the one of that size (the sizes are listed), and what is awaited is
+followed by its size. A `pin!`ned future has no type in the output: the futures of its size are named
+behind it, and the right one is asked for in a call of its own.
 
     typesize.py --layout sizes 'receive_response<h1::' [MIN]
 
@@ -22,12 +25,17 @@ FIELD = re.compile(r"print-type-size +(?:upvar|local|field) `(.*)`: (\d+) bytes(
 
 
 def read(path):
+    """{name: {size: variants}}"""
     types, variants = {}, None
     for line in open(path):
         line = line.rstrip("\n")
         if m := HEAD.match(line):
             variants = []
-            types[m[1]] = (int(m[2]), variants)
+            if int(m[2]) in types.setdefault(m[1], {}):
+                # The same again, of another crate's build: the first stays.
+                variants = None
+            else:
+                types[m[1]][int(m[2])] = variants
         elif variants is not None and (m := VARIANT.match(line)):
             variants.append((m[1], int(m[2]), []))
         elif variants and (m := FIELD.match(line)):
@@ -40,8 +48,13 @@ def short(name):
     return re.sub(r"\b(stream|h1|h2|quic|server)::", "", name)
 
 
-def show(types, names, name, depth, least, indent):
-    size, variants = types[name]
+def pick(types, name, size):
+    """The instance of `name` of `size` bytes, or the largest."""
+    return size if size in types[name] else max(types[name])
+
+
+def show(types, names, name, size, depth, least, indent):
+    variants = types[name][pick(types, name, size)]
     if not variants:
         return
     ordered = sorted(variants, key=lambda v: -v[1])
@@ -52,7 +65,10 @@ def show(types, names, name, depth, least, indent):
         print(" " * indent + "%6d %s: %s" % (bytes_, field, (inner or "")[:150]))
         found = inner and (inner if inner in types else names.get(short(inner)))
         if found and depth > 1:
-            show(types, names, found, depth - 1, least, indent + 4)
+            show(types, names, found, bytes_, depth - 1, least, indent + 4)
+        elif not inner and field in (".pinned", ".served"):
+            same = [n for n, sizes in types.items() if bytes_ in sizes and n.startswith("{async")]
+            print(" " * (indent + 4) + "of this size: " + ", ".join(same[:6]))
 
 
 def layout(path, wanted, least):
@@ -62,7 +78,8 @@ def layout(path, wanted, least):
         if m := HEAD.match(line.rstrip("\n")):
             if found:
                 break
-            on = wanted in m[1] and m[1].startswith("{async")
+            name, _, size = wanted.partition("=")
+            on = name in m[1] and m[1].startswith("{async") and (not size or int(size) == int(m[2]))
             if on:
                 print(m[2], m[1])
         elif not on:
@@ -93,13 +110,16 @@ def main():
     wanted = sys.argv[2]
     depth = int(sys.argv[3]) if len(sys.argv) > 3 else 6
     least = int(sys.argv[4]) if len(sys.argv) > 4 else 100
-    matches = [n for n in types if wanted in n]
+    wanted, _, size = wanted.partition("=")
+    size = int(size or 0)
+    matches = [n for n in types if wanted in n and (not size or size in types[n])]
     matches.sort(key=lambda n: not n.startswith("{async"))
     if not matches:
         sys.exit("no type has %r in its name" % wanted)
     names = {short(n): n for n in types}
-    print(types[matches[0]][0], matches[0])
-    show(types, names, matches[0], depth, least, 2)
+    sizes = sorted(types[matches[0]])
+    print(pick(types, matches[0], size), matches[0], "(instances: %s)" % sizes if len(sizes) > 1 else "")
+    show(types, names, matches[0], size, depth, least, 2)
 
 
 if __name__ == "__main__":
