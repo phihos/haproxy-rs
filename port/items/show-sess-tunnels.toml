@@ -1,5 +1,5 @@
 title = "show sess all of a tunnel: bytes and timeouts"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["tunnel-memory"]
 touches = ["crates/hap-proxy/src/cli/sessions/"]
