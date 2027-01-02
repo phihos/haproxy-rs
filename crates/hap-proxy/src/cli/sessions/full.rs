@@ -5,8 +5,11 @@ use super::*;
 
 /// How often the parts of C's stream have run by the time it has come to `stage`
 /// (`passes_*`, the first being the connections it has asked for).
-fn passes(stage: Stage) -> &'static str {
+fn passes(stage: Stage, doing: &Doing) -> &'static str {
     match stage {
+        // Behind a `101` once more than behind an accepted `CONNECT`.
+        Stage::Tunnel if doing.status == Some(101) => "p_con=2 p_stc=3 p_req=7 p_res=7 p_prp=6",
+        Stage::Tunnel if doing.http => "p_con=2 p_stc=3 p_req=6 p_res=6 p_prp=6",
         Stage::Cli => "p_con=1 p_stc=2 p_req=2 p_res=2 p_prp=2",
         Stage::Inspect | Stage::Tarpit | Stage::Body => "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1",
         Stage::Queued => "p_con=1 p_stc=1 p_req=1 p_res=1 p_prp=1",
@@ -184,7 +187,19 @@ impl Described<'_> {
             (true, Stage::Connecting) => 0x0010_0010,
             (true, _) if unfinished => 0x14010,
             (true, _) => 0x14110,
-        } | if match back {
+        };
+        if view.stage == Stage::Tunnel && self.doing.http {
+            // H1S_F_WANT_TUN or, behind an `Upgrade`, H1S_F_WANT_KAL, and what has been made
+            // of the head: H1S_F_EOM_SENT, H1S_F_HAVE_O_CONN, H1S_F_HAVE_WS_KEY and
+            // H1S_F_HAVE_CLEN.
+            flags = match (back, self.doing.status) {
+                (false, Some(101)) => 0xc010,
+                (false, _) => 0x4020,
+                (true, Some(101)) => 0x0001_c120,
+                (true, _) => 0x0001_4120,
+            };
+        }
+        flags |= if match back {
             true => self.doing.reused,
             false => self.entry.identity.front.later,
         } {
@@ -193,6 +208,7 @@ impl Described<'_> {
         } else {
             0
         };
+        let upgraded = view.stage == Stage::Tunnel;
         // A chunked message stands between its chunks, the client's and the one which goes to
         // the server without a `content-length`. `HTTP_MSGF_CNT_LEN`, `HTTP_MSGF_TE_CHNK`.
         let framing = self.entry.identity.front.flags;
@@ -214,7 +230,7 @@ impl Described<'_> {
             response
         };
         // H1S_F_HAVE_CHNK for H1S_F_HAVE_CLEN
-        if back && chunked && !connecting || !back && answer_chunked {
+        if !upgraded && (back && chunked && !connecting || !back && answer_chunked) {
             flags ^= 0x0003_0000;
         }
         let method = match back && connecting {
@@ -259,6 +275,15 @@ impl Described<'_> {
         // H1C_F_OUT_FULL, and H1C_F_IN_FULL of the side which waits for it.
         let held = view.client.sub & 2 != 0;
         let connection: u32 = match (back, view.stage) {
+            // H1C_F_WANT_FASTFWD and H1C_F_OUT_FULL
+            (false, Stage::Tunnel) => {
+                let fast = if view.passed[0] { 0x4000 } else { 0 };
+                fast | if end.sub & 2 != 0 { 0x2 } else { 0 }
+            }
+            (true, Stage::Tunnel) => {
+                let fast = if view.passed[1] { 0x4000 } else { 0 };
+                0x8000_0000 | fast | if end.sub & 2 != 0 { 0x2 } else { 0 }
+            }
             (true, _) => 0x8000_0000 | if held { 0x4000 } else { 0 },
             (false, Stage::Answering) => 0x20000 | if held { 0x2 } else { 0 },
             (false, _) => 0,
@@ -321,6 +346,8 @@ impl Described<'_> {
         let thread = self.entry.identity.thread;
         let flags = match view.stage {
             Stage::Internal(Role::Sink) => 0x1000_0300,
+            // CO_FL_PRIVATE: C keeps no server connection of `mode tcp` for another.
+            _ if back && !self.doing.http && view.stage != Stage::Cli => 0x1000_0300,
             _ => 0x300,
         };
         let mut state = (
@@ -550,7 +577,7 @@ impl Described<'_> {
                     0 => "0".to_owned(),
                     epoch => format!("{epoch:#x}"),
                 },
-                passes(view.stage),
+                passes(view.stage, self.doing),
             ),
         );
         if let Some(internal) = self.internal() {

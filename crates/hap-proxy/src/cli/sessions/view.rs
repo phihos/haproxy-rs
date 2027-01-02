@@ -13,6 +13,13 @@ use tokio::time::Instant;
 
 use crate::stream::registry::{Doing, Identity, Internal, Mux, Role, ServerSide, Wait};
 
+/// Whether the response has made a tunnel of an HTTP stream.
+fn is_tunnel(doing: &Doing) -> bool {
+    doing.status == Some(101)
+        || (doing.method == CONNECT && doing.status.is_some_and(|s| s / 100 == 2))
+}
+
+const CONNECT: u8 = 7;
 /// `GET` and `HEAD` of `enum http_meth_t`.
 const SAFE: [u8; 2] = [1, 2];
 
@@ -120,6 +127,9 @@ pub(super) struct View {
     pub server: End,
     pub connect_expiry: Option<i64>,
     pub task_expiry: Option<i64>,
+    /// Whether a tunnel of an HTTP stream has passed something of the request and of the
+    /// response.
+    pub passed: [bool; 2],
     /// The calls of the filter of an `fcgi-app`, of a stream which has that one alone.
     pub fcgi_filter: Option<u32>,
 }
@@ -168,7 +178,7 @@ impl Source<'_> {
                 Stage::Connecting
             }
             (Wait::Nothing | Wait::Body, ServerSide::Established) => {
-                if !self.doing.http {
+                if !self.doing.http || is_tunnel(self.doing) {
                     Stage::Tunnel
                 } else if self.doing.status.is_none() {
                     Stage::Awaiting
@@ -295,6 +305,7 @@ impl Source<'_> {
             server,
             connect_expiry: None,
             fcgi_filter: None,
+            passed: [false; 2],
             task_expiry: match role {
                 Role::Sink => None,
                 _ => read,
@@ -362,14 +373,18 @@ impl Source<'_> {
         }
 
         let mut transaction_flags = 0;
-        if SAFE.contains(&doing.method) {
+        if stage == Stage::Tunnel && http {
+            // TX_CON_WANT_TUN; no such response is one to cache.
+            transaction_flags |= 0x8000;
+            // SF_WEBSOCKET
+            flags |= if doing.websocket { 0x0040_0000 } else { 0 };
+        } else if SAFE.contains(&doing.method) {
             transaction_flags |= 0x3000;
         }
         if stage == Stage::Tarpit {
             transaction_flags |= 0x10;
         }
-        let tunnel = doing.status == Some(101)
-            || (doing.method == 7 && doing.status.is_some_and(|s| s / 100 == 2));
+        let tunnel = is_tunnel(doing);
         let (request_state, response_state) = match (stage, doing.status) {
             _ if tunnel => ("MSG_TUNNEL", "MSG_TUNNEL"),
             (Stage::Tarpit | Stage::Body, _) => ("MSG_BODY", "MSG_RPBEFORE"),
@@ -394,8 +409,9 @@ impl Source<'_> {
                 response.forward = -1;
             }
             Stage::Tunnel => {
-                request.flags = 0x0084_8101;
-                response.flags = 0x8004_8101;
+                // Over HTTP nothing is read or written until something passes.
+                request.flags = if http { 0x0084_8000 } else { 0x0084_8101 };
+                response.flags = if http { 0x8004_8000 } else { 0x8004_8101 };
                 request.forward = -1;
                 response.forward = -1;
             }
@@ -496,6 +512,14 @@ impl Source<'_> {
                 };
                 client.rex = read;
             }
+            Stage::Tunnel => {
+                // SC_FL_RCV_ONCE and SC_FL_NOHALF
+                client.flags = 0x1400;
+                client.endpoint = 0x5040_0041 | if doing.websocket { 0x2000 } else { 0 };
+                // SE_FL_NOT_FIRST, which every stream of HTTP/2 has in C.
+                client.endpoint |= if front.mux == Mux::H2 { 0x1000 } else { 0 };
+                client.rex = read;
+            }
             _ => {
                 // SC_FL_RCV_ONCE, and SC_FL_EOI once the request is whole.
                 client.flags = 0x400 | if complete { 0x2 } else { 0 };
@@ -575,6 +599,12 @@ impl Source<'_> {
                 match stage {
                     Stage::Tunnel => {
                         server.endpoint = 0x5060_0041;
+                        if http {
+                            server.flags = 0x1001;
+                            if server_mux != Mux::H1 {
+                                server.endpoint = 0x5040_0041;
+                            }
+                        }
                         server.rex = since;
                     }
                     Stage::Awaiting => {
@@ -636,6 +666,7 @@ impl Source<'_> {
             server,
             connect_expiry,
             task_expiry,
+            passed: [false; 2],
             fcgi_filter,
         }
     }

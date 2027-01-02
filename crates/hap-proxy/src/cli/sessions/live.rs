@@ -2,8 +2,9 @@
 //! carried where no stream counts it, and that a client takes no more of its response.
 //! A stream pays nothing for it.
 
-use hap_config::proxy::server::ProxyProtocol;
 use hap_net::carried;
+
+use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::Owner;
@@ -24,7 +25,8 @@ impl Described<'_> {
         match view.stage {
             Stage::Cli => self.asking(view),
             Stage::Inspect if !self.doing.http => self.inspected(view),
-            Stage::Tunnel if !self.doing.http => self.tunnel(view),
+            Stage::Tunnel if self.doing.http => self.upgraded(view),
+            Stage::Tunnel => self.tunnel(view),
             Stage::Internal(role) => self.one_connection(view, role),
             Stage::Service => self.answered(view),
             Stage::Answering => self.held_back(view),
@@ -51,65 +53,169 @@ impl Described<'_> {
     /// What `tcp-request content` has to look at so far.
     fn inspected(&self, view: &mut View) {
         if let Some(client) = self.client_socket()
-            && !self.headers().0
+            && !self.headers()
         {
             (view.client.input, view.request.held) = (client.read, client.read);
         }
     }
 
-    /// Whether a protocol header comes ahead of the client's bytes, and one ahead of those sent
-    /// to the server: the sockets count them, the stream does not.
-    fn headers(&self) -> (bool, bool) {
+    /// Whether a protocol header comes ahead of the client's bytes: the socket counts it, the
+    /// stream does not.
+    fn headers(&self) -> bool {
         let identity = &self.entry.identity;
         let listener = self.shared.listeners.get(identity.socket);
-        let accepted = listener.is_some_and(|l| match l.owner {
+        listener.is_some_and(|l| match l.owner {
             Owner::Frontend { proxy, bind } => {
                 let line = &self.shared.proxies[proxy].binds[bind];
                 line.accept_proxy || line.netscaler_cip.is_some()
             }
             _ => false,
-        });
-        let sends = ProxyProtocol::V1 | ProxyProtocol::V2;
-        let server = self.backend().zip(self.doing.server);
-        let sent = server.is_some_and(|(proxy, server)| {
-            let settings = &self.shared.proxies[proxy].servers[server].settings;
-            settings.proxy_protocol.intersects(sends)
-        });
-        (accepted, sent)
+        })
     }
 
-    fn tunnel(&self, view: &mut View) {
-        let Some(client) = self.client_socket() else {
+    /// What a tunnel of an HTTP stream has counted, and what its sockets say of the time.
+    fn upgraded(&self, view: &mut View) {
+        let [request, response] = self.passed();
+        (view.client.input, view.client.output) = (request, response);
+        (view.server.input, view.server.output) = (response, request);
+        // CF_READ_EVENT and CF_WRITE_EVENT, of a direction which has carried something behind
+        // its head. The multiplexer of HTTP/1 has asked to forward fast from then on.
+        // The request's head is noted before anything passes, the response's is a tunnel's
+        // first count.
+        let heads = self.doing.bytes;
+        if request > heads[0] {
+            view.request.flags |= 0x101;
+            view.client.flags &= !0x400;
+            if self.entry.identity.front.mux == Mux::H1 {
+                view.client.endpoint |= 0x0020_0000;
+            }
+            view.passed[0] = true;
+        }
+        if response > heads[1] {
+            view.response.flags |= 0x101;
+            view.passed[1] = true;
+        }
+        self.since_last(view);
+        self.blocked(view);
+        self.streaming(view, [request - heads[0], response - heads[1]]);
+    }
+
+    /// A direction of a tunnel whose peer takes no more: the side which writes waits for room
+    /// and the other one is not read.
+    fn blocked(&self, view: &mut View) {
+        let identity = &self.entry.identity;
+        // A connection which carries other streams too does not say.
+        let client = identity
+            .client_fd
+            .filter(|_| matches!(identity.front.mux, Mux::Pass | Mux::H1));
+        let server = self
+            .doing
+            .server_fd
+            .filter(|_| matches!(self.doing.server_mux, Mux::Pass | Mux::H1));
+        let full = [
+            client.map(|fd| carried(fd, false)),
+            server.map(|fd| carried(fd, true)),
+        ]
+        .map(|socket| socket.filter(|socket| socket.full));
+        let [to_client, to_server] = full;
+        if let Some(socket) = to_client {
+            self.hold(&mut view.client, &mut view.server, socket);
+        }
+        if let Some(socket) = to_server {
+            self.hold(&mut view.server, &mut view.client, socket);
+        }
+    }
+
+    /// `written` waits for room in its socket, and `read` is left alone until there is some.
+    fn hold(&self, written: &mut view::End, read: &mut view::End, socket: hap_net::Carried) {
+        // SUB_RETRY_SEND
+        written.sub |= 2;
+        if written.ioto != 0 {
+            let left = i64::from(written.ioto) - i64::from(socket.sent_ago);
+            (written.wex, written.wto, written.rto) = (Some(left), Some(left), Some(left));
+        }
+        // IOBUF_FL_FF_BLOCKED
+        written.iobuf = if self.doing.http { 0x4 } else { 0 };
+        read.flags |= NEED_ROOM;
+        read.sub &= !1;
+        read.rex = None;
+        // SE_FL_WANT_ROOM and SE_FL_RCV_MORE for SE_FL_MAY_FASTFWD_PROD and the like
+        read.endpoint = read.endpoint & !0x4000_0000 | 0x000c_0000;
+    }
+
+    /// The request's and the response's bytes, as the stream's task counts them.
+    fn passed(&self) -> [u64; 2] {
+        let passed = &self.entry.kill.passed;
+        [0, 1].map(|at| passed[at].load(Ordering::Relaxed))
+    }
+
+    /// The times of a tunnel count from what last passed, in either direction. A connection
+    /// which carries other streams too does not say.
+    fn since_last(&self, view: &mut View) {
+        let identity = &self.entry.identity;
+        let client = identity
+            .client_fd
+            .filter(|_| matches!(identity.front.mux, Mux::Pass | Mux::H1));
+        let server = self
+            .doing
+            .server_fd
+            .filter(|_| matches!(self.doing.server_mux, Mux::Pass | Mux::H1));
+        let ago = |fd, server| {
+            let socket = carried(fd, server);
+            socket.received_ago.min(socket.sent_ago)
+        };
+        let client = client.map(|fd| ago(fd, false));
+        let server = server.map(|fd| ago(fd, true));
+        let Some(ago) = client.into_iter().chain(server).min() else {
             return;
         };
-        let server = self.doing.server_fd.filter(|_| !self.doing.server_tls);
-        let server = server.map(|fd| carried(fd, true));
-        let (accepted, sent) = self.headers();
-        // What has been passed on tells how much has been read, where the socket cannot.
-        let read = match accepted {
-            false => client.read,
-            true => server.filter(|_| !sent).map_or(0, |server| server.written),
-        };
-        let passed = server
-            .filter(|_| !sent)
-            .map_or(read, |server| server.written);
-        let answered = server.map_or(client.written, |server| server.read);
-        (view.client.input, view.client.output) = (read, client.written);
-        (view.server.input, view.server.output) = (answered, passed);
+        for end in [&mut view.client, &mut view.server] {
+            if end.ioto != 0 && end.rex.is_some() {
+                let left = i64::from(end.ioto) - i64::from(ago);
+                (end.rex, end.rto) = (Some(left), Some(left));
+            }
+        }
+        let earliest = [view.client.rex, view.server.rex];
+        view.task_expiry = earliest.into_iter().flatten().chain(view.task_expiry).min();
+    }
+
+    /// A tunnel of `mode tcp`.
+    fn tunnel(&self, view: &mut View) {
+        let [request, response] = self.passed();
+        (view.client.input, view.client.output) = (request, response);
+        (view.server.input, view.server.output) = (response, request);
+        self.since_last(view);
+        self.blocked(view);
         // What was there when the connection was made went out in that pass, which cleared its
         // event. The kernel's clock is one of a few milliseconds.
-        let age = self.entry.identity.begun.elapsed().as_millis();
-        let last = age.saturating_sub(u128::from(client.received_ago));
-        if read != 0 && last <= u128::from(self.doing.connected_at) + 8 {
-            view.request.flags = 0x0084_8000;
+        if let Some(fd) = self.entry.identity.client_fd {
+            let age = self.entry.identity.begun.elapsed().as_millis();
+            let last = age.saturating_sub(u128::from(carried(fd, false).received_ago));
+            if request != 0 && last <= u128::from(self.doing.connected_at) + 8 {
+                view.request.flags = 0x0084_8000;
+            }
         }
         // A direction which has carried nothing shows no event and nothing written.
-        if let Some(server) = server {
-            if read == 0 {
-                view.request.flags = 0x0080_8000;
-            }
-            if server.read == 0 {
-                view.response.flags = 0x8000_8000;
+        if request == 0 {
+            view.request.flags = 0x0080_8000;
+            // SE_FL_RCV_MORE of a client which has not been read yet.
+            view.client.endpoint |= 0x0004_0000;
+        }
+        if response == 0 {
+            view.response.flags = 0x8000_8000;
+        }
+        self.streaming(view, [request, response]);
+    }
+
+    /// CF_STREAMER and CF_STREAMER_FAST, of a direction whose reads have filled three buffers.
+    fn streaming(&self, view: &mut View, passed: [u64; 2]) {
+        let enough = 3 * u64::from(self.shared.global.tune.bufsize);
+        for (channel, passed) in [&mut view.request, &mut view.response]
+            .into_iter()
+            .zip(passed)
+        {
+            if passed >= enough {
+                channel.flags |= STREAMING & !1;
             }
         }
     }
