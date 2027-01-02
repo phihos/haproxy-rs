@@ -1,5 +1,5 @@
 title = "Where reads of a filtered body end: an answer 500 where C serves the request"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["lua-arguments", "waiting-memory", "filters-rare"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/"]
