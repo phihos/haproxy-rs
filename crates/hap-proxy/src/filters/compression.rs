@@ -602,10 +602,6 @@ impl Filter for CompressionFilter {
         direction == self.direction && self.sees_body
     }
 
-    fn works_per_byte(&self, direction: Direction) -> bool {
-        direction == self.direction && self.encoder.as_ref().is_some_and(|e| e.stream.is_some())
-    }
-
     /// An empty piece is neither given to the encoder nor ends it.
     fn idles_on_nothing(&self) -> bool {
         true

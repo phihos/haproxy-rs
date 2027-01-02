@@ -398,9 +398,9 @@ HTTP/2 doubled the WINDOW_UPDATE writes until these waited for what follows them
 minutes later, 167 kB a connection, ours 83 and 189. Compare only runs of the same minute, C among them.
 
 A figure of `h1mixed.py` moves with the machine's load by a factor of four, both proxies alike: compare within one run, with
-a twin, and read the load first. Whether the length of a turn matters is quickest told by an environment variable in
-`Reader::owes_turn` for the experiment, one `quick` build and two wrapper scripts (January 2027: one read a turn instead of
-two took a fifth off the p50 beside compressed bodies).
+a twin, and read the load first. Whether the length of a turn matters is told quickest by an environment variable in `Reader::owes_turn`, one `quick` build
+and two wrapper scripts, but only a build with the release profile decides: in January 2027 one read a turn instead of two
+took a fifth off the p50 beside compressed bodies in a `quick` build and nothing in a release build.
 
 ## What a byte of a large body costs
 

@@ -1278,9 +1278,6 @@ pub(super) fn receive_response<'r>(
                     let data_filters = filters
                         .as_ref()
                         .filter(|f| f.filters_data(Direction::Response));
-                    source.set_long_work(
-                        data_filters.is_some_and(|f| f.works_per_byte(Direction::Response)),
-                    );
                     let mut nothing_new =
                         std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
                     // Bytes of the framing alone, a part of a chunk's size or of the trailers, wake no stream in C.
