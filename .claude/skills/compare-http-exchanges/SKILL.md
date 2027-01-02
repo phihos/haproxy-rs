@@ -1757,3 +1757,6 @@ for GET, POST in one write, POST in two and HTTP/2, ours as C's).
   while clients and servers leave at random moments.
 - `cases_timeline_idle.py` is for `timeline.py`. A purge delay must not end when a request does, or which comes first is
   chance in both proxies: the purge timer starts when the first connection is put away.
+- Memory (`rss` of `manykeys.py`, `keys_churn.py`) compares only builds of one kind: with the same code a stripped
+  debug build began 8 MB above a shipped one, which looks like growth of the change. Give both sides a shipped build,
+  or read growth within a run.
