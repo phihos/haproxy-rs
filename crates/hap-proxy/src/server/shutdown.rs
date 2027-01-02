@@ -41,6 +41,13 @@ impl Kill {
         self.calls.store(calls.wrapping_add(1), Ordering::Relaxed);
     }
 
+    /// The run of the task under way has been counted, and is going to be again: by what
+    /// takes over from what it has run so far.
+    pub fn ran_already(&self) {
+        let calls = self.calls.load(Ordering::Relaxed);
+        self.calls.store(calls.wrapping_sub(1), Ordering::Relaxed);
+    }
+
     pub fn calls(&self) -> u32 {
         self.calls.load(Ordering::Relaxed)
     }

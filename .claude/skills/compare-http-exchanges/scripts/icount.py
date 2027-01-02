@@ -21,7 +21,8 @@ dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client co
 (one line a request; default `option httplog` to a unix socket); `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
 closed), SIM=yes adds cache and branch misses. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS over 1 20). H2CONNS: that many client connections at once. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS 20). NBTHREAD=4: four threads. In the `close` modes CLIENT=tls makes the new connections over TLS.
 CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
-the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
+the kept connection Python's (HEADERS=browser gives its requests those of a browser, BODY=N makes
+them POSTs with a body of N bytes), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, threading, time, socket, signal, tempfile, glob, re, collections, shutil, random
 sys.dont_write_bytecode = True
 # glibc copies what is longer than some 4 kB with `rep movsb`, which callgrind counts once per byte: a value that grows past
@@ -130,6 +131,9 @@ def py_client(fe, n):
             s = context.wrap_socket(s)
         KEPT.append(s)
     req = b"GET /100 HTTP/1.1\r\nhost: a.example\r\n" + (BROWSER if os.environ.get("HEADERS") == "browser" else b"") + b"\r\n"
+    if os.environ.get("BODY"):
+        size = int(os.environ["BODY"])
+        req = b"POST" + req[3:-2] + b"content-length: %d\r\n\r\n" % size + b"y" * size
     for _ in range(n):
         KEPT[0].sendall(req)
         got = KEPT[0].recv(65536)

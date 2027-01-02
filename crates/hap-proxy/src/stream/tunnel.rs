@@ -19,7 +19,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::client::{Request, RequestError, Response};
+use super::client::{Kept, Request, RequestError, Response};
 use super::count::{Forwarding, Mux, counting};
 use super::ends::{Step, Steps};
 use super::rarely::rarely;
@@ -45,6 +45,12 @@ pub(super) enum Server {
         (H1Stream, Box<Lease>),
     ),
     H2(Box<Handle>),
+}
+
+/// A tunnel which an exchange has ended with.
+pub(crate) struct Standing {
+    pub(super) server: Server,
+    pub(super) kept: Kept,
 }
 
 /// The tunnel ended other than by both sides closing.

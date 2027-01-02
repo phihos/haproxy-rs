@@ -38,7 +38,7 @@ use crate::runtime::{Shared, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stick;
 use crate::stream::client::Client as _;
-use crate::stream::{Outcome, Stream};
+use crate::stream::{Outcome, Parked, Stream, run_tunnel};
 use crate::tcp::{self, handshake};
 use crate::trace::h1 as h1t;
 use hap_stick::Event;
@@ -1106,8 +1106,12 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
             }
             conn.front.reader.read_at_most(usize::MAX);
             // All a request needs is made with it and goes with its response.
-            let (served, outcome) = recycled(|| serve_request(conn, first)).await;
+            let (served, mut outcome, parked) = recycled(|| serve_request(conn, first)).await;
             conn = served;
+            // The exchange has made way for its tunnel, which takes far less.
+            if let Some(parked) = parked {
+                (conn, outcome) = tunnelled(conn, first, parked).await;
+            }
             conn.front.end();
             stopped = conn.front.stopped;
             if let Some(side) = &conn.front.reader.trace {
@@ -1115,7 +1119,8 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
             }
             match outcome {
                 Outcome::KeepAlive => {}
-                Outcome::Close => break,
+                // `tunnelled` has run it to another end.
+                Outcome::Close | Outcome::Tunnel => break,
                 Outcome::Unmade => {
                     let writer = &mut conn.front.writer;
                     rarely(refuse_unmade(&conn.shared, &mut conn.session, writer)).await;
@@ -1276,7 +1281,7 @@ async fn finish(mut conn: Box<Connection>, end: Request) {
 fn serve_request(
     mut conn: Box<Connection>,
     first: bool,
-) -> impl Future<Output = (Box<Connection>, Outcome)> {
+) -> impl Future<Output = (Box<Connection>, Outcome, Option<Box<Parked>>)> {
     async move {
         let Connection {
             shared,
@@ -1387,20 +1392,51 @@ fn serve_request(
                 }
             }
         };
-        let outcome = Stream::run_prepared(make, prepare, front).await;
-        let (mut refused, mut backend) = (None, 0);
-        if let Some(h1s) = &mut front.h1s {
-            h1s.counted = None;
-            (refused, backend) = (h1s.refused_body.take(), h1s.backend);
+        let mut parked = None;
+        let outcome = Stream::run_prepared(make, prepare, front, Some(&mut parked)).await;
+        // Of a tunnel, once it is over.
+        if parked.is_none() {
+            stream_over(shared, session, front, first);
         }
-        // `h1_report_glitch`
-        if let Some(refused) = refused {
-            capture_body(shared, session, (first, backend), *refused);
-            // The connection has counted it as it was refused.
-            session.counters.count(Event::Glitches(1), shared.clock);
-        }
-        (conn, outcome)
+        (conn, outcome, parked)
     }
+}
+
+/// What the connection does once the stream of a request is over.
+fn stream_over(shared: &Arc<Shared>, session: &mut Session, front: &mut Front, first: bool) {
+    let (mut refused, mut backend) = (None, 0);
+    if let Some(h1s) = &mut front.h1s {
+        h1s.counted = None;
+        (refused, backend) = (h1s.refused_body.take(), h1s.backend);
+    }
+    // `h1_report_glitch`
+    if let Some(refused) = refused {
+        capture_body(shared, session, (first, backend), *refused);
+        // The connection has counted it as it was refused.
+        session.counters.count(Event::Glitches(1), shared.clock);
+    }
+}
+
+/// Runs the tunnel a request has ended with, and hands the connection back. In a box of its
+/// own, which the connections without one do not know of.
+#[cold]
+#[inline(never)]
+fn tunnelled(
+    mut conn: Box<Connection>,
+    first: bool,
+    parked: Box<Parked>,
+) -> Pin<Box<dyn Future<Output = (Box<Connection>, Outcome)>>> {
+    Box::pin(async move {
+        let Connection {
+            shared,
+            session,
+            front,
+            ..
+        } = &mut *conn;
+        let outcome = run_tunnel(parked, shared, session, front).await;
+        stream_over(shared, session, front, first);
+        (conn, outcome)
+    })
 }
 
 #[cfg(test)]

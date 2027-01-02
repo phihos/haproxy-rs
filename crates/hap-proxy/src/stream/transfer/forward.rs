@@ -365,6 +365,12 @@ pub(super) fn forward<C: Client>(
                 }
                 Server::H2(handle) => tunnel::Server::H2(handle),
             };
+            // Run once the exchange is over, without the room it takes.
+            if C::PARKS {
+                let kept = C::kept(&client_request, &client_response);
+                stream.standing = Some(Box::new(tunnel::Standing { server: end, kept }));
+                return Some(Outcome::Tunnel);
+            }
             // Boxed: an upgrade is rare and a tunnel large.
             return Some(rarely(tunnel::run(stream, client_request, client_response, end)).await);
         }

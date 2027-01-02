@@ -26,7 +26,7 @@ use super::{
 use crate::log::payload;
 use crate::runtime::Shared;
 use crate::stream::client::{
-    APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
+    APPLICATION_KEEPS, Client, Kept, Request, RequestError, Response, SendError,
 };
 use crate::stream::rarely::rarely;
 
@@ -223,6 +223,32 @@ impl Front {
 impl Client for Front {
     type Request<'a> = H1Request<'a>;
     type Response<'a> = H1Response<'a>;
+
+    const PARKS: bool = true;
+
+    fn kept(request: &H1Request<'_>, response: &H1Response<'_>) -> Kept {
+        Kept {
+            read: request.read,
+            ended_data: request.ended_data,
+            held: request.held,
+            empties: request.empties,
+            room: request.room,
+            failed: request.failed,
+            follows: response.follows,
+        }
+    }
+
+    fn resumed(&mut self, kept: Kept) -> (H1Request<'_>, H1Response<'_>) {
+        let (mut request, mut response) = self.split();
+        request.read = kept.read;
+        request.ended_data = kept.ended_data;
+        request.held = kept.held;
+        request.empties = kept.empties;
+        request.room = kept.room;
+        request.failed = kept.failed;
+        response.follows = kept.follows;
+        (request, response)
+    }
 
     fn served_by(&mut self, backend: usize) {
         h1s_of(&mut self.h1s).backend = backend;

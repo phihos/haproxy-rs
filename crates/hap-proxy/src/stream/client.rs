@@ -395,6 +395,19 @@ pub trait Response {
     async fn finish(&mut self);
 }
 
+/// What the two halves of [`Client::split`] know beyond what the client itself holds: what a
+/// tunnel which is run on its own needs to take over from the exchange.
+#[derive(Debug, Default)]
+pub struct Kept {
+    pub(crate) read: usize,
+    pub(crate) ended_data: bool,
+    pub(crate) held: Option<usize>,
+    pub(crate) empties: bool,
+    pub(crate) room: Option<usize>,
+    pub(crate) failed: bool,
+    pub(crate) follows: bool,
+}
+
 /// A client connection for the time of one stream.
 pub trait Client {
     type Request<'a>: Request
@@ -405,6 +418,20 @@ pub trait Client {
         Self: 'a;
 
     fn split(&mut self) -> (Self::Request<'_>, Self::Response<'_>);
+
+    /// Whether a tunnel is run on its own once the exchange which made it has ended
+    /// (`stream::run_tunnel`): the caller of `Stream::run_prepared` then has to run it.
+    const PARKS: bool = false;
+
+    /// What the halves know which [`Client::resumed`] is to have.
+    fn kept(_request: &Self::Request<'_>, _response: &Self::Response<'_>) -> Kept {
+        Kept::default()
+    }
+
+    /// The halves again, as they were when `kept` was taken.
+    fn resumed(&mut self, _kept: Kept) -> (Self::Request<'_>, Self::Response<'_>) {
+        self.split()
+    }
 
     /// The stream is over, with `backend` as the last it had.
     fn served_by(&mut self, _backend: usize) {}
