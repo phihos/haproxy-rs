@@ -7,6 +7,7 @@
     CONNS=n                    n client connections in turns (one request at a time each: no batching)
     BATCH=1                    the CONNS requests at once, as streams of one QUIC connection (`http-reuse always`)
     UP=bytes                   a request body of that size
+    H2=1                       the same over HTTP/2 and TLS, to say what HTTP/3 pays extra
     KEEP=prefix                keeps the two dumps (prefix.low, prefix.high), for `qcg.py --again prefix N`
     TOP=n                      also the n functions with the most instructions of their own
     COPY=1                     instead: what is copied, calls and bytes per request by who asked (DHAT, --mode=copy); FRAMES=n of them;
@@ -37,6 +38,7 @@ UP = int(os.environ.get("UP", "0"))
 COPY = os.environ.get("COPY")
 CONNS = int(os.environ.get("CONNS", "1"))
 BATCH = os.environ.get("BATCH")
+H2 = os.environ.get("H2")
 
 
 def requests(clients, n):
@@ -83,7 +85,7 @@ defaults
   timeout server 100s
   timeout connect 10s
 frontend f
-  bind quic4@127.0.0.1:{QUIC} ssl crt {W}/s.pem alpn h3
+  bind {"" if H2 else "quic4@"}127.0.0.1:{QUIC} ssl crt {W}/s.pem alpn {"h2" if H2 else "h3"}
 {answer}"""
     open(f"{W}/under.cfg", "w").write(cfg)
     procs = []
@@ -100,6 +102,10 @@ frontend f
                                   f"{W}/under.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=open(W + "/vg.log", "w"))
         procs.append(under)
         client = client_cfg(FRONT, QUIC, reuse="  http-reuse always" if BATCH else "").replace("timeout connect 3s", "timeout connect 30s").replace("  log stdout format raw local0\n  option httplog\n", "")
+        if H2:
+            client = client.replace("server s quic4@127.0.0.1:%d ssl verify none alpn h3" % QUIC,
+                                    "server s 127.0.0.1:%d ssl verify none alpn h2" % QUIC)
+            assert "alpn h2" in client
         procs.append(start(REF, client, "cli"))
         time.sleep(5)
         wait_port(FRONT)

@@ -85,7 +85,7 @@ pub(super) struct App {
     pub(super) h3: h3::Connection,
     /// The streams carry HTTP/0.9 instead, and nothing of HTTP/3 is used.
     pub(super) hq: bool,
-    pub(super) streams: BTreeMap<u64, H3Stream>,
+    pub(super) streams: BTreeMap<u64, Box<H3Stream>>,
     /// That of the connection; each request has its own copy.
     pub(super) session: Session,
     pub(super) frontend: Arc<Totals>,
@@ -348,7 +348,8 @@ impl App {
         let (rx, refused) = self.h3.open(id);
         let request = rx.kind() == StreamKind::Request;
         let capacity = if request { self.capacity } else { 0 };
-        self.streams.insert(id, H3Stream::new(rx, capacity));
+        self.streams
+            .insert(id, Box::new(H3Stream::new(rx, capacity)));
         self.traced(traced::ATTACH, Some(id));
         if request {
             self.requested = true;

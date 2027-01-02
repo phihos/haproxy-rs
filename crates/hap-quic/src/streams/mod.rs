@@ -301,7 +301,7 @@ pub struct Mux {
     local: Local,
     remote: Remote,
     credit: Credit,
-    streams: BTreeMap<u64, Stream>,
+    streams: BTreeMap<u64, Box<Stream>>,
     tx: BTreeMap<u64, TxStream>,
     /// Where the data of a frame is put together when it is in two pieces of
     /// a send buffer.
@@ -453,7 +453,7 @@ impl Mux {
     #[cold]
     #[inline(never)]
     fn opening(&self, id: u64) {
-        if self.streams.get(&id).is_some_and(Stream::idle) {
+        if self.streams.get(&id).is_some_and(|s| s.idle()) {
             self.tell(Step::Opening, Some(id));
         }
     }
@@ -480,7 +480,8 @@ impl Mux {
             (true, true) => (0, self.remote.stream_data_uni),
             (true, false) => (self.local.stream_data_uni, 0),
         };
-        self.streams.insert(id, Stream::new(max_data, credit));
+        self.streams
+            .insert(id, Box::new(Stream::new(max_data, credit)));
         // Only what we may send on has send buffers.
         if local || !uni {
             self.tx.insert(id, TxStream::new(self.now_ms));
