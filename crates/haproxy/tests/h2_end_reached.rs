@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::process::Stdio;
@@ -98,4 +99,45 @@ fn a_request_held_at_the_limit_of_streams() {
         left_open(" tune.h2.fe.max-concurrent-streams 1\n", &sent),
         0
     );
+}
+
+/// Streams which have left between two turns of `max-frames-at-once` do not
+/// take the rest of the requests with them.
+#[test]
+fn answered_requests_do_not_drop_the_ones_left_over() {
+    let front = front();
+    let mut files = Files::new();
+    let config = files.write(
+        "h2-end-answered.cfg",
+        front,
+        &format!(
+            "global\n nbthread 1\n log stdout format raw daemon\n \
+             tune.h2.fe.max-frames-at-once 1\n\
+             defaults\n mode http\n log global\n log-format 'one %ST'\n \
+             timeout client 60s\n\
+             frontend f\n bind {front} proto h2\n http-request return status 200\n"
+        ),
+    );
+    let log = config.with_extension("log");
+    let _proxy = start(&config, Stdio::from(File::create(&log).unwrap()));
+    let lines = || {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.matches("one 200").count()
+    };
+    let mut client: TcpStream = connect(front);
+    let mut out = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    out.extend(frame(4, 0, 0, b""));
+    client.write_all(&out).unwrap();
+    let mut buffer = [0; 4096];
+    assert!(client.read(&mut buffer).unwrap() != 0);
+    let sent: Vec<u8> = (0..5).flat_map(|n| request(1 + 2 * n)).collect();
+    client.write_all(&sent).unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    client.set_read_timeout(Some(SOON)).unwrap();
+    while client.read(&mut buffer).unwrap() != 0 {}
+    let end = Instant::now() + SOON;
+    while lines() != 5 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(lines(), 5);
 }

@@ -121,7 +121,7 @@ pub struct Demux {
     pub exhausted: bool,
     /// The frame at hand waits for a stream to leave or to take what it holds
     /// (`H2_CF_DEM_BLOCK_ANY`).
-    blocked: bool,
+    pub blocked: bool,
     /// The end of the input was there with the last bytes of it, which C reads
     /// in one: the demultiplexer has one run with both.
     pub ended_with_data: bool,

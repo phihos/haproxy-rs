@@ -462,9 +462,10 @@ fn serve(
                     let conn = &mut *conn;
                     // C: h2_detach, h2c_is_dead: where the last stream leaves
                     // a connection whose input has ended, nothing of what is
-                    // left over is taken.
+                    // left over is taken. A demultiplexer which only gave up
+                    // its turn goes on: there C's streams seldom run first.
                     if closed
-                        && !demux.exhausted
+                        && demux.blocked
                         && conn.closed_streams
                         && conn.streams.is_empty()
                         && conn.pending() == 0
