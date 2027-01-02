@@ -410,7 +410,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         &mut self,
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
-    ) -> Before<impl Future<Output = Result<usize, ReadError>>> {
+    ) -> Before<
+        impl Future<Output = Result<Result<usize, ReadError>, impl Sized>>,
+        impl Future<Output = Result<usize, ReadError>>,
+    > {
         let idle = inactivity.map(|t| crate::clock::now() + t);
         match deadline.into_iter().chain(idle).min() {
             Some(at) => Before::Timed {
@@ -424,13 +427,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 pin_project_lite::pin_project! {
     /// [`Reader::fill_before`] under way.
     #[project = BeforeProjection]
-    pub(crate) enum Before<F> {
-        Timed { #[pin] wait: tokio::time::Timeout<F> },
+    pub(crate) enum Before<T, F> {
+        Timed { #[pin] wait: T },
         Unlimited { #[pin] wait: F },
     }
 }
 
-impl<F: Future<Output = Result<usize, ReadError>>> Future for Before<F> {
+impl<T, F, E> Future for Before<T, F>
+where
+    T: Future<Output = Result<F::Output, E>>,
+    F: Future<Output = Result<usize, ReadError>>,
+{
     type Output = F::Output;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
