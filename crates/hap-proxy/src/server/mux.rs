@@ -6,6 +6,7 @@
 //! mux_quic.c: qcm_strm_detach, which treat a connection alike
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -214,9 +215,37 @@ thread_local! {
     /// may use (`per_thr[].avail_conns`), in the order they were put here.
     static AVAILABLE: RefCell<Vec<Rc<Server>>> = const { RefCell::new(Vec::new()) };
     static NEXT: Cell<u64> = const { Cell::new(1) };
-    /// Those of the thread which wait without streams, by the name the idle
-    /// lists know them by.
-    static PARKED: RefCell<Vec<(Place, u64, Rc<Server>)>> = const { RefCell::new(Vec::new()) };
+    static PARKED: RefCell<Parking> = RefCell::default();
+}
+
+/// Those of a thread which wait without streams.
+#[derive(Default)]
+struct Parking {
+    /// By the name the idle lists of their server know them by.
+    waiting: HashMap<(Place, u64), Rc<Server>>,
+    /// Under which one of them waits, by [`Server::id`].
+    names: HashMap<u64, (Place, u64)>,
+}
+
+impl Parking {
+    fn add(&mut self, place: Place, name: u64, server: Rc<Server>) {
+        if let Some(before) = self.names.insert(server.id, (place, name)) {
+            self.waiting.remove(&before);
+        }
+        self.waiting.insert((place, name), server);
+    }
+
+    fn take(&mut self, place: Place, name: u64) -> Option<Rc<Server>> {
+        let server = self.waiting.remove(&(place, name))?;
+        self.names.remove(&server.id);
+        Some(server)
+    }
+
+    fn forget(&mut self, server: u64) {
+        if let Some(name) = self.names.remove(&server) {
+            self.waiting.remove(&name);
+        }
+    }
 }
 
 /// The waiting connection `id` of `place`, if it is one of this thread:
@@ -227,10 +256,7 @@ pub fn reclaim(
     id: u64,
     claim: oneshot::Sender<Claim>,
 ) -> Result<Option<Rc<Server>>, oneshot::Sender<Claim>> {
-    let found = PARKED.with_borrow_mut(|list| {
-        let at = list.iter().position(|&(p, i, _)| p == place && i == id)?;
-        Some(list.swap_remove(at).2)
-    });
+    let found = PARKED.with_borrow_mut(|parked| parked.take(place, id));
     let Some(server) = found else {
         return Err(claim);
     };
@@ -257,10 +283,7 @@ pub fn reclaim(
 /// Ends the waiting connection `id` of `place`, if it is one of this thread:
 /// its session has ended.
 pub(crate) fn destroy(place: Place, id: u64) {
-    let server = PARKED.with_borrow_mut(|list| {
-        let at = list.iter().position(|&(p, i, _)| p == place && i == id)?;
-        Some(list.swap_remove(at).2)
-    });
+    let server = PARKED.with_borrow_mut(|parked| parked.take(place, id));
     if let Some(server) = server {
         release(&server);
     }
@@ -276,7 +299,7 @@ pub(crate) fn release(server: &Server) {
 
 /// Takes a connection off those which wait on this thread.
 pub(crate) fn unparked(id: u64) {
-    PARKED.with_borrow_mut(|list| list.retain(|(_, _, s)| s.id != id));
+    PARKED.with_borrow_mut(|parked| parked.forget(id));
 }
 
 /// The first connection of the thread with room for `place` and `key`, off the
@@ -572,8 +595,8 @@ impl Server {
         // A task which listens already has nothing to be told.
         let told = match parked {
             Some((receiver, id)) => {
-                let waiting = (state.place, id, self.clone());
-                PARKED.with_borrow_mut(|list| list.push(waiting));
+                let (place, server) = (state.place, self.clone());
+                PARKED.with_borrow_mut(|parked| parked.add(place, id, server));
                 state.name = Some(id);
                 let new = receiver.is_some();
                 if let Some(receiver) = receiver {

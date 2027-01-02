@@ -10,9 +10,11 @@
 //! kill_random_idle_conn
 
 mod keeper;
+mod list;
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -35,6 +37,7 @@ use tokio::time::Instant;
 
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::keeper::Ticket;
+use crate::server::idle::list::List;
 use crate::server::mux::{self, Parked, Server};
 
 /// What makes a connection fit a request (`be_calculate_conn_hash`).
@@ -46,8 +49,23 @@ pub struct Key {
     extra: Option<Box<Extra>>,
 }
 
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match &self.address {
+            Address::V4(ip) => ip.hash(state),
+            Address::V6(ip) => ip.hash(state),
+            Address::Unix(path) | Address::Abns(path) | Address::Abnsz(path) => path.hash(state),
+            Address::Fd(fd) | Address::Sockpair(fd) => fd.hash(state),
+            Address::Unresolved(_) | Address::Rhttp => {}
+        }
+        std::mem::discriminant(&self.address).hash(state);
+        self.port.hash(state);
+        self.extra.hash(state);
+    }
+}
+
 /// The rest of a [`Key`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Extra {
     /// The value of `pool-conn-name`.
     pub name: Option<Vec<u8>>,
@@ -85,7 +103,7 @@ impl Key {
 }
 
 /// The server a connection belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Place {
     pub backend: usize,
     pub server: usize,
@@ -251,7 +269,7 @@ impl Lease {
 }
 
 /// How long an idle connection may be taken by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Idle,
     Safe,
@@ -363,28 +381,33 @@ enum Claimer {
     Kept(Ticket),
 }
 
+impl list::Listed for Entry {
+    fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    fn key(&self) -> &Key {
+        &self.key
+    }
+
+    fn bound(&self) -> bool {
+        self.bound
+    }
+
+    fn named(&mut self, name: u64) {
+        self.id = name;
+    }
+
+    fn name(&self) -> u64 {
+        self.id
+    }
+}
+
 #[derive(Default)]
 struct Thread {
     group: usize,
-    /// In the order they were put here, which is the order they are taken and
-    /// purged in: mostly from the front, of which there are as many as
-    /// requests under way.
-    entries: VecDeque<Entry>,
+    entries: List<Entry>,
     purging: bool,
-}
-
-impl Thread {
-    /// `others` if it is not the caller's thread.
-    fn first(&self, kind: Kind, key: &Key, others: bool) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|e| e.kind == kind && e.key == *key && !(others && e.bound))
-    }
-
-    /// Whether it holds connections others may take.
-    fn shares(&self) -> bool {
-        self.entries.iter().any(|e| e.kind != Kind::Private)
-    }
 }
 
 /// The counts `show stat` has of a server's connections.
@@ -442,8 +465,10 @@ impl Lists {
         entry
     }
 
-    fn remove(&mut self, thread: usize, at: usize) -> Option<Entry> {
-        let entry = self.threads[thread].entries.remove(at)?;
+    /// Takes the connection named `id` off the lists of `thread`, if it is
+    /// there.
+    fn remove_id(&mut self, thread: usize, id: u64) -> Option<Entry> {
+        let entry = self.threads.get_mut(thread)?.entries.remove(id)?;
         match entry.kind {
             Kind::Idle => self.idle -= 1,
             Kind::Safe => self.safe -= 1,
@@ -452,25 +477,10 @@ impl Lists {
         Some(entry)
     }
 
-    fn remove_id(&mut self, thread: usize, id: u64) -> Option<Entry> {
-        let at = self
-            .threads
-            .get(thread)?
-            .entries
-            .iter()
-            .position(|e| e.id == id)?;
-        self.remove(thread, at)
-    }
-
     /// The oldest shared connection of `thread`.
     fn oldest(&mut self, thread: usize) -> Option<Entry> {
-        let at = self
-            .threads
-            .get(thread)?
-            .entries
-            .iter()
-            .position(|e| e.kind != Kind::Private)?;
-        self.remove(thread, at)
+        let id = self.threads.get(thread)?.entries.oldest_shared()?;
+        self.remove_id(thread, id)
     }
 
     /// One period of `pool-purge-delay` is over on `thread`: closes half of the
@@ -485,11 +495,7 @@ impl Lists {
             self.need = ((self.need + self.max_used) / 2).max(self.max_used);
             self.max_used = self.used;
             if spare > 0 {
-                let here = self.threads[thread]
-                    .entries
-                    .iter()
-                    .filter(|e| e.kind != Kind::Private)
-                    .count() as u32;
+                let here = self.threads[thread].entries.shared();
                 let most = spare as u32 * here / idle + 1;
                 for _ in 0..most {
                     if self.oldest(thread).is_none() {
@@ -498,7 +504,7 @@ impl Lists {
                 }
             }
         }
-        self.threads[thread].shares()
+        self.threads[thread].entries.shared() != 0
     }
 }
 
@@ -578,7 +584,7 @@ impl Pool {
     /// How many shared connections wait on each of `threads` (`curr_idle_thr`).
     pub fn idle_by_thread(&self, threads: usize) -> Vec<usize> {
         let lists = self.lists.lock();
-        let shared = |t: &Thread| t.entries.iter().filter(|e| e.kind != Kind::Private).count();
+        let shared = |t: &Thread| t.entries.shared() as usize;
         (0..threads)
             .map(|at| lists.threads.get(at).map_or(0, shared))
             .collect()
@@ -593,7 +599,7 @@ impl Pool {
     pub(crate) fn waiting(&self, mut each: impl FnMut(Waits)) {
         let lists = self.lists.lock();
         for (thread, held) in lists.threads.iter().enumerate() {
-            for entry in &held.entries {
+            for entry in held.entries.iter() {
                 each(Waits {
                     fd: entry.fd,
                     thread,
@@ -646,19 +652,12 @@ impl Pool {
             Wanted::Safe => &[Kind::Safe],
         };
         let mut lists = self.lists.lock();
-        // A kind of which nothing waits is not looked for: a look goes through the whole list.
-        let waiting = |kind: Kind| match kind {
-            Kind::Idle => lists.idle != 0,
-            Kind::Safe => lists.safe != 0,
-            Kind::Private => true,
-        };
         let of = |lists: &Lists, at: usize| {
-            kinds
-                .iter()
-                .filter(|&&kind| waiting(kind))
-                .find_map(|&kind| lists.threads.get(at)?.first(kind, key, at != thread.index))
+            let entries = &lists.threads.get(at)?.entries;
+            let first = |&kind: &Kind| entries.first(kind, key, at != thread.index);
+            kinds.iter().find_map(first)
         };
-        let mut found = of(&lists, thread.index).map(|at| (thread.index, at));
+        let mut found = of(&lists, thread.index).map(|id| (thread.index, id));
         // `pool-low-conn` keeps the few there are for their own threads while
         // new ones can be had, which those of reverse HTTP cannot.
         let connects = key.address != Address::Rhttp;
@@ -671,22 +670,22 @@ impl Pool {
                 );
             let count = lists.threads.len();
             let next = lists.next_takeover.get(thread.group).copied().unwrap_or(0);
-            let others = (0..count).map(|at| (next + at) % count.max(1));
+            let others = (0..count)
+                .map(|at| (next + at) % count.max(1))
+                .filter(|&at| at != thread.index);
             let own = |at: &usize| lists.threads[*at].group == thread.group;
-            let (near, far): (Vec<usize>, Vec<usize>) =
-                others.filter(|&at| at != thread.index).partition(own);
-            let far = if everyone { far } else { Vec::new() };
+            let near = others.clone().filter(own);
+            let far = others.filter(|at| everyone && !own(at));
             found = near
-                .into_iter()
                 .chain(far)
-                .find_map(|other| of(&lists, other).map(|at| (other, at)));
+                .find_map(|other| of(&lists, other).map(|id| (other, id)));
         }
-        let (from, at) = found?;
+        let (from, id) = found?;
         if lists.next_takeover.len() <= thread.group {
             lists.next_takeover.resize(thread.group + 1, 0);
         }
         lists.next_takeover[thread.group] = from + 1;
-        let entry = lists.remove(from, at)?;
+        let entry = lists.remove_id(from, id)?;
         lists.count_used();
         Some((from, entry))
     }
@@ -808,7 +807,7 @@ impl Owned {
             lists
                 .threads
                 .get(own.thread)
-                .is_some_and(|t| t.entries.iter().any(|e| e.id == own.id))
+                .is_some_and(|t| t.entries.get(own.id).is_some())
         });
     }
 }
@@ -860,10 +859,11 @@ impl Private {
             .filter(|own| own.place == place)
             .any(|own| {
                 let lists = pool(shared, place).lists.lock();
-                lists
+                let entry = lists
                     .threads
                     .get(own.thread)
-                    .is_some_and(|t| t.entries.iter().any(|e| e.id == own.id && e.key == *key))
+                    .and_then(|t| t.entries.get(own.id));
+                entry.is_some_and(|e| e.key == *key)
             })
     }
 
@@ -941,7 +941,7 @@ impl Private {
                 let fits = lists
                     .threads
                     .get(own.thread)
-                    .and_then(|t| t.entries.iter().find(|e| e.id == own.id))
+                    .and_then(|t| t.entries.get(own.id))
                     .map(|e| e.key == *key);
                 match fits {
                     Some(true) => lists.remove_id(own.thread, own.id),
@@ -1125,8 +1125,7 @@ fn wanted(shared: &Arc<Shared>, thread: ThreadInfo, safe: bool, lease: &Lease) -
         let entries = &lists.thread(thread).entries;
         // Each thread may have one of each kind; more only while they may be
         // needed.
-        let first = !entries.iter().any(|e| e.kind == Kind::Safe)
-            && (safe || !entries.iter().any(|e| e.kind == Kind::Idle));
+        let first = entries.count(Kind::Safe) == 0 && (safe || entries.count(Kind::Idle) == 0);
         let needed =
             room && (lease.reversed || used + idle <= used.max(need) + settings.pool_low_conn);
         if !first && !needed {
@@ -1155,14 +1154,14 @@ fn add(
     let (id, purge) = {
         let mut lists = pool(shared, place).lists.lock();
         lists.next_id += 1;
-        let id = lists.next_id;
+        let serial = lists.next_id;
         match kind {
             Kind::Idle => lists.idle += 1,
             Kind::Safe => lists.safe += 1,
             Kind::Private => lists.private += 1,
         }
         let entry = Entry {
-            id,
+            id: 0,
             kind,
             key: lease.key.clone(),
             bound: lease.bound,
@@ -1174,7 +1173,7 @@ fn add(
             claim,
         };
         let slot = lists.thread(thread);
-        slot.entries.push_back(entry);
+        let id = slot.entries.push(serial, entry);
         let purge = kind != Kind::Private && delay != 0 && !slot.purging;
         slot.purging |= purge;
         (id, purge)
@@ -1300,15 +1299,18 @@ mod tests {
             lists
                 .thread(ThreadInfo { index: 0, group: 0 })
                 .entries
-                .push_back(Entry {
-                    id: id as u64,
-                    kind,
-                    key: key(),
-                    bound: false,
-                    fd: -1,
-                    open: None,
-                    claim: Claimer::Task(claim),
-                });
+                .push(
+                    id as u64 + 1,
+                    Entry {
+                        id: id as u64,
+                        kind,
+                        key: key(),
+                        bound: false,
+                        fd: -1,
+                        open: None,
+                        claim: Claimer::Task(claim),
+                    },
+                );
         }
         lists
     }
