@@ -1,5 +1,5 @@
 title = "Memory of a request kept for a retry, and retry conditions not compared yet"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["retry-rest", "h2-download", "request-lines"]
 touches = ["crates/hap-proxy/src/stream/transfer/"]
