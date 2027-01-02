@@ -689,9 +689,17 @@ fn serve(
                         demux.ended_with_data = !waited;
                     }
                     Event::Read(n) => {
-                        link.borrow_mut().read_waited = waited;
+                        let mut conn = link.borrow_mut();
+                        conn.read_waited = waited;
                         looks = true;
                         reads.read(n, room, config.bufsize);
+                        // C: raw_sock_from_buf marks the socket as read out
+                        // where a write fails: one more read, and no other.
+                        if conn.err_pending {
+                            conn.broken = true;
+                            closed = true;
+                            demux.ended_with_data = true;
+                        }
                     }
                     Event::Turn => reads = ReadTurn::default(),
                     // A stream has something to say, which C's connection is at
