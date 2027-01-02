@@ -92,3 +92,70 @@ fn a_body_which_ends_short_of_its_length_is_not_a_request() {
     let row = said.lines().find(|l| l.starts_with("l,FRONTEND,")).unwrap();
     assert_eq!(row.split(',').nth(column), Some("1"), "{row}");
 }
+
+/// C's buffer holds what came with the head before the service runs: it neither ends the wait for the
+/// rest nor resets the stream, and the empty frame which ends the request is a byte of `bin`.
+#[test]
+fn the_body_which_came_with_the_head_does_not_end_the_wait_for_the_rest() {
+    let (front, cli) = (front(), front());
+    let mut files = Files::new();
+    let script = files.write(
+        "service-held.lua",
+        front,
+        "core.register_service('ok', 'http', function(a) a:set_status(200) \
+         a:add_header('content-length', '2') a:start_response() a:send('ok') end)\n",
+    );
+    let text = format!(
+        "global\n stats socket {cli}\n lua-load {}\ndefaults\n mode http\n timeout client 5s\n \
+         timeout server 5s\n timeout connect 5s\nfrontend l\n bind {front} proto h2\n \
+         http-request use-service lua.ok\n",
+        script.display()
+    );
+    let config = files.write("service-held.cfg", front, &text);
+    let _proxy = start(&config, Stdio::null());
+    let mut head = Vec::new();
+    for (name, value) in [
+        (":method", "POST"),
+        (":scheme", "http"),
+        (":path", "/u"),
+        (":authority", "a"),
+        ("content-length", "10"),
+    ] {
+        head.extend([0, name.len() as u8]);
+        head.extend(name.as_bytes());
+        head.push(value.len() as u8);
+        head.extend(value.as_bytes());
+    }
+    let mut client = connect(front);
+    let mut sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    sent.extend(frame(4, 0, 0, b""));
+    sent.extend(frame(1, 4, 1, &head));
+    sent.extend(frame(0, 0, 1, b"0123456789"));
+    client.write_all(&sent).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    client.write_all(&frame(0, 1, 1, b"")).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let mut got = Vec::new();
+    let _ = client.read_to_end(&mut got);
+    let mut rest = &got[..];
+    while rest.len() >= 9 {
+        assert_ne!(rest[3], 3, "the stream was reset: {got:?}");
+        let length = u32::from_be_bytes([0, rest[0], rest[1], rest[2]]);
+        rest = &rest[9 + length as usize..];
+    }
+    let mut asked = connect(cli);
+    asked.write_all(b"show stat\n").unwrap();
+    let mut said = String::new();
+    asked.read_to_string(&mut said).unwrap();
+    let column = said
+        .lines()
+        .next()
+        .unwrap()
+        .split(',')
+        .position(|name| name == "bin")
+        .unwrap();
+    let row = said.lines().find(|l| l.starts_with("l,FRONTEND,")).unwrap();
+    assert_eq!(row.split(',').nth(column), Some("75"), "{row}");
+}

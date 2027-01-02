@@ -475,6 +475,13 @@ fn hand_over(stream: &mut Stream<'_>, filters: &Option<Filters>, io: &mut Io) ->
     Ok(())
 }
 
+/// What the log counts of a piece of the request's body: an end which comes by itself takes a byte
+/// of it (C: htx_set_eom).
+fn body_bytes(piece: &Message, multiplexed: bool) -> u64 {
+    let bare_end = piece.is_empty() && piece.eom() && multiplexed;
+    log::payload(piece) + u64::from(bare_end)
+}
+
 /// Serves the stream with `service`, whose rules and those before it are done.
 pub(super) async fn run<C: Client>(
     stream: &mut Stream<'_>,
@@ -828,7 +835,11 @@ pub(super) async fn run<C: Client>(
                 }
                 Some(Ok(())) => {
                     active = Instant::now();
-                    let got = log::payload(&chunk).saturating_sub(held);
+                    // An end which comes by itself takes a byte (C: htx_set_eom).
+                    let got = match chunk.is_empty() {
+                        true => body_bytes(&chunk, response.multiplexed()),
+                        false => log::payload(&chunk).saturating_sub(held),
+                    };
                     stream.record.bytes_in += got;
                     stream.sent.req_out += got;
                     stream.hardening[0] = Some(request.hardening());
@@ -903,11 +914,31 @@ pub(super) async fn run<C: Client>(
         if response.is_tunnel() {
             return Outcome::Close;
         }
+        // What a multiplexer holds of the body was in C's request buffer before the service ran:
+        // only what comes after it ends the wait. One buffer of it is counted.
+        if response.multiplexed() {
+            let mut first = true;
+            while !request.complete() {
+                let mut sink = Message::new(shared.message_capacity());
+                let received = tokio::select! {
+                    biased;
+                    received = request.receive(&mut sink, None) => received,
+                    // One turn for what the stream keeps of a frame (C: h2_rcv_buf).
+                    () = tokio::task::yield_now() => break,
+                };
+                if received.is_err() || sink.is_empty() && !sink.eom() {
+                    break;
+                }
+                if std::mem::take(&mut first) {
+                    stream.record.bytes_in += body_bytes(&sink, response.multiplexed());
+                }
+            }
+        }
         if !request.complete() {
             let mut sink = Message::new(shared.message_capacity());
             match request.receive(&mut sink, timeout).await {
                 Ok(()) => {
-                    stream.record.bytes_in += log::payload(&sink);
+                    stream.record.bytes_in += body_bytes(&sink, response.multiplexed());
                     stream.both(|c| c.failed_responses += 1);
                     stream.server_abort();
                 }
