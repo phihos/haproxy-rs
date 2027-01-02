@@ -1,5 +1,5 @@
 title = "HTTP/2 frames of a body: settings against zero copy, small windows, the statistics page"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["h2-bulk-last", "body-ends"]
 touches = ["crates/hap-proxy/src/haterm/", "crates/haproxy/tests/"]
