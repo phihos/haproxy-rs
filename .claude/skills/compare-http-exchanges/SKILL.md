@@ -1743,3 +1743,17 @@ and waits for it; for continuous streams run `h2load` by hand against the proxy 
 
 How often a stream's task runs for a request needs no tracing: `%[cpu_calls]` in both `log-format` strings (2, 2, 3 and 2
 for GET, POST in one write, POST in two and HTTP/2, ours as C's).
+
+## The idle pools with many keys
+
+- `scripts/manykeys.py BINARY KEYS THREADS REQUESTS [h2]` is what a look-up by key costs: `pool-conn-name path`, all
+  connections made at once and kept, then random keys on four client connections. January 2027, 9,000 keys, before the
+  index: a walk over the thread's list took 70 us a request at one thread and 140 at four.
+- Keeping thousands of connections takes: all in use at once (an origin which holds the marked requests, clients as
+  streams of one HTTP/2 connection with `tune.h2.fe.max-concurrent-streams` raised), so that the server's estimate of
+  those needed is that high, and `tune.pool-high-fd-ratio 100`, else none is kept above a quarter of the descriptors.
+- `scripts/reuse_random.py SEED N [OURS]`: random requests of several keys over `pool-max-conn`, `pool-low-conn` and the
+  purge; `OURS` = the reference shows what is timing. `scripts/keys_churn.py BINARY SECONDS [h2]`: descriptors and memory
+  while clients and servers leave at random moments.
+- `cases_timeline_idle.py` is for `timeline.py`. A purge delay must not end when a request does, or which comes first is
+  chance in both proxies: the purge timer starts when the first connection is put away.
