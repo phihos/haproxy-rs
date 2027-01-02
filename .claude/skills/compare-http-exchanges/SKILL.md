@@ -397,6 +397,11 @@ HTTP/2 doubled the WINDOW_UPDATE writes until these waited for what follows them
 `stall_memory.py` figures move with the machine, for the reference too: on one day `h2-unread` of C gave 68 and, ninety
 minutes later, 167 kB a connection, ours 83 and 189. Compare only runs of the same minute, C among them.
 
+A figure of `h1mixed.py` moves with the machine's load by a factor of four, both proxies alike: compare within one run, with
+a twin, and read the load first. Whether the length of a turn matters is quickest told by an environment variable in
+`Reader::owes_turn` for the experiment, one `quick` build and two wrapper scripts (January 2027: one read a turn instead of
+two took a fifth off the p50 beside compressed bodies).
+
 ## What a byte of a large body costs
 
 Count before changing: a shim in your scratch directory (C, never in the tree) which wraps `memcpy`, `memmove`, `recv*`,
