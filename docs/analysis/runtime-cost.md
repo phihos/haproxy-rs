@@ -408,3 +408,7 @@ An emptied output buffer is given back, a blocked one holds what waits and no mo
 after: idle 33.9 / 34.6 / 30.4, a request waiting 52.0 / 42.7 / 38.9, a stalled download 73.4 / 63.3 / 52.0. CPU of 64 streams at once did
 not change: 10.4 us a request in C, 13.4 in ours. HTTP/3 pays nothing extra for handing requests to tasks; of the 21k instructions above C
 11k are in the stream engine, timers and wakes, where HTTP/2 has them too (`engine-steps`), 9k spread over the QUIC multiplexer.
+
+**waiting-memory, 2 January 2027.** A small request which waits for its response, kB, C / before / after: 5.2 / 8.4 / 8.1, over TLS 32.6 / 17.5 /
+17.1. Of ours 4.5 kB are one box (`Stream` 1456 bytes, `forward` 2552), some 2.5 kB a dozen small blocks; C's structs come to 4.0. CPU and
+p50 did not change.

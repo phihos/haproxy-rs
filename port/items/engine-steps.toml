@@ -2,7 +2,7 @@ title = "Instructions of the stream engine: half as many again as C's for each r
 status = "ready"
 priority = 8
 depends_on = ["waiting-memory", "h3-many-streams"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-http/src/message/", "crates/hap-proxy/src/session/"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-http/src/message/", "crates/hap-proxy/src/session/"]
 subsystems = []
 upstream = ["src/stream.c: process_stream()", "src/http_ana.c", "src/stconn.c", "src/task.c"]
 vtc = []
@@ -13,4 +13,5 @@ Figures with one process on one core: 64 HTTP/3 streams 10.4 us in C and 13.4 in
 2. One table: what happens in the engine for a small request between the head's arrival and its end, step by step, with instructions of ours and C (`steps.py` of compare-quic-interop, `split.py`, callgrind). What does ours do twice, or for a feature the configuration does not have (filters, records, compression, tables, splicing)? These belong decided once, when the configuration is loaded or the request starts.
 3. Mend the largest. Aim: at most C's plus a tenth, and CPU below C's. Instruction counts have misled before (docs/analysis/runtime-cost.md): a change stays if CPU or p50 of the shipped build shows it, or if it is simpler.
 4. Turns: how often is a stream's task run for a request and what for, C beside it.
+5. Memory on the same way, from waiting-memory: a request which waits for its response holds 8.1 kB in ours and 5.2 in C. The future of the response (840 bytes) keeps what the head and rare paths need beside the main wait: taken message 80, splicing 88, forwarding 56, lane 32, and `pass_on` (831) is nearly as large. Splitting `receive_response` into head and body serves both this and point 3. `Stream` is 1456 bytes (log record 240, tracked counters 112, server connection and the two messages 80 each), C's stream and http_txn 1288. A filter which only traces adds 1.2 kB, in C nothing.
 """
