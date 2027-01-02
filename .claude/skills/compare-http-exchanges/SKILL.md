@@ -1763,6 +1763,16 @@ every chain which passes a pattern (HTTP/2, 64 streams on both sides: the trees 
 `h2churn.py mem BINARY...` gives the memory of a connection with 0, 1, 8 and 100 waiting streams, and
 `h2churn.py reset 15 SEED BINARY...` opens and resets streams in any order and prints memory and descriptors.
 
+When an HTTP/2 client's end counts: C takes it in once the demultiplexer has stopped for want of input
+(`H2_CF_END_REACHED`), so cases with frames left over belong to anything which touches the end of a connection: several
+requests and `SHUT_WR` in one piece with `tune.h2.fe.max-frames-at-once 1`, and `tune.h2.fe.max-concurrent-streams 1` with
+`HEADERS RST HEADERS RST HEADERS` (`crates/haproxy/tests/h2_end_reached.rs`). The reference reads an end which comes with
+the last bytes together with them (the poller says both), ours on the next read: compare with the end in the same write
+and behind a pause. Which streams of the first turns got to connect before they were told varies with scheduling.
+Descriptors after `h2churn.py reset` need waiting for: poll `/proc/PID/fd` after the clients have gone, for both. With
+`STREAMS=1000` the origin in Python is the limit (listen queue, a thread a connection), so one run says little: both take
+from 3 to 40 s.
+
 How often a stream's task runs for a request needs no tracing: `%[cpu_calls]` in both `log-format` strings (2, 2, 3 and 2
 for GET, POST in one write, POST in two and HTTP/2, ours as C's).
 
