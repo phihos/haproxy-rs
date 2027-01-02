@@ -1,11 +1,13 @@
 //! `txn.f`, `txn.sf`, `txn.c`, `txn.sc` and the fetches and converters scripts register (`hlua_run_sample_fetch`,
 //! `hlua_run_sample_conv`, `hlua_sample_fetch_wrapper`).
 
+use std::cell::Cell;
+
 use hap_sample::args::{Arg, Spec};
 use hap_sample::expr::ParseEnv;
 use hap_sample::place::use_;
 use hap_sample::registry::{self, Conv, Fetch, Keywords, LUA_PREFIX};
-use hap_sample::{Data, Own, Proxy, Sample, SmpType, opt};
+use hap_sample::{Data, Proxy, Sample, SmpType, opt};
 
 use super::core::{Outcome, not_served};
 use super::{Host, Shared, lock, txn};
@@ -77,21 +79,60 @@ pub(super) fn push_arg(lua: &mut Lua, arg: &Arg) -> Result<Value, LuaError> {
     })
 }
 
+thread_local! {
+    /// The argument list of the last call, whose room the next one uses: most keywords cost less than
+    /// the allocations would.
+    static SPARE: Cell<Vec<Arg>> = const { Cell::new(Vec::new()) };
+}
+
+/// The longest string whose buffer is kept for the next call.
+const KEPT_STRING: usize = 64;
+
 /// The values from position `first` on, as arguments (`hlua_lua2arg`).
 fn given(lua: &Lua, first: usize) -> Vec<Arg> {
     let count = (lua.top() + 1).saturating_sub(first).min(MAX_ARGS);
-    // One allocation of the right size: collecting an iterator which does not
-    // say its length costs more than most converters.
-    let mut args = Vec::with_capacity(count);
-    for at in first..first + count {
-        args.push(match lua.arg(at) {
-            Value::Int(i) => Arg::Sint(i),
-            Value::Float(f) => Arg::Sint(crate::number::float_to_int(f).unwrap_or(0)),
-            value @ Value::Str(_) => Arg::Str(lua.bytes(value).unwrap_or_default().to_vec()),
-            _ => Arg::Sint(0),
-        });
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut args = SPARE.take();
+    args.truncate(count);
+    args.reserve_exact(count - args.len());
+    for (at, value) in (first..first + count).map(|at| lua.arg(at)).enumerate() {
+        if at == args.len() {
+            args.push(Arg::Empty);
+        }
+        match value {
+            Value::Int(i) => args[at] = Arg::Sint(i),
+            Value::Float(f) => {
+                args[at] = Arg::Sint(crate::number::float_to_int(f).unwrap_or(0));
+            }
+            Value::Str(_) => {
+                let bytes = lua.bytes(value).unwrap_or_default();
+                match &mut args[at] {
+                    Arg::Str(kept) => {
+                        kept.clear();
+                        kept.extend_from_slice(bytes);
+                    }
+                    slot => *slot = Arg::Str(bytes.to_vec()),
+                }
+            }
+            _ => args[at] = Arg::Sint(0),
+        }
     }
     args
+}
+
+/// Keeps the list of a call which is over for the next one, and none of what it holds but short strings.
+fn reuse(mut args: Vec<Arg>) {
+    if args.capacity() == 0 || args.capacity() > MAX_ARGS {
+        return;
+    }
+    for arg in &mut args {
+        if !matches!(arg, Arg::Str(text) if text.capacity() <= KEPT_STRING) {
+            *arg = Arg::Empty;
+        }
+    }
+    SPARE.set(args);
 }
 
 /// What argument 1 has to be, and what it says.
@@ -173,12 +214,8 @@ fn arguments(
         let resolve = |_: &[u8]| None;
         let read = |_: &[u8]| Err(std::io::ErrorKind::NotFound.into());
         let mut env = ParseEnv::new(&resolve, &read);
-        let own = txn.proxy();
-        env.own = Some(Own {
-            name: own.name.to_vec(),
-            frontend: own.frontend,
-            backend: own.backend,
-        });
+        // `env.own` stays unset: only the names in an expression which is parsed are made up from it, and no
+        // check of a keyword parses one.
         env.bufsize = txn.sample().map_or(16384, |c| c.bufsize());
         let mut process = |var: &hap_sample::vars::VarDesc| txn.declare_var(var);
         env.process = Some(&mut process);
@@ -236,6 +273,7 @@ impl KeywordCall {
             Some(name) => context.lua_fetch(name, &args, &mut sample),
             None => (fetch.run)(&args, &mut sample, context),
         };
+        reuse(args);
         let found = found.then_some(sample.data);
         push_data(lua, found, self.this.as_string, self.bool_as_integer)?;
         Ok(Action::Return(1))
@@ -297,6 +335,7 @@ impl KeywordCall {
             Some(name) => context.lua_conv(name, &args, &mut sample),
             None => (conv.run)(&args, &mut sample, context),
         };
+        reuse(args);
         push_data(lua, done.then_some(sample.data), as_string, bool_as_integer)?;
         Ok(Action::Return(1))
     }

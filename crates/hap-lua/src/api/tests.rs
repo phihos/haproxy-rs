@@ -486,6 +486,29 @@ fn fetches_and_converters_of_the_transaction() {
     assert_eq!(said[6], "bad argument #1 to '?' ((null))");
 }
 
+/// The list of a call is used again by the next, which sees nothing of it.
+#[test]
+fn a_call_sees_its_own_arguments_alone() {
+    let (outcomes, stream) = run(
+        &action(
+            "local c = txn.c
+             core.Info(c:concat('i', '<', 'txn.v', '>'))
+             core.Info(c:concat('i', 'a'))
+             core.Info(c:concat('i', 'long enough to be kept', '', 'z'))
+             core.Info(c:concat('i', 'b'))
+             core.Info(tostring(c:add('5', '2')) .. c:concat('i', '', 'txn.v') .. c:bytes('abcdef', '1', '2'))",
+        ),
+        Settings::default(),
+        true,
+    );
+    assert_eq!(outcomes, [done(act::CONTINUE)]);
+    let said: Vec<&str> = stream.logs.iter().map(|l| &l["false 6 ".len()..]).collect();
+    assert_eq!(
+        said,
+        ["i<>", "ia", "ilong enough to be keptz", "ib", "7ibc"]
+    );
+}
+
 #[test]
 fn http_edits_and_sides() {
     let (outcomes, stream) = run(
