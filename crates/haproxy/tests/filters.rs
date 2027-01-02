@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Files, accept, connect, front, line, server, start};
+use common::{Files, accept, connect, front, line, server, start, within};
 
 #[test]
 fn a_response_whose_trailers_pass_in_parts_ends_at_the_clients_time() {
@@ -37,7 +37,9 @@ fn a_response_whose_trailers_pass_in_parts_ends_at_the_clients_time() {
     );
     let mut proxy = start(&config, Stdio::piped());
     let mut client = connect(front);
-    client.write_all(b"GET / HTTP/1.1\r\nhost: h\r\n\r\n").unwrap();
+    client
+        .write_all(b"GET / HTTP/1.1\r\nhost: h\r\n\r\n")
+        .unwrap();
     let mut peer = accept(&server);
     let mut part = [0; 4096];
     assert!(peer.read(&mut part).unwrap() > 0);
@@ -57,4 +59,57 @@ fn a_response_whose_trailers_pass_in_parts_ends_at_the_clients_time() {
     drop(peer);
     assert_eq!(line(&mut proxy), "cD\n");
     assert!(sent.elapsed() >= Duration::from_millis(250));
+}
+
+#[test]
+fn the_filters_are_given_two_reads_of_small_chunks_at_once() {
+    const CHUNKS: usize = 100_000;
+    let (server, to) = server();
+    let front = front();
+    let mut files = Files::new();
+    let config = files.write(
+        "small-chunks.cfg",
+        front,
+        &format!(
+            "defaults\n mode http\n timeout client 5s\n timeout connect 5s\n timeout server 5s\n\
+             listen l\n bind {front}\n filter compression\n compression algo gzip\n \
+             server s 127.0.0.1:{to}\n"
+        ),
+    );
+    let _proxy = start(&config, Stdio::null());
+    let mut client = connect(front);
+    client
+        .write_all(b"GET / HTTP/1.1\r\nhost: h\r\naccept-encoding: gzip\r\n\r\n")
+        .unwrap();
+    let mut peer = accept(&server);
+    let mut part = [0; 65536];
+    assert!(peer.read(&mut part).unwrap() > 0);
+    let writer = thread::spawn(move || {
+        let mut response = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n".to_vec();
+        response.extend_from_slice(&b"1\r\nq\r\n".repeat(CHUNKS));
+        response.extend_from_slice(b"0\r\n\r\n");
+        peer.write_all(&response).unwrap();
+        peer
+    });
+    let mut got = Vec::new();
+    while !got.ends_with(b"\r\n0\r\n\r\n") {
+        let n = client.read(&mut part).unwrap();
+        assert!(n > 0);
+        got.extend_from_slice(&part[..n]);
+    }
+    // A compressed chunk for each call of the filter, which is one for two reads of 16 kB: some 19
+    // of them, and twice as many where each read has its own.
+    let mut body = &got[got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..];
+    let mut chunks = 0;
+    loop {
+        let end = body.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size = usize::from_str_radix(std::str::from_utf8(&body[..end]).unwrap(), 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        chunks += 1;
+        body = &body[end + 2 + size + 2..];
+    }
+    assert!(chunks < 30, "{chunks}");
+    within(|| writer.join()).unwrap();
 }

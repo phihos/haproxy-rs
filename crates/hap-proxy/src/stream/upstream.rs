@@ -234,6 +234,20 @@ impl Source<'_> {
         read.is_ok()
     }
 
+    /// One more read of what has arrived from an HTTP/1 server, without waiting. An end or a
+    /// failure which is there is found again by the next read.
+    pub async fn read_now(&mut self) {
+        let Source::H1 { reader, .. } = self else {
+            return;
+        };
+        reader.read_at_most(usize::MAX);
+        tokio::select! {
+            biased;
+            _ = reader.fill_now() => {}
+            () = std::future::ready(()) => {}
+        }
+    }
+
     /// How many of the bytes which come next are all body ([`Parser::body_left`]).
     pub fn body_left(&self) -> Option<u64> {
         match self {

@@ -902,8 +902,19 @@ pub(super) fn receive_response<'r>(
                 source.parse(&mut stream.response, room, record)
             };
             // C's multiplexer reads again before the stream sends what it was given, and that goes with it.
-            if parsed.is_ok() && source.refills() {
+            // So does HTTP/1's where chunks' framing has left most of the room: filters get both at once.
+            let twice = parsed.as_ref().is_ok_and(|p| p.consumed != 0)
+                && source.chunked()
+                && source.buffered() < 32
+                && !source.is_done()
+                && filters
+                    .as_ref()
+                    .is_some_and(|f| f.filters_data(Direction::Response));
+            if parsed.is_ok() && (source.refills() || twice) {
                 parked!(yield_now().await);
+                if twice {
+                    parked!(rarely(source.read_now()).await);
+                }
                 let left = room.saturating_sub(stream.response.used().saturating_sub(used_before));
                 let record = errors_of_response(
                     stream.shared,
@@ -915,7 +926,11 @@ pub(super) fn receive_response<'r>(
                     progress,
                     back,
                 );
+                let first = parsed.as_ref().map_or(0, |parsed| parsed.consumed);
                 parsed = source.parse(&mut stream.response, left, record);
+                if let Ok(parsed) = &mut parsed {
+                    parsed.consumed += first;
+                }
             }
             if stream.response.used() > before || source.is_done() && !was_done {
                 progress.server_read();
