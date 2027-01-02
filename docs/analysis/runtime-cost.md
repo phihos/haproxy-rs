@@ -457,3 +457,5 @@ What is left of the 11.0: the stream 1.4 kB, the two directions 1.9, the rest of
 
 **reuse-look, 2 January 2027.** The gap with 100 keys did not come back: five quiet rounds, shipped builds, C 35.8 and ours 36.5 us (one key 32.3 and 29.0); the 18.8 of C above was one run. Instructions a request, C / before idle-index / with it / now: one key 41.1k / 37.6k / 38.1k / 37.8k, 100 keys 42.7k / 42.9k / 44.1k / 40.0k (the key was hashed three to four times), 1,000 keys in use to an HTTP/2 server 115k before, 49.6k now.
 The `recv` which looks whether a kept connection has been closed: HTTP/3 3.60 system calls a request with it, 2.64 without, C 3.15; less than 2 percent of the time, so it stays.
+
+**h2-end-reached, 2 January 2027.** Descriptors left after an HTTP/2 client which opens and resets streams on many connections has gone (`h2churn.py reset`, 100 streams each): C 8, before 1,062, after 13. Instructions of a GET unchanged.
