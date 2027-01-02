@@ -884,8 +884,8 @@ impl Chain {
         let unwritten = flow.moved && given.is_empty();
         let (now, writes) = flow.sends.pace(given, last, idle, flow.body.torn);
         // C packs the request's buffer at the first read it makes with the head and what has been
-        // passed on so far written (`sc_conn_recv`), which gives that room back.
-        // What the last two writes of that wake take is still in front of it then.
+        // passed on so far written (`sc_conn_recv`), which gives that room back but for what the
+        // last two writes of that wake still have in front of it.
         if flow.sends.first_wake_over() && direction == Direction::Request {
             (flow.spent, flow.holes) = (flow.recent.iter().sum(), 0);
         }
@@ -1155,7 +1155,6 @@ impl Chain {
             if body.len() == 0 {
                 flow.holes = 0;
             }
-            // A request gets the head back: C packs its message once it has edited it.
             // With the head its blocks leave the front, whose entries in C's table stay too.
             flow.spent += gone + head_blocks;
             if gone > 0 {
