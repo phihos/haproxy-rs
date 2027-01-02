@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+smallvec = { version = "1", features = ["union"] }
 aes = { version = "0.9", features = ["zeroize"] }
 ccm = "0.6.1"
 cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }

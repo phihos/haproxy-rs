@@ -335,7 +335,8 @@ struct Common {
 #[derive(Clone)]
 pub struct Server {
     instances: Vec<Option<Arc<Instance>>>,
-    names: SniNames<usize>,
+    /// Shared: a commit copies the line, and this is most of it.
+    names: Arc<SniNames<usize>>,
     strict_sni: bool,
     /// The suites of the line, by number, as the choice of a certificate
     /// looks at them.
@@ -1023,7 +1024,7 @@ impl Server {
         };
         Ok(Server {
             instances,
-            names: spec.names.clone(),
+            names: Arc::new(spec.names.clone()),
             strict_sni: spec.strict_sni,
             line_suites,
             line_tls13: spec.line.tls13,
@@ -1051,7 +1052,7 @@ impl Server {
         changes: impl IntoIterator<Item = (usize, Option<Arc<Instance>>)>,
     ) -> Server {
         let mut new = self.clone();
-        new.names = names;
+        new.names = Arc::new(names);
         for (at, instance) in changes {
             if new.instances.len() <= at {
                 new.instances.resize(at + 1, None);

@@ -698,6 +698,7 @@ dependencies = [
  "shake",
  "sm3",
  "sm4",
+ "smallvec",
  "thiserror",
  "xxhash-rust",
  "zeroize",
