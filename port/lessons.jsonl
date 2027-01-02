@@ -428,3 +428,4 @@
 {"item": "idle-index", "refusals": {}, "lesson": "An index needs a case with many keys and one with a single key beside each other: the few are looked through, the many hashed, so the usual case pays nothing. Memory compares only between builds of one kind."}
 {"item": "show-sess-tunnels", "refusals": {}, "lesson": "What another thread reads of a stream is not all of one moment: between the 101 and the tunnel its counts are older than its head, so no subtraction without a floor."}
 {"item": "h2-stream-ring", "refusals": {}, "lesson": "A load which opens and drops in any order shows what ordinary loads do not: descriptors left after all clients have gone belong in every churn test, beside memory."}
+{"item": "regex-many", "refusals": {}, "lesson": "What makes searches fast is built by who loads or changes the list, before it is live: a structure built by the first search holds up that request and every thread beside it. Ask of every cache who pays for it."}
