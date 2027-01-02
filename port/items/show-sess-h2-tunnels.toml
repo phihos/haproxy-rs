@@ -1,0 +1,15 @@
+title = "show sess all of tunnels over HTTP/2: blocked sides, mbuf and flags"
+status = "ready"
+priority = 15
+depends_on = ["show-sess-tunnels-rest", "h2-ring-rest"]
+touches = ["crates/hap-proxy/src/cli/sessions/", "crates/hap-proxy/src/h2/show.rs"]
+subsystems = []
+upstream = ["src/stream.c: __strm_dump_to_buffer()", "src/mux_h2.c: h2_dump_h2s_info()"]
+vtc = []
+details = """
+From show-sess-tunnels-rest, `sess_tunnels.py` of compare-cli (107 of 244 differing rows are left, 72 of them in the state `mid`):
+1. Blocked towards an HTTP/2 server or from an HTTP/2 client (`mid h2s`, `mid ws2`): C has NEED_ROOM, `sub=` and the channel's data. Let the connection answer, when it is asked, whether the stream waits for a window or for the multiplexer's buffer; nothing on the path of the bytes.
+2. `h2s.flg` bit 0x80000 and `.mbuf` of a buffer which is not in use.
+3. A half closed stream of HTTP/2, a client on a unix socket, and a `close_notify` without a FIN.
+Not to be done: the counts of filter callbacks (`filters={..}`, `p_*` with a filter), which would cost each of them.
+"""
