@@ -427,6 +427,8 @@ class Setup:
                 + "defaults\n mode tcp\n timeout client 120s\n timeout server 120s\n timeout connect 5s\n"
                 + " timeout tunnel 120s\n")
         binds = {"plain": "", "tls": " ssl crt %s" % CERT, "tlss": "", "ws1": "", "ws2": " proto h2"}
+        if os.environ.get("DHAT"):
+            binds["tls"] = ""  # under valgrind a bind line with a certificate does not come up
         for name in tcp + ["ws1", "ws2"]:
             text += "listen l%s\n bind 127.0.0.1:%d%s\n server s %s\n" % (
                 name, ports[name], binds[name], st if name == "tlss" else s)

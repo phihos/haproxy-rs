@@ -720,6 +720,10 @@ binary; `--idle 2000` gives kB a tunnel, idle and after a burst each way, `--lea
 
 Memory of a tunnel: `DHAT=FILE tunnels.py X=target/debug/haproxy --idle 60 --rows tcp`, or without the script under
 `valgrind --tool=dhat` with `chroot /` in `global` (the file cannot be written otherwise), then `dhat_live.py FILE 61`.
+`dhat_diff.py` of two files, one connection and N, leaves out what the process holds anyway. Under valgrind
+our binary does not come up with a certificate on a bind line, so `tls` rows are plain there. What `--idle`
+shows after the downward burst is mostly freed memory which glibc keeps (it moves with N, by 20 kB a
+connection): `gdb -batch -p PID -ex 'call (int)malloc_trim(0)'` and read VmRSS again before looking for an owner.
 A future as large as the sum of two of its parts holds one twice: an `async` block which is moved into `select!`,
 `pin!(name)` or a function which takes it by value; pin it where it is made. `typesize.py` needs
 `CARGO_INCREMENTAL=0`, or it prints nothing after an edit.
