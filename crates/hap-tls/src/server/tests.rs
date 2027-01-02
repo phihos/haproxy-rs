@@ -82,11 +82,11 @@ fn level(name: &str) -> u8 {
 fn trust(case: &Case, purpose: Purpose) -> Trust {
     let info = |c: &Certificate| Info::new(c.clone()).expect("certificate");
     Trust {
-        certificates: case.trusted.iter().map(info).collect(),
+        certificates: case.trusted.iter().map(|c| Arc::new(info(c))).collect(),
         revocation_lists: case.lists.as_ref().map(|lists| {
             lists
                 .iter()
-                .map(|der| Crl::parse(der).expect("list"))
+                .map(|der| Arc::new(Crl::parse(der).expect("list")))
                 .collect()
         }),
         algorithms: rustls_graviola::default_provider()

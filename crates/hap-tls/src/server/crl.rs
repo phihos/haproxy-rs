@@ -4,6 +4,8 @@
 //! def_crl_lookup(); x509_vfy.c: check_cert(), get_crl_sk(),
 //! get_crl_score(), crl_akid_check(), crl_crldp_check(), check_crl()
 
+use std::sync::Arc;
+
 use super::info::{self, ALL_REASONS, AuthorityKey, Info, PointName, Signature};
 use super::names::{self, GeneralName};
 use crate::x509::der::{self, Der, DerError, Value, context};
@@ -441,7 +443,7 @@ fn score<'a>(
 /// The list to check the certificate at `depth` with: the highest score, and
 /// of equal ones the newest (`get_crl_sk()`).
 pub fn choose<'a>(
-    lists: &'a [Crl],
+    lists: &'a [Arc<Crl>],
     chain: &[&Info],
     depth: usize,
     covered: u16,

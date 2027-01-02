@@ -3,6 +3,8 @@
 //! C: ssl_ocsp.c: ssl_ocsp_check_response(); crypto/ocsp/ocsp_vfy.c:
 //! OCSP_basic_verify() with `OCSP_TRUSTOTHER`
 
+use std::sync::Arc;
+
 use sha1::{Digest, Sha1};
 use sha2::{Sha224, Sha256, Sha384, Sha512};
 
@@ -105,7 +107,7 @@ fn verified(
     let mut untrusted: Vec<Info> = sent.iter().filter_map(info_again).collect();
     untrusted.extend(store.iter().filter_map(info_again));
     let trust = Trust {
-        certificates: store,
+        certificates: store.into_iter().map(Arc::new).collect(),
         revocation_lists: None,
         algorithms: provider().signature_verification_algorithms.all,
         level: 0,

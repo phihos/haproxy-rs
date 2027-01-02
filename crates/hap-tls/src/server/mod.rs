@@ -6,7 +6,7 @@
 pub mod chain;
 mod constraints;
 pub(crate) mod context;
-mod crl;
+pub(crate) mod crl;
 mod generate;
 pub(crate) mod info;
 mod keys;
@@ -20,6 +20,7 @@ mod select;
 mod tests;
 pub(crate) mod verify;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -520,6 +521,57 @@ pub(crate) fn list(der: &[u8]) -> Option<crl::Crl> {
     crl::Crl::parse(der).ok()
 }
 
+type Shared<T> = Option<Arc<[Arc<T>]>>;
+
+fn certificates_of(file: &CaFile) -> Shared<info::Info> {
+    let made = file.made.certificates.get_or_init(|| {
+        let parsed = file.certificates.iter();
+        parsed
+            .map(|c| info::Info::new(c.clone()).ok().map(Arc::new))
+            .collect()
+    });
+    made.clone()
+}
+
+fn revocation_lists_of(file: &CaFile) -> Shared<crl::Crl> {
+    let made = file.made.revocation_lists.get_or_init(|| {
+        let lists = file.revocation_lists.iter();
+        lists
+            .map(|der| crl::Crl::parse(der).ok().map(Arc::new))
+            .collect()
+    });
+    made.clone()
+}
+
+/// What several files hold, as one list; that of a single one is not copied.
+fn joined<T>(files: impl Iterator<Item = Shared<T>>) -> Result<Arc<[Arc<T>]>, BuildError> {
+    let mut parts = files.collect::<Option<Vec<_>>>().ok_or(BuildError::Trust)?;
+    parts.retain(|part| !part.is_empty());
+    Ok(match parts.len() {
+        1 => parts.swap_remove(0),
+        _ => parts.iter().flat_map(|part| part.iter().cloned()).collect(),
+    })
+}
+
+/// The names of a file's certificates, as a client is told them.
+fn names_of(file: &CaFile) -> Arc<[DistinguishedName]> {
+    let made = file.made.names.get_or_init(|| {
+        let mut seen = BTreeSet::new();
+        // The list has a length of two bytes.
+        let mut size = 0;
+        let names = file.certificates.iter().map(|c| c.subject.der.as_slice());
+        names
+            .filter(|name| seen.insert(*name))
+            .take_while(|n| {
+                size += n.len() + 2;
+                size <= 0xfff0
+            })
+            .map(|n| DistinguishedName::from(n.to_vec()))
+            .collect()
+    });
+    made.clone()
+}
+
 /// What the peer's certificate is verified against. C puts all of the three
 /// files into one store (`ssl_set_cert_crl_file()`), and has revocation
 /// checked when there is a `crl-file`.
@@ -530,23 +582,11 @@ pub(crate) fn trust(
     algorithms: &'static [&'static dyn rustls::pki_types::SignatureVerificationAlgorithm],
 ) -> Result<chain::Trust, BuildError> {
     let files = [spec.ca_file, spec.ca_verify_file, spec.crl_file];
-    let certificates = files
-        .into_iter()
-        .flatten()
-        .flat_map(|file| &file.certificates)
-        .map(|c| info::Info::new(c.clone()).map_err(|_| BuildError::Trust))
-        .collect::<Result<Vec<_>, _>>()?;
+    let certificates = joined(files.into_iter().flatten().map(certificates_of))?;
     let revocation_lists = spec
         .crl_file
         .is_some()
-        .then(|| {
-            files
-                .into_iter()
-                .flatten()
-                .flat_map(|file| &file.revocation_lists)
-                .map(|der| crl::Crl::parse(der).map_err(|_| BuildError::Trust))
-                .collect::<Result<Vec<_>, _>>()
-        })
+        .then(|| joined(files.into_iter().flatten().map(revocation_lists_of)))
         .transpose()?;
     Ok(chain::Trust {
         certificates,
@@ -664,26 +704,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     let names = spec
         .ca_file
         .filter(|_| !spec.no_ca_names)
-        .map(|file| {
-            let mut names: Vec<&[u8]> = Vec::new();
-            for certificate in &file.certificates {
-                let name = certificate.subject.der.as_slice();
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            // The list has a length of two bytes.
-            let mut size = 0;
-            names
-                .into_iter()
-                .take_while(|n| {
-                    size += n.len() + 2;
-                    size <= 0xfff0
-                })
-                .map(|n| DistinguishedName::from(n.to_vec()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        .map_or_else(|| Arc::from([]), names_of);
     Ok(Context {
         versions,
         suites,
@@ -697,7 +718,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         alpn: spec.alpn.to_vec(),
         verify: spec.verify,
         trust,
-        names: names.into(),
+        names,
         client_signatures,
         prefer_client_ciphers: spec.prefer_client_ciphers,
         // C: ssl_security(): SSL_SECOP_TICKET
@@ -945,7 +966,7 @@ fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Co
     });
     let trust = base.trust.as_ref().map(|trust| {
         Arc::new(chain::Trust {
-            certificates: Vec::new(),
+            certificates: Arc::from([]),
             revocation_lists: None,
             algorithms: trust.algorithms,
             level: trust.level,

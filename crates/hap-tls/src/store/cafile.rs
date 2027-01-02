@@ -3,12 +3,16 @@
 //! C (OpenSSL): by_file.c: X509_load_cert_crl_file_ex(), pem_info.c:
 //! PEM_X509_INFO_read_bio_ex()
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use rustls::DistinguishedName;
 
 use super::key::{self, KeyError, PassPhrases};
 use super::{Environment, Report, Store, text};
 use crate::pem::{PemError, Reader, cipher_info};
 use crate::server::context::Held;
+use crate::server::crl::Crl;
+use crate::server::info::Info;
 use crate::x509::der::definite;
 use crate::x509::{Certificate, check_crl};
 
@@ -28,6 +32,17 @@ pub struct CaFile {
     pub revocation_lists: Vec<Vec<u8>>,
     /// Both of them in the order of OpenSSL's store, which numbers them.
     pub objects: Vec<CaObject>,
+    /// What verification makes of them, for all who use the file.
+    pub(crate) made: Made,
+}
+
+/// C has one store for a file, whoever names it; with the system's
+/// authorities a copy for each server or certificate was several hundred kB.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Made {
+    pub certificates: OnceLock<Option<Arc<[Arc<Info>]>>>,
+    pub revocation_lists: OnceLock<Option<Arc<[Arc<Crl>]>>>,
+    pub names: OnceLock<Arc<[DistinguishedName]>>,
 }
 
 /// One object of a [`CaFile`]: its place among its kind.
@@ -57,6 +72,7 @@ impl CaFile {
             certificates: Vec::new(),
             revocation_lists: Vec::new(),
             objects: Vec::new(),
+            made: Made::default(),
         }
     }
 
@@ -74,6 +90,7 @@ impl CaFile {
     /// Adds what one `X509_INFO` holds: the certificate before the list,
     /// whichever came first.
     fn take(&mut self, entry: Entry, held: &mut Held) {
+        self.made = Made::default();
         if let Some(certificate) = entry.certificate
             && held.certificate(&certificate)
         {

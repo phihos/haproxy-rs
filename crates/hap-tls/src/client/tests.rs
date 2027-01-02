@@ -62,12 +62,12 @@ fn servers_are_accepted_and_refused_as_by_the_reference() {
         let trust = Trust {
             certificates: certificates(trusted)
                 .into_iter()
-                .map(|c| crate::server::info(c).expect("anchor"))
+                .map(|c| Arc::new(crate::server::info(c).expect("anchor")))
                 .collect(),
             revocation_lists: lists.map(|l| {
                 blocks(l)
                     .iter()
-                    .map(|b| crate::server::list(&b.data).expect("list"))
+                    .map(|b| Arc::new(crate::server::list(&b.data).expect("list")))
                     .collect()
             }),
             algorithms: rustls_graviola::default_provider()
@@ -115,6 +115,7 @@ fn ca() -> CaFile {
         kind: CaKind::Certificates,
         certificates: certificates(CA),
         revocation_lists: Vec::new(),
+        made: Default::default(),
     }
 }
 
@@ -387,4 +388,14 @@ fn a_key_share_is_sent_for_each_marked_group_or_the_first() {
     assert_eq!(key_shares(b"DEFAULT"), [mlkem, x25519]);
     assert_eq!(key_shares(b"default"), [mlkem, x25519]);
     assert_eq!(key_shares(b"?X25519:?P-256 / ?P-384"), [x25519]);
+}
+
+/// With the system's authorities, what each server kept of them was 500 kB.
+#[test]
+fn servers_share_what_a_ca_file_holds() {
+    let ca = ca();
+    let trusted = |client: Client| client.trust.expect("verify required").certificates.clone();
+    let first = trusted(client(&ca, None, true, true));
+    let second = trusted(client(&ca, Some(b"a.test"), true, true));
+    assert!(!first.is_empty() && Arc::ptr_eq(&first, &second));
 }

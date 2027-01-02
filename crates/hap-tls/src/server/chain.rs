@@ -6,6 +6,8 @@
 //! check_extensions(), check_auth_level(), check_revocation(),
 //! internal_verify(), check_name_constraints(); x509_trust.c: obj_trust()
 
+use std::sync::Arc;
+
 use rustls_pki_types::SignatureVerificationAlgorithm;
 
 use super::crl::{self, Crl};
@@ -113,10 +115,10 @@ impl Purpose {
 #[derive(Debug)]
 pub struct Trust {
     /// Of `ca-file`, `ca-verify-file` and `crl-file`.
-    pub certificates: Vec<Info>,
+    pub certificates: Arc<[Arc<Info>]>,
     /// Their revocation lists, when there is a `crl-file`; every certificate
     /// of a chain is then checked.
-    pub revocation_lists: Option<Vec<Crl>>,
+    pub revocation_lists: Option<Arc<[Arc<Crl>]>>,
     pub algorithms: &'static [&'static dyn SignatureVerificationAlgorithm],
     /// `ssl-security-level`
     pub level: u8,
@@ -272,7 +274,13 @@ impl<'a> Run<'a, '_> {
             let current = self.chain[self.chain.len() - 1];
             // Trusted first.
             let found = (self.chain.len() <= MAX_DEPTH + 1)
-                .then(|| issuer_of(trust.certificates.iter(), current, self.now))
+                .then(|| {
+                    issuer_of(
+                        trust.certificates.iter().map(AsRef::as_ref),
+                        current,
+                        self.now,
+                    )
+                })
                 .flatten();
             if let Some(issuer) = found {
                 let mut added = None;
@@ -421,7 +429,7 @@ impl<'a> Run<'a, '_> {
     }
 
     /// `check_cert()`: false to end.
-    fn check_certificate(&mut self, lists: &[Crl], depth: usize) -> bool {
+    fn check_certificate(&mut self, lists: &[Arc<Crl>], depth: usize) -> bool {
         let certificate = self.chain[depth];
         if certificate.self_signed() || certificate.proxy {
             return true;
