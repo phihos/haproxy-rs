@@ -1,0 +1,20 @@
+title = "Cost of what is passed on and not understood: mode tcp, routing by SNI, WebSockets"
+status = "ready"
+priority = 9
+depends_on = ["bulk-turns-rest", "h3-many-streams"]
+touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/splicing/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stconn.c: sc_conn_recv(), sc_conn_send()", "src/stream.c: process_stream()", "src/tcp_rules.c: tcp_inspect_request()", "src/mux_pt.c"]
+vtc = []
+details = """
+Only large transfers of `mode tcp` were ever timed with a shipped build (bulk-turns-rest, docs/analysis/runtime-cost.md). Databases, mail, TLS passed on by name and WebSockets are what the rest of it is used for, and nobody has looked at small exchanges there.
+1. One table, shipped build of `main` of this day, a twin and C, one thread and four, processes pinned, lost connections counted:
+   a. small exchanges (100 bytes each way) over a standing connection of `mode tcp`, p50, p99 and CPU, 1 and 100 connections; the same with TLS taken off at the bind line, and with TLS to the server;
+   b. new connections: connect, one exchange, close; `option tcplog` on;
+   c. `tcp-request inspect-delay 5s`, `tcp-request content accept if { req.ssl_hello_type 1 }`, `use_backend` by `req.ssl_sni`: TLS passed on, new connections, the hello in one piece and in two;
+   d. WebSockets: small messages both ways over HTTP/1, over HTTP/2 (RFC 8441) to an HTTP/1 server, at 1 and 100 connections;
+   e. kB a connection: 2000 idle tunnels of `mode tcp`, with TLS at the bind line, WebSockets over HTTP/1 and HTTP/2; and after bursts in each direction;
+   f. clients and servers which leave at any time: descriptors and memory back to the start.
+2. What is above C beyond the twin, by size of the gap: the cause by count beside C first (system calls and wake-ups an exchange with `strace -c`, turns, instructions by part), then the mend.
+3. Put the script with its rows into a skill (compare-http-exchanges), a minute long at most for the default rows.
+"""
