@@ -1,0 +1,14 @@
+title = "A filter sees eight bytes less of a large request body than in C"
+status = "ready"
+priority = 10
+depends_on = ["tunnel-own-task"]
+touches = ["crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_rcv_buf(), h1_process_demux()", "src/http_ana.c", "include/haproxy/htx.h: htx_free_data_space()"]
+vtc = []
+details = """
+`random_filters.py REFERENCE OURS 46003000 --show 0 30` of compare-filters, each time, and not new (b34489f has it):
+1. Case 0: HEAD with a chunked body of 20,000 bytes in one chunk, a Lua filter which sets three bytes of each call: what reaches the server before the filter fails is a chunk of 0x3f68 bytes in C and 0x3f60 in ours, and the log's bytes differ by the same 8, the size of an HTX block's entry. Where does C have one block less, or ours leave the room for one?
+2. Case 30: GET with a content-length of 20,000 in pieces of 2,333 and 17,737 and `msg:forward(3)` for each call: the calls are the same in sum, but the buffer ends at another byte.
+3. Then a matrix: body sizes around 1, 2 and 3 buffers, chunked in one and in many chunks and with a length, in one and in two pieces, HTTP/1 and HTTP/2 on each side: what the filter's first and second call are given (`probe.lua`), C and ours. filter-read-room made the same right for the room of a read: look there first.
+"""
