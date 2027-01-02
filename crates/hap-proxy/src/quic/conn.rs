@@ -1198,10 +1198,11 @@ impl Task {
         question.answer(&self.member, &view, time.ms);
     }
 
-    /// The peer's address and how far the connection is.
-    fn transport(&self) -> Option<(SocketAddr, Phase)> {
+    /// The peer's address, how far the connection is and the size of a full
+    /// datagram to it.
+    fn transport(&self) -> Option<(SocketAddr, Phase, usize)> {
         match &self.link.borrow().quic {
-            Wire::Quic(quic) => Some((quic.peer_address(), quic.phase())),
+            Wire::Quic(quic) => Some((quic.peer_address(), quic.phase(), quic.mtu())),
             Wire::Qmux(_) => None,
         }
     }
@@ -1484,7 +1485,7 @@ pub(super) async fn run(
         if let Some(early) = turn.completed {
             spawn_local(async move { early.finish() });
         }
-        let Some((peer, _)) = task.transport() else {
+        let Some((peer, _, full)) = task.transport() else {
             break;
         };
         task.connect_socket(peer);
@@ -1492,7 +1493,7 @@ pub(super) async fn run(
         // `hard-stop-after` leaves a handshake to end by itself.
         let closes = task
             .transport()
-            .is_none_or(|(_, phase)| phase != Phase::Open);
+            .is_none_or(|(_, phase, _)| phase != Phase::Open);
         let hard = *shared.state.borrow() == crate::runtime::State::HardStop;
         if closes || hard && task.slot.is_some() {
             task.job = None;
@@ -1504,8 +1505,8 @@ pub(super) async fn run(
             None => (task.new.reader.datagrams.borrow().clone(), source),
         };
         if let Some(socket) = &socket {
-            let gso = shared.global.quic.fe.udp_gso;
-            let sent = socket.send_all(&turn.datagrams, peer, source, gso).await;
+            let segment = shared.global.quic.fe.udp_gso.then_some(full);
+            let sent = socket.send_all(&turn.datagrams, peer, source, segment).await;
             // `qc_send_ppkts()`: it kills the connection.
             if let Err(error) = sent {
                 task.link.borrow().trace_send_failed(&error);
@@ -1514,8 +1515,8 @@ pub(super) async fn run(
                 }
                 break;
             }
-            if gso {
-                task.segmented(hap_net::segmented_bytes(&turn.datagrams));
+            if let Some(full) = segment {
+                task.segmented(hap_net::segmented_bytes(&turn.datagrams, full));
             }
         }
         let mut sent = turn.datagrams;
@@ -1525,7 +1526,7 @@ pub(super) async fn run(
         }
         if task
             .transport()
-            .is_none_or(|(_, phase)| phase == Phase::Dead)
+            .is_none_or(|(_, phase, _)| phase == Phase::Dead)
         {
             break;
         }

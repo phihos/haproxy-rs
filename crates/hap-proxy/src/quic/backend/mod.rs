@@ -34,7 +34,7 @@ use hap_net::{ConnectOptions, Datagrams, Transcript};
 use hap_quic::connection::{
     Config, Connect, Connection, Event, Phase, State as Handshake, Streams,
 };
-use hap_quic::recovery::{Algorithm, Settings};
+use hap_quic::recovery::{self, Algorithm, Settings};
 use hap_quic::streams::{Event as StreamEvent, Mux, Settings as MuxSettings};
 use hap_quic::transport_params::{LocalSettings, TransportParameters};
 use hap_quic::{Cid, ConnectionError, Side, Version};
@@ -1266,8 +1266,8 @@ async fn send(shared: &Shared, socket: &Datagrams, peer: SocketAddr, out: Vec<Ve
     if out.is_empty() {
         return true;
     }
-    let gso = shared.global.quic.be.udp_gso;
-    let sent = socket.send_all(&out, peer, None, gso).await;
+    let segment = shared.global.quic.be.udp_gso.then_some(full_datagram(peer));
+    let sent = socket.send_all(&out, peer, None, segment).await;
     if let Err(error) = &sent
         && crate::trace::quic::transport::on(shared)
     {
@@ -1276,6 +1276,15 @@ async fn send(shared: &Shared, socket: &Datagrams, peer: SocketAddr, out: Vec<Ve
         crate::trace::quic::transport::send_failed(shared, ids, false, error);
     }
     sent.is_ok()
+}
+
+/// The bytes of a full datagram to `peer`.
+fn full_datagram(peer: SocketAddr) -> usize {
+    if peer.is_ipv4() {
+        recovery::MTU_IPV4 as usize
+    } else {
+        recovery::MTU_IPV6 as usize
+    }
 }
 
 async fn sleep_to(deadline: Option<Instant>) {
@@ -1501,7 +1510,7 @@ async fn run(
         if shared.global.quic.be.udp_gso
             && let Some(quic) = link.borrow_mut().quic.quic()
         {
-            quic.count_segmented(hap_net::segmented_bytes(&out));
+            quic.count_segmented(hap_net::segmented_bytes(&out, full_datagram(peer)));
         }
         if !send(&shared, &socket, peer, out).await || over {
             break;

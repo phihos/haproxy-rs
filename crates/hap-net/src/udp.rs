@@ -254,19 +254,19 @@ impl Datagrams {
             .await
     }
 
-    /// Sends datagrams one after another. With `gso` a run of the same size,
-    /// its last one maybe shorter, goes in one call which the kernel cuts
-    /// apart (`UDP_SEGMENT`). The error is one which no later call mends.
+    /// Sends datagrams one after another. With `segment`, the full size of a
+    /// datagram of this path, a run of full ones, its last one maybe shorter,
+    /// goes in one call which the kernel cuts apart (`UDP_SEGMENT`). The error is one which no later call mends.
     pub async fn send_all(
         &self,
         datagrams: &[Vec<u8>],
         to: SocketAddr,
         from: Option<IpAddr>,
-        gso: bool,
+        segment: Option<usize>,
     ) -> io::Result<()> {
         let mut rest = datagrams;
         while !rest.is_empty() {
-            let (run, after) = rest.split_at(if gso { segments(rest) } else { 1 });
+            let (run, after) = rest.split_at(segment.map_or(1, |full| segments(rest, full)));
             rest = after;
             let sent = self
                 .socket
@@ -362,16 +362,17 @@ fn ignore_transient(sent: io::Result<()>) -> io::Result<()> {
     })
 }
 
-/// The most segments of one call, and the most bytes of them.
-const SEGMENTS: usize = 64;
-const SEGMENTED: usize = 65_000;
+/// The most segments of one call (`QUIC_MAX_GSO_DGRAMS`), and the most bytes
+/// of them which one datagram to the kernel can hold.
+const SEGMENTS: usize = 52;
+const SEGMENTED: usize = 65_507;
 
 /// The bytes of `datagrams` which [`Datagrams::send_all`] sends as segments.
-pub fn segmented_bytes(datagrams: &[Vec<u8>]) -> u64 {
+pub fn segmented_bytes(datagrams: &[Vec<u8>], full: usize) -> u64 {
     let mut rest = datagrams;
     let mut bytes = 0;
     while !rest.is_empty() {
-        let (run, after) = rest.split_at(segments(rest).min(rest.len()));
+        let (run, after) = rest.split_at(segments(rest, full).min(rest.len()));
         rest = after;
         if run.len() > 1 {
             bytes += run.iter().map(|d| d.len() as u64).sum::<u64>();
@@ -380,9 +381,13 @@ pub fn segmented_bytes(datagrams: &[Vec<u8>]) -> u64 {
     bytes
 }
 
-/// How many of `datagrams` one segmented call takes.
-fn segments(datagrams: &[Vec<u8>]) -> usize {
+/// How many of `datagrams` one segmented call takes. C's `qc_prep_pkts()` goes
+/// on in the same buffer only behind a datagram of the path's full size.
+fn segments(datagrams: &[Vec<u8>], full: usize) -> usize {
     let size = datagrams.first().map_or(0, Vec::len);
+    if size != full {
+        return 1;
+    }
     let mut total = 0;
     let mut count = 0;
     for datagram in datagrams.iter().take(SEGMENTS) {
@@ -460,12 +465,14 @@ mod tests {
     fn a_segmented_call_takes_a_run_of_one_size() {
         let runs = |sizes: &[usize]| {
             let datagrams: Vec<Vec<u8>> = sizes.iter().map(|&n| vec![0; n]).collect();
-            segments(&datagrams)
+            segments(&datagrams, 1252)
         };
-        assert_eq!(runs(&[1200, 1200, 1200]), 3);
-        assert_eq!(runs(&[1200, 90, 1200]), 2);
-        assert_eq!(runs(&[90, 1200]), 1);
-        assert_eq!(runs(&[1252; 80]), 51);
+        assert_eq!(runs(&[1252, 1252, 1252]), 3);
+        assert_eq!(runs(&[1252, 90, 1252]), 2);
+        assert_eq!(runs(&[90, 1252]), 1);
+        // A handshake's Initial datagrams are padded to 1200 bytes only.
+        assert_eq!(runs(&[1200, 1200]), 1);
+        assert_eq!(runs(&[1252; 80]), 52);
         assert_eq!(runs(&[]), 1);
     }
 
@@ -479,7 +486,7 @@ mod tests {
         let datagrams = [b"ping".to_vec()];
         let mut failed = false;
         for _ in 0..100 {
-            failed |= ours.send_all(&datagrams, peer, None, false).await.is_err();
+            failed |= ours.send_all(&datagrams, peer, None, None).await.is_err();
             if failed {
                 break;
             }

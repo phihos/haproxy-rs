@@ -558,6 +558,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
         self.phase
     }
 
+    /// The bytes of a full datagram on the path (`qc->path->mtu`).
+    pub fn mtu(&self) -> usize {
+        self.mtu as usize
+    }
+
     pub fn peer_address(&self) -> SocketAddr {
         self.peer
     }
