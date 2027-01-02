@@ -345,6 +345,14 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - A status at the client of a proxy pair can be a race of equal timeouts on the two sides: give them different ones
   before reading a difference as ours. A temporary `eprintln!` where a `SendError` is made, printing what the mux
   waits for (stream, connection, window), found in minutes what status counts did not.
+- Where the CPU of a request goes: samples first, `performance_h3.py REF OURS --rows "kept, 64 streams" --pin 1,1,1
+  --perf DIR` (one `perf record` file a binary; `PERF_ARGS` adds options). `compare-http-exchanges/scripts/split.py
+  DIR/x.data BINARY REQUESTS ours|c -v` splits them by part (REQUESTS as the script prints; at its `-F 25000`). Ours needs
+  line tables for that (`split.py` says how; 8 minutes with `--profile`). Samples of a loaded machine are good for shares
+  only. `CALLS=1` on an ordinary run names the system calls a request, on what, and which failed.
+- Who calls a libc function, where `--call-graph` unwinds nothing (a leaf `memmove`): `perf probe -x
+  /usr/lib/x86_64-linux-gnu/libc.so.6 'x=__memmove_avx512_unaligned_erms ret=+0($stack):x64 len=%dx:u64'`, record with
+  `PERF_ARGS="-e probe_libc:x"` and few requests (each call traps), `perf script -F event,trace`, then `perf probe -d`.
 - `runtime/icount.py BINARY...`: instructions per request of the HTTP/3 layer and mux, over clear QMux, stable to
   about 0.5% (debug build: 133000). `callgrind_control` stalled a listener here.
 - Callgrind (instructions per request of a listener): take the two dumps of `callgrind_control -z` / `-d` around the
