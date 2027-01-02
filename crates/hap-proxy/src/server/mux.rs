@@ -7,6 +7,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::{Entry, RandomState};
+use std::hash::BuildHasher;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -208,12 +210,30 @@ pub struct Server {
     /// The sending side of an HTTP/2 connection over plain TCP, which its
     /// task alone keeps open.
     pub(crate) direct: RefCell<Weak<h2::backend::Sending>>,
+    /// Which list of [`Available`] it was last put on.
+    filed: Cell<u64>,
+}
+
+/// The connections with streams and room which any stream of a thread may use
+/// (`per_thr[].avail_conns`), found by their server and key without a walk
+/// over those of other keys.
+#[derive(Default)]
+struct Available {
+    state: RandomState,
+    /// By the hash of server and key, each list in the order its connections
+    /// were put there and none of them empty. Two whose hashes are equal share
+    /// one, which [`Server::fits`] tells apart.
+    lists: HashMap<u64, Vec<Rc<Server>>>,
+}
+
+impl Available {
+    fn filing(&self, place: Place, key: &Key) -> u64 {
+        self.state.hash_one((place, key))
+    }
 }
 
 thread_local! {
-    /// The connections with streams and room which any stream of this thread
-    /// may use (`per_thr[].avail_conns`), in the order they were put here.
-    static AVAILABLE: RefCell<Vec<Rc<Server>>> = const { RefCell::new(Vec::new()) };
+    static AVAILABLE: RefCell<Available> = RefCell::default();
     static NEXT: Cell<u64> = const { Cell::new(1) };
     static PARKED: RefCell<Parking> = RefCell::default();
 }
@@ -305,7 +325,13 @@ pub(crate) fn unparked(id: u64) {
 /// The first connection of the thread with room for `place` and `key`, off the
 /// list once it has no room left (`be_reuse_connection`).
 pub fn available(place: Place, key: &Key) -> Option<Rc<Server>> {
-    let found = AVAILABLE.with_borrow(|list| list.iter().find(|s| s.fits(place, key)).cloned())?;
+    let found = AVAILABLE.with_borrow(|available| {
+        if available.lists.is_empty() {
+            return None;
+        }
+        let list = available.lists.get(&available.filing(place, key))?;
+        list.iter().find(|s| s.fits(place, key)).cloned()
+    })?;
     let room = found.room();
     if room <= 1 {
         found.unavailable();
@@ -340,6 +366,7 @@ impl Server {
             shared: shared.clone(),
             owner: RefCell::new(Weak::new()),
             id,
+            filed: Cell::new(0),
             direct: RefCell::new(Weak::new()),
         })
     }
@@ -387,10 +414,17 @@ impl Server {
         let Some(state) = conn.listing_mut() else {
             return;
         };
-        if state.listed == Listed::Nowhere {
+        // One without a lease, a health check's, fits no request.
+        if state.listed == Listed::Nowhere
+            && let Some(lease) = &state.lease
+        {
+            let place = state.place;
+            AVAILABLE.with_borrow_mut(|available| {
+                let filed = available.filing(place, &lease.key);
+                self.filed.set(filed);
+                available.lists.entry(filed).or_default().push(self.clone());
+            });
             state.listed = Listed::Available;
-            drop(conn);
-            AVAILABLE.with_borrow_mut(|list| list.push(self.clone()));
         }
     }
 
@@ -456,7 +490,19 @@ impl Server {
 
     /// Takes it off the list of those with room.
     fn unavailable(&self) {
-        AVAILABLE.with_borrow_mut(|list| list.retain(|s| s.id != self.id));
+        // Dropped outside of the borrow, which that may come back to.
+        let gone = AVAILABLE.with_borrow_mut(|available| {
+            let Entry::Occupied(mut list) = available.lists.entry(self.filed.get()) else {
+                return None;
+            };
+            let at = list.get().iter().position(|s| s.id == self.id)?;
+            let gone = list.get_mut().remove(at);
+            if list.get().is_empty() {
+                list.remove();
+            }
+            Some(gone)
+        });
+        drop(gone);
     }
 
     /// Takes it off all lists.
