@@ -1,5 +1,5 @@
 title = "mode tcp with a filter: timeout tunnel is not applied"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["show-sess-tunnels", "tunnel-own-task"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/timeouts.rs"]
