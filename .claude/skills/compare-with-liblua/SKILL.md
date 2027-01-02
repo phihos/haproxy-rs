@@ -150,6 +150,12 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - A Lua socket needs a scripted server with a time line (accept and stay silent, never read, close early); count
   `/proc/<pid>/fd` and `CurrStreams` afterwards. `tostring((core.tcp()))` tells sockets apart.
 
+## Arguments of fetches and converters
+
+`scripts/keyword_args.py <ref> <ours> SEED` calls all of them with missing, too many and wrong arguments, forty times
+each, and diffs what the reference answers alike twice. Run it after any change of how `txn.f` and `txn.c` make or
+check their arguments; the configuration's side of the same checks is `strict.py ... fetch` and `conv`.
+
 ## What is missing, and commands of the CLI
 
 - One script which walks `core`, the classes and one object of each (through `getmetatable(obj).__index` too)
