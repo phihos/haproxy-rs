@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use super::client::{Request, RequestError, Response};
 use super::count::{Forwarding, Mux, counting};
 use super::ends::{Step, Steps};
+use super::rarely::rarely;
 use super::transfer::Parting;
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, Talk, write_all};
@@ -300,22 +301,26 @@ impl To<'_> {
             To::H1(server) => write_all(*server, &data, None)
                 .await
                 .map_err(|_| Broken::Server),
+            // In a box: every tunnel of HTTP/1 would hold its place.
             To::H2(stream) => {
-                let mut message = Message::new(shared.message_capacity());
-                // It came out of a message of the same size.
-                let mut rest = &data[..];
-                while !rest.is_empty() {
-                    let taken = message.push_data(rest, true);
-                    if taken == 0 {
-                        return Err(Broken::Server);
+                rarely(async {
+                    let mut message = Message::new(shared.message_capacity());
+                    // It came out of a message of the same size.
+                    let mut rest = &data[..];
+                    while !rest.is_empty() {
+                        let taken = message.push_data(rest, true);
+                        if taken == 0 {
+                            return Err(Broken::Server);
+                        }
+                        rest = &rest[taken..];
+                        stream
+                            .send_body(&mut message, false, 0, None)
+                            .await
+                            .map_err(|_| Broken::Server)?;
                     }
-                    rest = &rest[taken..];
-                    stream
-                        .send_body(&mut message, false, 0, None)
-                        .await
-                        .map_err(|_| Broken::Server)?;
-                }
-                Ok(())
+                    Ok(())
+                })
+                .await
             }
         }
     }
@@ -446,13 +451,14 @@ async fn up(
             let n = log::payload(&message);
             if n != 0 {
                 bytes.set(bytes.get() + n);
+                // In a box, as in `To::send`.
                 activity
-                    .written(std::pin::pin!(stream.send_body(
+                    .written(std::pin::pin!(rarely(stream.send_body(
                         &mut message,
                         false,
                         0,
                         None
-                    )))
+                    ))))
                     .await
                     .map_err(|_| Broken::Server)?;
                 activity.touch();
@@ -537,6 +543,7 @@ async fn down(
             continue;
         }
         release(&mut message, shared);
+        client.release_output();
         let left = crate::h1::unread(parser, server);
         let Some(filled) = activity.hear(server.fill()).await else {
             activity.shut_client();
@@ -585,6 +592,8 @@ async fn down_stream(
                 // The next look takes what follows, or waits.
             }
             Taken::Nothing => {
+                release(&mut message, shared);
+                client.release_output();
                 if activity.hear(stream.readable()).await.is_none() {
                     activity.shut_client();
                     client.finish().await;
@@ -660,12 +669,8 @@ async fn server_gone(
     }
 }
 
-/// Notes that the server's direction is over.
-async fn closing(
-    activity: &Activity,
-    down: impl Future<Output = Result<(), Broken>>,
-) -> Result<(), Broken> {
-    let ended = down.await;
+/// Notes that the server's direction is over, as `ended` says.
+fn closed(activity: &Activity, ended: Result<(), Broken>) -> Result<(), Broken> {
     // Not where it was given up for its silence.
     if !activity.server_silent.get() {
         activity.step(Step::ServerEnd(ended.is_err()));
@@ -693,15 +698,22 @@ impl Drop for Counted<'_, '_> {
     }
 }
 
-pub(super) async fn run(
+// Not `async fn`, which would hold the arguments twice, for as long as the
+// tunnel stands.
+#[expect(clippy::manual_async_fn)]
+pub(super) fn run(
     stream: &mut Stream<'_>,
     mut client_request: impl Request,
     mut client_response: impl Response,
     mut server: Server,
-) -> Outcome {
+) -> impl Future<Output = Outcome> {
+    async move {
     let shared = stream.shared;
     let timeouts = shared.proxies[stream.backend].timeouts;
     stream.timeouts.tunnelled();
+    // The response's head has gone: its blocks' room is not kept for as long
+    // as the tunnel stands.
+    release(&mut stream.response, shared);
     // Without a tunnel timeout each side keeps its own. The client's ends the
     // tunnel; the server's, when it runs out first, only ends what the client
     // is sent.
@@ -835,9 +847,9 @@ pub(super) async fn run(
                         &sent,
                         upward
                     ),
-                    closing(
-                        &activity,
-                        down(
+                    // A future which takes another by value holds it twice.
+                    async {
+                        let ended = down(
                             shared,
                             (reader, parser),
                             &mut client_response,
@@ -848,9 +860,11 @@ pub(super) async fn run(
                             },
                             &activity,
                             &received,
-                            downward
+                            downward,
                         )
-                    ),
+                        .await;
+                        closed(&activity, ended)
+                    },
                 )
                 .map(|_| ()),
                 Server::H2(stream) => tokio::try_join!(
@@ -867,10 +881,12 @@ pub(super) async fn run(
                         &sent,
                         upward
                     ),
-                    closing(
-                        &activity,
-                        down_stream(shared, stream, &mut client_response, &activity, &received)
-                    ),
+                    async {
+                        let ended =
+                            down_stream(shared, stream, &mut client_response, &activity, &received)
+                                .await;
+                        closed(&activity, ended)
+                    },
                 )
                 .map(|_| ()),
             }
@@ -959,4 +975,5 @@ pub(super) async fn run(
         stream.parting = Some(Parting::new(counted, transport, lease));
     }
     Outcome::Close
+    }
 }

@@ -345,6 +345,10 @@ pub trait Response {
         Err(SendError::Gone)
     }
 
+    /// Gives back the room of what has gone out, for one which waits long
+    /// for the next: a tunnel. Only HTTP/1 keeps any.
+    fn release_output(&mut self) {}
+
     /// Writes what `message` holds, which is left empty. `announced` is as
     /// [`Request::announced`], for the sender of the response.
     async fn send(

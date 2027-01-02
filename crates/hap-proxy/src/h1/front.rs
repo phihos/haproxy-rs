@@ -1084,6 +1084,12 @@ impl Response for H1Response<'_> {
         self.writer.pad_chunk_size = unsized_output;
     }
 
+    fn release_output(&mut self) {
+        if !self.lent {
+            spare::give(spare::Use::Head, std::mem::take(&mut self.buffer));
+        }
+    }
+
     // Not `async fn`, which would hold the arguments twice in the future of every response.
     #[expect(clippy::manual_async_fn)]
     fn send(

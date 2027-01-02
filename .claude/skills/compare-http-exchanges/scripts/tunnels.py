@@ -717,4 +717,5 @@ def main():
         setup.end()
 
 
-main()
+if __name__ == "__main__":
+    main()

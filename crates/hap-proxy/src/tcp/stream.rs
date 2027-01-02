@@ -1041,14 +1041,16 @@ pub(crate) async fn run(
         fin: millis(frontend.timeouts.client_fin),
         independent: frontend.options.on.contains(Flags::INDEPENDENT_STREAMS),
     };
-    let mut pipe = Pipe::new(client, &[], timeouts, bufsize, reserve);
+    // In its box from the start: moved into one later, its place in this
+    // future would stay taken for as long as the connection lasts.
+    let mut pipe = Box::new(Pipe::new(client, &[], timeouts, bufsize, reserve));
     // C runs a new stream as a task of its own, after the events which have
     // come in: what the client sent along with its connection is seen by the
     // first look of the rules.
     yield_now().await;
     pipe.sync_receive(Side::Client);
     let mut stream = Stream::new(&shared, session, Message::new(0), true);
-    stream.pipe = Some(Box::new(pipe));
+    stream.pipe = Some(pipe);
     stream.count_stream(true);
     crate::stream::debug::accepted(&stream);
     if shared.logs.trace.on(pt::SOURCE) {
