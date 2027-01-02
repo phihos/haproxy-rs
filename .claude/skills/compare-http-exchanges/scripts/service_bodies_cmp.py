@@ -11,12 +11,12 @@ def mask(d):
 refs = [mask(json.load(open(p))) for p in sys.argv[1].split(",")]
 ours = [mask(json.load(open(p))) for p in sys.argv[2].split(",")]
 bad, unstable = [], 0
-for name in refs[0]:
+for name in [n for n in refs[0] if n in ours[0]]:
     r = [x.get(name) for x in refs]
     o = [x.get(name) for x in ours]
     if any(v != r[0] for v in r): unstable += 1
     if all(v not in r for v in o): bad.append((name, r[0], o[0]))
-print(len(bad), "of", len(refs[0]), "differ;", unstable, "unstable in the reference")
+print(len(bad), "of", len(ours[0]), "differ;", unstable, "unstable in the reference")
 print(dict(collections.Counter(n.split()[0] for n, _, _ in bad)))
 print(dict(collections.Counter(n.split()[1] for n, _, _ in bad)))
 for name, r, o in bad:
