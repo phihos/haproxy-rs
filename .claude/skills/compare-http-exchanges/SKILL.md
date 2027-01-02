@@ -747,6 +747,16 @@ A future as large as the sum of two of its parts holds one twice: an `async` blo
 `pin!(name)` or a function which takes it by value; pin it where it is made. `typesize.py` needs
 `CARGO_INCREMENTAL=0`, or it prints nothing after an edit.
 
+January 2027 (item tunnel-own-task): a standing HTTP/1 tunnel holds no exchange. `forward` leaves the server's
+side in `Stream::standing`, `serve_request` ends with the stream parked (`stream/park.rs`: the struct without what
+it borrows), and `stream::run_tunnel` resumes it on the connection. What runs during a tunnel must not expect the
+frames of `serve_request`, `phases` or `forward`. Two traps of this kind of change:
+- `parked.resume(..)` on a `Box` which stays in scope keeps its room (1.4 kB here) for as long as the future lives:
+  move out in a function which takes the box.
+- A function of its own for the code behind an exchange costs every request some 80 instructions (HTTP/2 300):
+  where two paths need the same tail, write it as a macro (`ending!`). Check with `icount.py` before and after; the
+  HTTP/1 counts hold to +-5, HTTP/2 to +-30. `BODY=100 CLIENT=plain` with mode `keep` is a kept POST.
+
 ## Splicing
 
 ```sh
