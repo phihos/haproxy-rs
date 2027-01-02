@@ -1,5 +1,5 @@
 title = "Random health check cases with reused connections which differ more often than C from itself"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["checks-pace"]
 touches = ["crates/hap-proxy/src/checks/"]
