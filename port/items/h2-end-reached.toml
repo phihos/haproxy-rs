@@ -1,5 +1,5 @@
 title = "The end of an HTTP/2 connection counts once all of its frames are taken"
-status = "active"
+status = "done"
 priority = 5
 depends_on = []
 touches = ["crates/hap-proxy/src/h2/mod.rs", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-proxy/src/h2/backend/task.rs"]
