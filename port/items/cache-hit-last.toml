@@ -1,5 +1,5 @@
 title = "Cache hits of several streams, counters of large statistics pages"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["cache-hit-rest"]
 touches = ["crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/h2/stream.rs", "crates/hap-proxy/src/services/stats/"]

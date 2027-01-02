@@ -408,3 +408,4 @@
 {"item": "lua-call-cost", "refusals": {}, "lesson": "Measure the pause beside the memory when a cleanup gives room back: 54 MB less cost a full collection twice its time, and was left out."}
 {"item": "quic-servers-loss", "refusals": {}, "lesson": "When a rule which must stay as it is causes failures, look for what on our side brings it into play: where the sender cuts a frame was free to choose."}
 {"item": "checks-reuse-random", "refusals": {}, "lesson": "A list of cases which differ under load is first repeated in turns with the reference against itself (repeat.py): none of 13 was real, and the one real difference lay where a start takes long."}
+{"item": "cache-hit-last", "refusals": {}, "lesson": "A counter which ours filled from a fixed first part was right for one service only: count where the thing happens, and compare at sizes around each limit."}
