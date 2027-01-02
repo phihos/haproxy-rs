@@ -442,3 +442,6 @@ passwords with SHA-512 1100 / 1360 us, a server-template of 1,000 23.8 / 33.2 MB
 
 **h3-steps, 2 January 2027.** The maps of a QUIC connection's streams were trees searched several times a frame (24 ns a look-up among 67 entries, 2 ns where the number says the place). HTTP/3 on one core, shipped builds, CPU a request C / before / after: 64 streams 10.7 / 13.7 / 11.7 us (p50 0.51 / 0.93 / 0.75 ms), 256 streams 11.5 / 13.7 / 11.85, 8 connections 12.0 / 13.5 / 13.0, one stream 18 / 15 / 15, a new connection 440 / 320 / 320 us.
 Memory of a connection 33.6 / 30.4 / 29.2 kB idle, of a stalled download 81 / 81 / 46. System calls a request 2.88 and 3.43: the look at a kept server connection (item reuse-look); datagrams as in C.
+
+**idle-index, 2 January 2027.** Idle server connections are found by kind, key, name and age without a walk. CPU a request, shipped builds, C / before / twin / after, `pool-conn-name`: one key 19.5 / 21.2 / 18.0 / 16.7 us (instructions 59.3k / 50.6k / 50.5k / 50.6k), 100 keys 18.8 / 27.2 / 29.2 / 29.7 (not explained: item reuse-look),
+9,000 keys 25.2 / 118.0 / 117.2 / 27.3 and on four threads 93.8 / 215.5 / 205.5 / 60.0, 3,000 keys to an HTTP/2 server on two threads 77.3 / 90.7 / 89.7 / 53.7. An idle connection takes 16 bytes more and no more memory than before in sum (8.3 kB).
