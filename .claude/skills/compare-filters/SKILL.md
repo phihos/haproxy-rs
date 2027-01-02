@@ -115,6 +115,9 @@ nothing), or ends at once with `SD` where the server's close was read together w
 server closing at once and 20 ms later. The HTTP/1 connection is kept. An HTTP/2 or HTTP/3 peer gets the whole trailer
 section once the write's count reaches it, whatever the count (`h2s_make_trailers`), so what is torn over HTTP/1 is
 lost over them. Sizes matter: with `limit 3` a response of 10 bytes ends `cD`, one of 40 bytes `ID` and one of 6 `--`.
+Whether the write which meets the trailers waits for the next wake repeats every nine bytes there, and in longer
+responses it goes by C's reads: compare many sizes (100 to 300000), whole and split into several writes, with the
+reference twice. A handful of sizes passed a change which let a response wait in C's `--` cases.
 
 ## How C reads small chunks
 
