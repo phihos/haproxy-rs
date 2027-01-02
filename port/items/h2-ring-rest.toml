@@ -1,5 +1,5 @@
 title = "HTTP/2: a lone stream's ring, memory of eight waiting streams"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["h2-stream-ring", "h2-end-reached"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-quic/src/id_map.rs", "crates/hap-proxy/src/server/queue.rs"]
