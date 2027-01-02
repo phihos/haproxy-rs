@@ -219,6 +219,14 @@ Memory per connection is `memory.py` (`KIND=idle|stream|stalled`). Read it with 
   instructions a request and ours 66.4k: stream engine +8.2k, the mux's streams +4k, timers and wakes +2.6k, HTTP/1 to
   the server +2.5k, frames made +2.4k. No function in the QUIC crates stands out. Without `--pin` one build has given 25
   and 47 us a request at one stream.
+- What HTTP/3 pays beyond HTTP/2 for the same batch: `H2=1` of `qcg.py` beside a run without it, both read with
+  `steps.py` (2 January 2027, 64 at once, C / ours): stream engine 14.3k / 22.6k against 15.5k / 24.4k, timers and
+  wakes 3.1k / 5.6k against 3.3k / 6.7k, so neither is HTTP/3's doing, and handing requests to tasks and waking the
+  connection is not where to look. What QUIC costs more is spread over the mux, its frames and acknowledgements
+  (some 9k). `steps.py` does not sort the functions of HTTP/2's mux: they show under `other`.
+- Values of the per-stream maps are boxed: a `BTreeMap` node has room for eleven, so a large value inline costs
+  every connection ten it does not have (`memory.py` showed 4 kB of 35).
+- The peek of a reused server connection (`asked_quiet`, for every stream of HTTP/3) is 0.17 us of some 13.
 - Small requests beside downloads: `--beside-rate N` paces the downloads. At a rate which both reach (6 and 12 of 10 MB a
   second) ours has C's p50, with one and four threads; the .29 against .74 ms seen before came from C downloading less.
 
