@@ -1558,7 +1558,8 @@ and with `idle-ping`: 20 cases, 15 s.
 ## The memory of a request which waits for its response
 
 - The figure: `scripts/retry_memory.py BINARY 1000 none-get` (also `none-filter-get`, `none-tls-get`, `none-buffer-get`);
-  reference and builds side by side, 2 to 13 s. Given up requests: `scripts/waiting_leave.py BINARY 22000`.
+  reference and builds side by side, 2 to 13 s. Given up requests: `scripts/waiting_leave.py BINARY 22000` (8
+  minutes: in the background, not under `side.py`, which stops it after two).
 - The blocks of one: `DHAT=FILE idle_memory.py BINARY active 1000` on a `quick` build with
   `CARGO_PROFILE_QUICK_DEBUG=line-tables-only`, then `dhat_live.py FILE 1020 900 12`. The largest is the box of
   `serve_request`: `Stream`, then `forward`, which is the two phases (`send_request`, `receive_response`).
