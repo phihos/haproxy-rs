@@ -11,6 +11,7 @@ use crate::log;
 use crate::lua::Wake;
 use crate::runtime::Shared;
 use crate::runtime::timer::{sleep, sleep_until};
+use crate::server::handle::Handle;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::stream::Stream;
@@ -384,6 +385,30 @@ async fn pass_interim(
             }
         }
         stream.count_answer(status);
+    }
+    // A multiplexed server's next head has waited for this one to be taken: C's multiplexer
+    // decodes it before the stream has sent what it took.
+    if progress.retry_on.is_some()
+        && matches!(
+            source,
+            Source::H2 {
+                stream: Handle::H2(_),
+                ..
+            }
+        )
+        && cell.borrow().response.status_line().is_none()
+    {
+        yield_now().await;
+        let mut guard = cell.borrow_mut();
+        let stream: &mut Stream<'_> = &mut guard;
+        let (room, held) = (stream.response.capacity(), log::payload(&stream.response));
+        // What is wrong with it is met again by the next look.
+        let _ = source.parse(&mut stream.response, room, |_| Glitched::Tolerated);
+        stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
+    }
+    {
+        let guard = cell.borrow();
+        let stream: &Stream<'_> = &guard;
         // One which came with a status to send the request again for goes with that response.
         if stream.response.status_line().is_some_and(|next| {
             progress
