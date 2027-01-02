@@ -377,3 +377,11 @@ collection took 36 ms instead of 16 to 20, in which the thread answers nobody.
 (`stall_seeds.py` of compare-quic-interop, 32 seeds, 12 s each): the sender now keeps both parts of a cut frame at 8 bytes or
 more, and a part which is sent again counts its losses anew. Failed transfers, ours on both ends: 174 of 5592 before, 80 of 5912
 after, 59 of them in one seed by the script's own time limit on a loaded machine. Without loss none failed before or after.
+
+**filtered-copies, 2 January 2027.** Where most of a read is body the buffer it was read into becomes the message's, as C swaps
+them. 1 MB through `bwlim-out`, C / before / after: one connection 668 / 612 / 567 us of CPU and 2137 / 2140 / 1668 us p50, eight
+connections 553 / 520 / 494 and 4402 / 4036 / 3750. A client which does not read holds 55.0 / 40.8 / 20.6 kB. Small requests beside
+compressed transfers: 878 / 1014 / 1006 us p50 on a quiet machine; the gap of a third measured before came from the load.
+
+**cache-hit-last, 2 January 2027.** Ten streams of 40 kB hits on one HTTP/2 connection, user CPU us a hit: 17.7 in C, 22.0 in
+ours, system 21.7 and 15.7: level in the sum. With large windows 8.7 + 6.5 and 9.2 + 2.6.
