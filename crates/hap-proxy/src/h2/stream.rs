@@ -342,7 +342,10 @@ impl H2Request<'_> {
         // unless there was more of it than the stream could take.
         let reset =
             stream.flags.reset_received || stream.flags.reset_sent || stream.state == State::Error;
-        let ended = stream.flags.end_received && !*self.complete;
+        // An end which leaves `content-length` unmet ends no message (C: h2_frt_transfer_data
+        // sets no EOM).
+        let short = stream.flags.content_length && stream.body_len != 0;
+        let ended = stream.flags.end_received && !short && !*self.complete;
         if reset && (stream.rx.data.is_empty() && !ended && !stream.unparsed || stream.overtaken) {
             return Taken::Failed(RequestError::Reset);
         }
@@ -392,8 +395,7 @@ impl H2Request<'_> {
         }
         if !rest
             && !stream.unparsed
-            && stream.flags.end_received
-            && !*self.complete
+            && ended
             && !*self.tunnel
         {
             if let Some(mut trailers) = stream.rx.trailers.take() {
