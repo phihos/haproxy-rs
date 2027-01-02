@@ -1,0 +1,15 @@
+title = "A standing tunnel in the room of its bytes"
+status = "ready"
+priority = 12
+depends_on = ["tunnel-own-task"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/stream.c: stream_release_buffers()", "src/mux_pt.c"]
+vtc = []
+details = """
+From tunnel-own-task (figures at the end of docs/analysis/runtime-cost.md): a WebSocket over HTTP/1 takes 11.0 kB, C 4.9; mode tcp 5.9, C 3.7.
+1. One pump for both directions, polled by hand, in place of two futures with their waits and `Activity` (3.2 kB): tcp/pipe.rs is such a one and mode tcp uses it. Can a tunnel without a filter, over HTTP/1 on both sides, be handed to that pipe? Then one piece of code serves both, and what makes `mode tcp` smaller makes both smaller.
+2. Of the stream only what its end, its log and `show sess` need.
+3. An HTTP/2 GET pays 70 to 98 instructions for the last change: find out what (the larger `Outcome`, the macro `ending!` in run_made?).
+4. WebSockets over HTTP/2, 100 connections: p50 against a twin and C on a quiet machine.
+"""

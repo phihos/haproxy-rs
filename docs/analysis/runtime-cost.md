@@ -451,3 +451,6 @@ HTTP/2 on both sides 13.5 / 15.9 / 14.3 and 11.7 / 14.5 / 13.8. Memory of a conn
 
 **regex-many, 2 January 2027.** A list of 8 or more expressions leaves out, in one pass over the value, those of whose literals none is in it. us above a plain request, shipped builds, C / before / after: 1,000 anchored 35.8 / 43.3 / 0.0, 1,000 as of a WAF 24.8 / 29.7 / 0.1, 50 2.2 / 2.4 / 0.5, 100 without literals 4.9 / 3.1 / 3.2. The pass is built by who loads or changes the list, never by a search:
 first look-up in 10,000 1.13 / 4.47 / 0.26 ms. Loading 10,000 takes 34 / 49 / 61 ms (item regex-captures); memory after many changes 37 to 42 / 43 to 51 / 50 to 54 MB.
+
+**tunnel-own-task, 2 January 2027.** A tunnel of an HTTP/1 client runs once its exchange is over, without the room that took: kB a standing tunnel, shipped builds, C / before / after: WebSocket over HTTP/1 4.9 / 13.8 / 11.0, over HTTP/2 27.3 / 18.0 / 17.7, TLS 32.2 / 17.0 / 16.9, mode tcp 3.7 / 6.0 / 5.9. Instructions of a kept GET and POST +16 to +23, of an HTTP/2 GET +70 to +98.
+What is left of the 11.0: the stream 1.4 kB, the two directions 1.9, the rest of the tunnel's future 1.3, `H1s`, `Session` and the list entry 1.1.
