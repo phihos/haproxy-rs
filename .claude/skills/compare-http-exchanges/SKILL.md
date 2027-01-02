@@ -1774,6 +1774,13 @@ for GET, POST in one write, POST in two and HTTP/2, ours as C's).
 - Keeping thousands of connections takes: all in use at once (an origin which holds the marked requests, clients as
   streams of one HTTP/2 connection with `tune.h2.fe.max-concurrent-streams` raised), so that the server's estimate of
   those needed is that high, and `tune.pool-high-fd-ratio 100`, else none is kept above a quarter of the descriptors.
+- Instructions of a request with many keys: callgrind on a shipped build, totals of two runs of different length, the
+  difference divided by the difference in requests. The config needs `chroot /` and a low `maxconn`
+  (`GLOBAL='chroot /' MAXC=500`), else neither proxy can write the output file; `callgrind_control` hangs on a proxy
+  which is asleep. Wrap the binary in a script which execs `valgrind --tool=callgrind`.
+- `ATTACH="strace -c -f -o FILE"` on `manykeys.py` counts the system calls of the load alone, `PIN=1` pins the
+  processes. A shipped build from before a merged item measures the code before it: 14 key comparisons a request
+  showed that an item's "unexplained" 10 us belonged to a build which was no longer `main` (2 January 2027).
 - `scripts/reuse_random.py SEED N [OURS]`: random requests of several keys over `pool-max-conn`, `pool-low-conn` and the
   purge; `OURS` = the reference shows what is timing. `scripts/keys_churn.py BINARY SECONDS [h2]`: descriptors and memory
   while clients and servers leave at random moments.
