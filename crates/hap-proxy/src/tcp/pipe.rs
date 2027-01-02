@@ -9,6 +9,7 @@
 //! steps again.
 
 use crate::h1::{Talk, small_ones_wait};
+use std::cell::RefCell;
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
@@ -52,7 +53,18 @@ pub struct Timeouts {
     pub independent: bool,
 }
 
-/// What a connection has sent and the other has not taken.
+/// How many empty buffers a thread keeps for the next who reads.
+const KEPT: usize = 8;
+/// One which has grown beyond this goes back to the system.
+const LARGEST: usize = 1024 * 1024;
+
+thread_local! {
+    static SPARE: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What a connection has sent and the other has not taken. A buffer which
+/// holds nothing has no room of its own: a tunnel which waits costs none.
+/// C: channels give their buffers back to the pool (`stream_release_buffers`)
 #[derive(Debug, Default)]
 struct Buffer {
     bytes: Vec<u8>,
@@ -73,6 +85,24 @@ impl Buffer {
         self.start == self.end
     }
 
+    /// Gives the room to the next who reads, if nothing is held.
+    fn release(&mut self) {
+        if !self.is_empty() || self.bytes.capacity() == 0 {
+            return;
+        }
+        self.start = 0;
+        self.end = 0;
+        let bytes = std::mem::take(&mut self.bytes);
+        if bytes.capacity() <= LARGEST {
+            let _ = SPARE.try_with(|spare| {
+                let mut spare = spare.borrow_mut();
+                if spare.len() < KEPT {
+                    spare.push(bytes);
+                }
+            });
+        }
+    }
+
     /// Replaces `remove` bytes at `at` of what is held by `insert`.
     fn splice(&mut self, at: usize, remove: usize, insert: &[u8]) {
         // What has been taken must not stay in front of what is added: a peer
@@ -89,16 +119,27 @@ impl Buffer {
         self.bytes.extend_from_slice(insert);
         self.bytes.extend_from_slice(&tail);
         self.end = self.bytes.len();
+        self.release();
     }
 
     /// The free room, at most `limit` minus what is held.
     fn room(&mut self, limit: usize) -> &mut [u8] {
         let room = limit.saturating_sub(self.len());
+        if self.bytes.capacity() == 0 && room > 0 {
+            // It keeps its length, so that nothing is cleared again.
+            self.bytes = SPARE
+                .try_with(|s| s.borrow_mut().pop())
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+        }
         if self.bytes.len() - self.end < room {
             self.bytes.copy_within(self.start..self.end, 0);
             self.end -= self.start;
             self.start = 0;
             if self.bytes.len() - self.end < room {
+                // Not to twice the size, which a buffer asked for a little less before would take.
+                self.bytes.reserve_exact(self.end + room - self.bytes.len());
                 self.bytes.resize(self.end + room, 0);
             }
         }
@@ -111,15 +152,12 @@ impl Buffer {
 
     fn consume(&mut self, n: usize) {
         self.start += n;
-        if self.start == self.end {
-            self.start = 0;
-            self.end = 0;
-        }
+        self.release();
     }
 
     fn clear(&mut self) {
-        self.start = 0;
-        self.end = 0;
+        self.end = self.start;
+        self.release();
     }
 }
 
@@ -826,10 +864,14 @@ impl Pipe {
             };
             let mut space = ReadBuf::new(end.received.room(limit));
             match Pin::new(io).poll_read(cx, &mut space) {
-                Poll::Pending => return progressed,
+                Poll::Pending => {
+                    end.received.release();
+                    return progressed;
+                }
                 Poll::Ready(Ok(())) => {
                     let n = space.filled().len();
                     if n == 0 {
+                        end.received.release();
                         self.eos(side);
                         return true;
                     }
@@ -840,6 +882,7 @@ impl Pipe {
                     progressed = true;
                 }
                 Poll::Ready(Err(_)) => {
+                    end.received.release();
                     self.error(side);
                     return true;
                 }
@@ -861,7 +904,11 @@ impl Pipe {
             };
             let space = end.received.room(limit);
             let asked = space.len();
-            match io.try_read(space) {
+            let read = io.try_read(space);
+            if !matches!(read, Ok(n) if n > 0) {
+                end.received.release();
+            }
+            match read {
                 Ok(0) => self.eos(side),
                 Ok(n) => {
                     // A short read of a socket has taken all there was, and
@@ -1021,6 +1068,22 @@ impl Pipe {
 #[cfg(test)]
 mod tests {
     use super::Buffer;
+
+    #[test]
+    fn an_empty_buffer_has_no_room_of_its_own() {
+        let mut buffer = Buffer::default();
+        buffer.room(100)[..2].copy_from_slice(b"ab");
+        buffer.filled(2);
+        buffer.consume(1);
+        assert!(buffer.bytes.capacity() > 0);
+        buffer.consume(1);
+        assert_eq!(buffer.bytes.capacity(), 0);
+        // The next takes it over, and grows it to what is asked only.
+        assert_eq!(buffer.room(128).len(), 128);
+        assert_eq!(buffer.bytes.capacity(), 128);
+        buffer.release();
+        assert_eq!(buffer.bytes.capacity(), 0);
+    }
 
     #[test]
     fn a_buffer_is_edited_in_place() {

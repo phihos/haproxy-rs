@@ -939,7 +939,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if !filtering::request(stream).await {
         return Next::End;
     }
-    match connect(stream, shared, held).await {
+    // In a box of its own, which goes once the server is there: what it holds
+    // is the largest part of the stream's, and a tunnel waits for hours.
+    match Box::pin(connect(stream, shared, held)).await {
         Next::Go => {}
         next => return next,
     }
