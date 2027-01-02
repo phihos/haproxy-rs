@@ -1,0 +1,16 @@
+title = "Instructions of the stream engine: half as many again as C's for each request"
+status = "ready"
+priority = 8
+depends_on = ["waiting-memory", "h3-many-streams"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-http/src/message/", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/stream.c: process_stream()", "src/http_ana.c", "src/stconn.c", "src/task.c"]
+vtc = []
+details = """
+From h3-many-streams, 2 January: instructions a request in the stream engine with its rules and log, C and ours: 14.3k and 22.6k over HTTP/3, 15.5k and 24.4k over HTTP/2; timers, wakes and the scheduler 3.1k and 5.6k, 3.3k and 6.7k; HTTP/1 to the server 6.2k and 8.6k, 7.5k and 9.3k. It is the largest part every protocol and every user pays, and above C in each. Largest functions of ours: `receive_response` 3.1k, `Store::append` and `remove` 1.4k, `forward` 1.2k, `analyse_request` 0.85k.
+Figures with one process on one core: 64 HTTP/3 streams 10.4 us in C and 13.4 in ours, kept HTTP/1 requests 12.0 and 13.2.
+1. First, a shipped build of `main` of this day beside a twin and C: CPU a request and p50 with the three processes pinned, HTTP/1 kept at 1, 8 and 64 connections, HTTP/2 at 64 streams. Where no gap shows beyond the twin, say so and go on with the others.
+2. One table: what happens in the engine for a small request between the head's arrival and its end, step by step, with instructions of ours and C (`steps.py` of compare-quic-interop, `split.py`, callgrind). What does ours do twice, or for a feature the configuration does not have (filters, records, compression, tables, splicing)? These belong decided once, when the configuration is loaded or the request starts.
+3. Mend the largest. Aim: at most C's plus a tenth, and CPU below C's. Instruction counts have misled before (docs/analysis/runtime-cost.md): a change stays if CPU or p50 of the shipped build shows it, or if it is simpler.
+4. Turns: how often is a stream's task run for a request and what for, C beside it.
+"""

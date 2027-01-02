@@ -403,3 +403,8 @@ left is a `ParseEnv` built for each checked call.
 **h2-stalled-output, 2 January 2027.** An HTTP/2 client which takes nothing, kB a connection, C / before / after, 100 clients, shipped
 builds: socket full with one stream 30 / 60 / 40 from the cache and 30 / 57 / 34 from a server; default window 19 / 20 / 23 and 19 / 21 / 18.
 An emptied output buffer is given back, a blocked one holds what waits and no more, and data gets one buffer a stream, as in C.
+
+**h3-many-streams, 2 January 2027.** What a connection keeps for its streams is behind pointers: kB an HTTP/3 connection, C / before /
+after: idle 33.9 / 34.6 / 30.4, a request waiting 52.0 / 42.7 / 38.9, a stalled download 73.4 / 63.3 / 52.0. CPU of 64 streams at once did
+not change: 10.4 us a request in C, 13.4 in ours. HTTP/3 pays nothing extra for handing requests to tasks; of the 21k instructions above C
+11k are in the stream engine, timers and wakes, where HTTP/2 has them too (`engine-steps`), 9k spread over the QUIC multiplexer.
