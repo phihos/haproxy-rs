@@ -4,19 +4,40 @@
 use super::*;
 
 /// How often the parts of C's stream have run by the time it has come to `stage`
-/// (`passes_*`, the first being the connections it has asked for).
-fn passes(stage: Stage, doing: &Doing) -> &'static str {
-    match stage {
+/// (`passes_*`, the first being the connections it has asked for), and what an end of a tunnel
+/// which has been read adds: the client's, or else the server's.
+fn passes(stage: Stage, doing: &Doing, ended: [bool; 2]) -> String {
+    let [con, stc, req, res, prp]: [u8; 5] = match stage {
         // Behind a `101` once more than behind an accepted `CONNECT`.
-        Stage::Tunnel if doing.status == Some(101) => "p_con=2 p_stc=3 p_req=7 p_res=7 p_prp=6",
-        Stage::Tunnel if doing.http => "p_con=2 p_stc=3 p_req=6 p_res=6 p_prp=6",
-        Stage::Cli => "p_con=1 p_stc=2 p_req=2 p_res=2 p_prp=2",
-        Stage::Inspect | Stage::Tarpit | Stage::Body => "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1",
-        Stage::Queued => "p_con=1 p_stc=1 p_req=1 p_res=1 p_prp=1",
-        Stage::Connecting => "p_con=2 p_stc=1 p_req=1 p_res=1 p_prp=1",
-        Stage::Answering => "p_con=2 p_stc=3 p_req=6 p_res=6 p_prp=6",
-        _ => "p_con=2 p_stc=2 p_req=3 p_res=3 p_prp=3",
-    }
+        Stage::Tunnel if doing.status == Some(101) => [2, 3, 7, 7, 6],
+        Stage::Tunnel if doing.http => [2, 3, 6, 6, 6],
+        Stage::Cli => [1, 2, 2, 2, 2],
+        Stage::Inspect | Stage::Tarpit | Stage::Body => [0, 1, 1, 1, 1],
+        Stage::Queued => [1, 1, 1, 1, 1],
+        Stage::Connecting => [2, 1, 1, 1, 1],
+        Stage::Answering => [2, 3, 6, 6, 6],
+        _ => [2, 2, 3, 3, 3],
+    };
+    let [client, server] = ended;
+    let end = u8::from(client || server);
+    let req = req + end * if client { 3 } else { 2 };
+    let (stc, res, prp) = (stc + end, res + 3 * end, prp + 3 * end);
+    format!("p_con={con} p_stc={stc} p_req={req} p_res={res} p_prp={prp}")
+}
+
+/// The events a layer of a tunnel's `end` has noted: the shutdown for writing (1) or the read
+/// of the end (2), with its letter, which is a capital on the server's side.
+fn evented(letter: &str, end: &End, back: bool) -> String {
+    let what = match end {
+        end if end.ended => '2',
+        end if end.shut => '1',
+        _ => return String::new(),
+    };
+    let letter = match back {
+        true => letter.to_ascii_uppercase(),
+        false => letter.to_owned(),
+    };
+    format!("{letter}{what}")
 }
 
 impl Described<'_> {
@@ -135,12 +156,13 @@ impl Described<'_> {
     /// `.sc=` and `.sd=` of a stream of HTTP/2.
     pub(super) fn endpoints(&self, end: &End, back: bool) -> String {
         format!(
-            ".sc={}(.flg=0x{:08x} .app={:#x}) .sd={}(.flg=0x{:08x} .evts=)",
+            ".sc={}(.flg=0x{:08x} .app={:#x}) .sd={}(.flg=0x{:08x} .evts={})",
             self.pointer(if back { 5 } else { 1 }),
             end.flags,
             self.entry.id(),
             self.pointer(if back { 6 } else { 2 }),
             end.endpoint,
+            evented("e", end, back),
         )
     }
 
@@ -242,15 +264,19 @@ impl Described<'_> {
         let at = if back { 9 } else { 13 };
         let mut text = format!(
             "h1s={} h1s.flg=0x{flags:x} .req.state={request} .res.state={response}{apart}\
-             .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
+             .meth={method} status={} .sd.flg=0x{:08x} .sd.evts={} .sd.kip=0 sd.kop=0 \
              .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts={}",
             self.pointer(at),
             if tarpit { 0 } else { view.status.max(0) },
             end.endpoint,
+            evented("e", end, back),
             end.flags,
             self.entry.id(),
             // The stream has noted that it holds the request back (`tevt` of `tarpit`).
-            if tarpit && !back { "s8" } else { "" },
+            match evented("s", end, back) {
+                none if none.is_empty() && tarpit && !back => "s8".to_owned(),
+                events => events,
+            },
         );
         if end.sub == 0 {
             text.push_str(" .subs=(nil)");
@@ -274,23 +300,39 @@ impl Described<'_> {
         let at = if back { 9 } else { 13 };
         // H1C_F_OUT_FULL, and H1C_F_IN_FULL of the side which waits for it.
         let held = view.client.sub & 2 != 0;
+        // H1C_F_WANT_FASTFWD, which a filter has as H1C_F_CANT_FASTFWD and an end which has
+        // been read gives up for H1C_F_EOS. Beside the former, what has no multiplexer of
+        // HTTP/1 on the other side cannot be forwarded to fast.
+        let tunnel = |passed: bool, other: &End| {
+            let mut flags: u32 = match passed {
+                true if self.traced() => 0x0004_0000,
+                true if matches!(other.kind, Kind::Connection(Mux::H2 | Mux::Quic)) => 0x0004_4000,
+                true => 0x4000,
+                false => 0,
+            };
+            if end.ended {
+                flags = flags & !0x4000 | 0x100;
+            }
+            flags | if end.sub & 2 != 0 { 0x2 } else { 0 }
+        };
         let connection: u32 = match (back, view.stage) {
-            // H1C_F_WANT_FASTFWD and H1C_F_OUT_FULL
-            (false, Stage::Tunnel) => {
-                let fast = if view.passed[0] { 0x4000 } else { 0 };
-                fast | if end.sub & 2 != 0 { 0x2 } else { 0 }
-            }
-            (true, Stage::Tunnel) => {
-                let fast = if view.passed[1] { 0x4000 } else { 0 };
-                0x8000_0000 | fast | if end.sub & 2 != 0 { 0x2 } else { 0 }
-            }
+            (false, Stage::Tunnel) => tunnel(view.passed[0], &view.server),
+            (true, Stage::Tunnel) => 0x8000_0000 | tunnel(view.passed[1], &view.client),
             (true, _) => 0x8000_0000 | if held { 0x4000 } else { 0 },
             (false, Stage::Answering) => 0x20000 | if held { 0x2 } else { 0 },
             (false, _) => 0,
         };
+        let output = match end.full {
+            true => {
+                let size = self.shared.global.tune.bufsize;
+                format!("{size}@{}+0/{size}", self.pointer(24))
+            }
+            false => "0@(nil)+0/0".to_owned(),
+        };
+        let events = evented("m", end, back);
         format!(
             "h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
-             .obuf=0@(nil)+0/0 .evts= .glitches={} .task={} .exp={}",
+             .obuf={output} .evts={events} .glitches={} .task={} .exp={}",
             self.pointer(at + 3),
             end.sub,
             end.glitches,
@@ -371,6 +413,31 @@ impl Described<'_> {
             && self.internal().is_none()
             && self.shared.transport_tracked(identity.frontend);
         let flags = flags | u32::from(tracked) << 31;
+        // `CO_FL_SOCK_RD_SH` and `CO_FL_SOCK_WR_SH`
+        let end = if back { &view.server } else { &view.client };
+        let flags = flags
+            | if end.ended { 0x0004_0000 } else { 0 }
+            | if end.shut { 0x0008_0000 } else { 0 };
+        if mux != Mux::Quic && (view.splicing || end.ended) {
+            let mut bits = u32::from_str_radix(&state.0, 16).unwrap_or_default();
+            if view.splicing {
+                // FD_POLL_IN for FD_POLL_OUT
+                bits = bits & !0x400 | 0x100;
+                // FD_EV_ACTIVE_W, of a pipe which the socket has no room for.
+                if !back && end.sub & 2 != 0 {
+                    bits = bits & !0x20 | 0x10;
+                }
+            }
+            if end.ended {
+                // Nothing is left for the server to lose (`FD_LINGER_RISK`).
+                if back {
+                    bits &= !0x0001_0000;
+                }
+                // FD_EV_READY_R for FD_EV_ACTIVE_R, and FD_POLL_HUP
+                bits = bits & !0x1 | 0x1002;
+            }
+            state.0 = format!("{bits:x}");
+        }
         let _ = write_to(
             out,
             format_args!(
@@ -426,7 +493,12 @@ impl Described<'_> {
         let size = self.shared.global.tune.bufsize;
         let held = channel.held;
         let unsent = matches!(view.stage, Stage::Inspect | Stage::Body);
-        let sent = if unsent { 0 } else { held };
+        let sent = match unsent {
+            true => 0,
+            false => held.max(channel.unsent),
+        };
+        // Where the buffer's head stands: at its start, once it has been filled for one side.
+        let head = if channel.unsent == 0 { sent } else { 0 };
         // A buffer which holds nothing has been given back.
         let used = view.stage == Stage::Cli && !response && self.written == 0 || held != 0;
         let (data, size) = match used {
@@ -437,7 +509,7 @@ impl Described<'_> {
             out,
             format_args!(
                 "  {name}={} (f=0x{:06x} an=0x{:x} tofwd={})\n      \
-                 an_exp={} buf={} data={data} o={sent} p={sent} i={} size={size}\n",
+                 an_exp={} buf={} data={data} o={sent} p={head} i={} size={size}\n",
                 self.pointer(15),
                 channel.flags,
                 channel.analysers,
@@ -577,7 +649,11 @@ impl Described<'_> {
                     0 => "0".to_owned(),
                     epoch => format!("{epoch:#x}"),
                 },
-                passes(view.stage, self.doing),
+                passes(
+                    view.stage,
+                    self.doing,
+                    [view.client.ended, view.server.ended]
+                ),
             ),
         );
         if let Some(internal) = self.internal() {

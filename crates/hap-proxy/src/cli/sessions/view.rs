@@ -56,6 +56,8 @@ pub(super) struct Channel {
     pub forward: i32,
     /// Bytes which wait in it for the server.
     pub held: u64,
+    /// Those of them which its buffer has for the other side already (`co_data()`).
+    pub unsent: u64,
     /// `analyse_exp`
     pub expiry: Option<i64>,
 }
@@ -84,6 +86,12 @@ pub(super) struct End {
     pub glitches: u32,
     /// What is left of the timeout of the multiplexer's own task.
     pub task: Option<i64>,
+    /// The end of what its peer sends has been read (`SC_FL_EOS`).
+    pub ended: bool,
+    /// It has been shut down for writing (`SC_FL_SHUT_DONE`).
+    pub shut: bool,
+    /// The multiplexer of HTTP/1 holds a full buffer which the socket has not taken.
+    pub full: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +119,9 @@ impl Default for End {
             iobuf: 0,
             glitches: 0,
             task: None,
+            ended: false,
+            shut: false,
+            full: false,
         }
     }
 }
@@ -132,6 +143,8 @@ pub(super) struct View {
     /// Whether a tunnel of an HTTP stream has passed something of the request and of the
     /// response.
     pub passed: [bool; 2],
+    /// Bytes of the tunnel go from socket to socket through a pipe of the system.
+    pub splicing: bool,
     /// The calls of the filter of an `fcgi-app`, of a stream which has that one alone.
     pub fcgi_filter: Option<u32>,
 }
@@ -308,6 +321,7 @@ impl Source<'_> {
             connect_expiry: None,
             fcgi_filter: None,
             passed: [false; 2],
+            splicing: false,
             task_expiry: match role {
                 Role::Sink => None,
                 _ => read,
@@ -669,6 +683,7 @@ impl Source<'_> {
             connect_expiry,
             task_expiry,
             passed: [false; 2],
+            splicing: false,
             fcgi_filter,
         }
     }

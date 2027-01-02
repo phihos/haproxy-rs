@@ -6,6 +6,9 @@ use hap_net::carried;
 
 use std::sync::atomic::Ordering;
 
+use hap_config::filters::FilterConfig;
+use hap_config::proxy::options::Flags;
+
 use super::*;
 use crate::Owner;
 use crate::session::listed;
@@ -92,7 +95,8 @@ impl Described<'_> {
             view.passed[0] = true;
         }
         if response > heads[1] {
-            view.response.flags |= 0x101;
+            // The response has no CF_WRITE_EVENT: what is forwarded fast sets none.
+            view.response.flags |= 0x1;
             view.passed[1] = true;
         }
         self.since_last(view);
@@ -103,6 +107,168 @@ impl Described<'_> {
             response.saturating_sub(heads[1]),
         ];
         self.streaming(view, passed);
+        self.as_it_ends(view, [request, response]);
+    }
+
+    /// The filters, the splicing and the half closed ends of a tunnel.
+    fn as_it_ends(&self, view: &mut View, passed: [u64; 2]) {
+        self.filtered(view);
+        self.spliced(view, passed);
+        self.half_closed(view);
+    }
+
+    /// The socket of the client's connection and of the server's, where it carries this
+    /// stream alone.
+    fn own_sockets(&self) -> [Option<std::os::fd::RawFd>; 2] {
+        let alone = |mux| matches!(mux, Mux::Pass | Mux::H1);
+        [
+            self.entry
+                .identity
+                .client_fd
+                .filter(|_| alone(self.entry.identity.front.mux)),
+            self.doing
+                .server_fd
+                .filter(|_| alone(self.doing.server_mux)),
+        ]
+    }
+
+    /// Whether the frontend or the backend has a `filter trace`, which asks for the data of
+    /// both directions.
+    pub(super) fn traced(&self) -> bool {
+        let traced = |proxy: usize| {
+            let filters = &self.shared.proxies[proxy].filters;
+            let mut used = filters.request.iter().filter_map(|&at| filters.all.get(at));
+            used.any(|f| matches!(f.config, FilterConfig::Trace(_)))
+        };
+        traced(self.entry.identity.frontend) || self.doing.backend.is_some_and(traced)
+    }
+
+    /// A tunnel whose data filters are asked about: CF_FLT_ANALYZE for CF_AUTO_CLOSE and the
+    /// events, AN_FLT_XFER_DATA and AN_FLT_END, and nothing forwarded without them.
+    fn filtered(&self, view: &mut View) {
+        if !self.traced() {
+            return;
+        }
+        for (channel, analysers) in [
+            (&mut view.request, 0x0006_0000),
+            (&mut view.response, 0x3000_0000),
+        ] {
+            channel.flags = channel.flags & !0x8101 | 0x2000_0000;
+            channel.analysers = analysers;
+            channel.forward = 0;
+        }
+        // SE_FL_RCV_MORE, of `mode tcp`.
+        if !self.doing.http {
+            view.client.endpoint |= 0x0004_0000;
+            view.server.endpoint |= 0x0004_0000;
+        }
+    }
+
+    /// `option splice-request` and `splice-response`: C's channels are no streamers, those of
+    /// `mode tcp` have not been written from a buffer, and the descriptors are polled to read.
+    fn spliced(&self, view: &mut View, passed: [u64; 2]) {
+        let identity = &self.entry.identity;
+        let proxies = [Some(identity.frontend), self.doing.backend];
+        let asked = |option| {
+            let mut proxies = proxies.into_iter().flatten();
+            proxies.any(|at| self.shared.proxies[at].options.on.contains(option))
+        };
+        let [client, server] = self.own_sockets();
+        let able = client.is_some() && server.is_some() && !identity.front.tls;
+        let global = &self.shared.global;
+        let allowed = global.splice && global.tune.fast_forward && global.tune.zero_copy_forwarding;
+        if !able || !allowed {
+            return;
+        }
+        // What a blocked direction has left of the flags goes by how its last reads went.
+        let blocked = (view.client.sub | view.server.sub) & 2 != 0;
+        for (channel, option, passed) in [
+            (&mut view.request, Flags::SPLICE_REQUEST, passed[0]),
+            (&mut view.response, Flags::SPLICE_RESPONSE, passed[1]),
+        ] {
+            if passed == 0 || !asked(option) {
+                continue;
+            }
+            view.splicing = true;
+            if blocked {
+                continue;
+            }
+            // CF_STREAMER and CF_STREAMER_FAST
+            channel.flags &= !0x0003_0000;
+            if !self.doing.http {
+                // CF_WROTE_DATA and CF_WRITE_EVENT
+                channel.flags &= !0x0004_0100;
+            }
+        }
+    }
+
+    /// An end whose peer has shut its side: its stream connector has read the end, and the
+    /// other one has shut its own. C: `SC_FL_EOS`, `SC_FL_SHUT_DONE`
+    fn half_closed(&self, view: &mut View) {
+        let [client, server] = self.own_sockets();
+        let client = client.map(|fd| carried(fd, false));
+        let server = server.map(|fd| carried(fd, true));
+        view.client.ended = client.is_some_and(|c| c.ended);
+        view.server.ended = server.is_some_and(|s| s.ended);
+        // What has no socket of its own is shut when the other end has been read.
+        view.client.shut = client.map_or(view.server.ended, |c| c.shut);
+        view.server.shut = server.map_or(view.client.ended, |s| s.shut);
+        let filtered = self.traced();
+        let http = self.doing.http;
+        let tune = &self.shared.global.tune;
+        let fast = tune.fast_forward && tune.zero_copy_forwarding;
+        // Whether something of the request and of the response has been forwarded fast.
+        let forwarded = view.passed;
+        let proxies = [Some(self.entry.identity.frontend), self.doing.backend];
+        let fins = [0, 1].map(|at| {
+            let proxy = proxies[at].map(|at| &self.shared.proxies[at].timeouts);
+            let fin = proxy.map_or(0, |t| if at == 0 { t.client_fin } else { t.server_fin });
+            if http { 0 } else { fin }
+        });
+        for (back, end) in [&mut view.client, &mut view.server].into_iter().enumerate() {
+            if end.ended {
+                // SC_FL_EOS and SC_FL_EOI for SC_FL_RCV_ONCE, SE_FL_EOI and SE_FL_EOS
+                end.flags = end.flags & !0x400 | 0x0004_0002;
+                end.endpoint = end.endpoint & !0x0004_0000 | 0x0000_c000;
+                // SE_FL_MAY_FASTFWD_PROD, which an end of HTTP keeps only if it has not used it.
+                if http && !filtered {
+                    let kept = if forwarded[back] { 0 } else { 0x0020_0000 };
+                    end.endpoint = end.endpoint & !0x0020_0000 | kept;
+                }
+                end.sub &= !1;
+                end.rex = None;
+            }
+            if end.shut {
+                // SC_FL_SHUT_DONE, SE_FL_SHWN
+                end.flags |= 0x0002_0000;
+                end.endpoint |= 0x0400;
+                // IOBUF_FL_EOI, of what the other end has forwarded fast.
+                if forwarded[1 - back] && !filtered && fast {
+                    end.iobuf = 0x10;
+                }
+            }
+            // `mode tcp` gives `timeout client-fin` and `server-fin` to an end it has shut.
+            let fin = fins[back];
+            if end.shut && !end.ended && fin != 0 && end.ioto != 0 {
+                let moved = i64::from(fin) - i64::from(end.ioto);
+                (end.rex, end.rto) = (end.rex.map(|at| at + moved), end.rto.map(|at| at + moved));
+                (end.wex, end.wto) = (end.wex.map(|at| at + moved), end.wto.map(|at| at + moved));
+                end.ioto = fin;
+            }
+        }
+        for (channel, ended, analysers) in [
+            (&mut view.request, view.client.ended, 0x0004_0000),
+            (&mut view.response, view.server.ended, 0x2000_0000),
+        ] {
+            if view.client.ended || view.server.ended {
+                channel.flags &= !0x101;
+            }
+            // Its data filters are done with a direction which has ended.
+            if ended && filtered {
+                channel.flags = channel.flags & !0x2000_0000 | 0x8000;
+                channel.analysers = analysers;
+            }
+        }
     }
 
     /// A direction of a tunnel whose peer takes no more: the side which writes waits for room
@@ -125,9 +291,40 @@ impl Described<'_> {
         let [to_client, to_server] = full;
         if let Some(socket) = to_client {
             self.hold(&mut view.client, &mut view.server, socket);
+            self.fill(view, true);
         }
         if let Some(socket) = to_server {
             self.hold(&mut view.server, &mut view.client, socket);
+            if !self.doing.http {
+                self.fill(view, false);
+            }
+        }
+    }
+
+    /// The full buffer of a direction which waits: the channel's in `mode tcp`, and the
+    /// multiplexer's own towards a client of HTTP/1. Splicing has a pipe for it.
+    fn fill(&self, view: &mut View, response: bool) {
+        let (channel, option) = match response {
+            true => (&mut view.response, Flags::SPLICE_RESPONSE),
+            false => (&mut view.request, Flags::SPLICE_REQUEST),
+        };
+        let proxies = [Some(self.entry.identity.frontend), self.doing.backend];
+        let mut proxies = proxies.into_iter().flatten();
+        if self.shared.global.splice
+            && proxies.any(|at| self.shared.proxies[at].options.on.contains(option))
+        {
+            return;
+        }
+        let size = u64::from(self.shared.global.tune.bufsize);
+        if !self.doing.http {
+            (channel.held, channel.unsent) = (size, size);
+        } else if self.entry.identity.front.mux == Mux::H1 {
+            view.client.full = true;
+            let proxy = &self.shared.proxies[self.entry.identity.frontend];
+            view.client.task = view
+                .client
+                .wex
+                .map(|left| left + i64::from(proxy.timeouts.client) - i64::from(view.client.ioto));
         }
     }
 
@@ -210,6 +407,7 @@ impl Described<'_> {
             view.response.flags = 0x8000_8000;
         }
         self.streaming(view, [request, response]);
+        self.as_it_ends(view, [request, response]);
     }
 
     /// CF_STREAMER and CF_STREAMER_FAST, of a direction whose reads have filled three buffers.

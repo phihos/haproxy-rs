@@ -103,6 +103,10 @@ pub struct Carried {
     pub sent_ago: u32,
     /// Milliseconds since data last arrived.
     pub received_ago: u32,
+    /// The peer has shut its side down and all it had sent has been read (TCP only).
+    pub ended: bool,
+    /// This end has been shut down for writing (TCP only).
+    pub shut: bool,
 }
 
 /// [`Carried`] of socket `fd`. `connected` is for one which this process has connected, of which
@@ -146,7 +150,12 @@ pub fn carried(fd: RawFd, connected: bool) -> Carried {
             _ => 0,
         }
     };
-    carried.read = wide(128).saturating_sub(queued(libc::FIONREAD));
+    let unread = queued(libc::FIONREAD);
+    // `tcpi_state`: a FIN has come in TIME_WAIT, CLOSE_WAIT, LAST_ACK and CLOSING, and one has
+    // gone in FIN_WAIT1, FIN_WAIT2, TIME_WAIT, LAST_ACK and CLOSING.
+    carried.ended = matches!(info[0], 6 | 8 | 9 | 11) && unread == 0;
+    carried.shut = matches!(info[0], 4..=6 | 9 | 11);
+    carried.read = wide(128).saturating_sub(unread);
     carried.written = (wide(120) + queued(libc::TIOCOUTQ)).saturating_sub(connected.into());
     carried
 }
