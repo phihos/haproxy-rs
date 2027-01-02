@@ -66,6 +66,8 @@ ROWS = {
     "kept, 8 streams": row(8, 20000, how="always"),
     "kept, 8 conns": row(8, 20000),
     "kept, 64 streams": row(64, 30000, how="always"),
+    # More streams than one connection is allowed by default: both sides are told.
+    "kept, 256 streams": row(256, 60000, how="always"),
     "kept, 500 conns": row(500, 20000),
     "new, full": row(8, 2000, srv="no-ssl-reuse", close=True),
     "new, resumed": row(8, 2500, close=True),
@@ -86,7 +88,9 @@ rows = MAIN if not args.rows else list(ROWS) if args.rows == "all" else args.row
 
 def configs(r, n):
     body = f"  default_backend o\nbackend o\n  http-reuse safe\n  server o 127.0.0.1:{ORIGIN}\n"
+    many = r["conns"] if r["how"] == "always" and r["conns"] > 100 else 0
     lis = f"""global
+{f"  tune.quic.fe.stream.max-concurrent {many}" if many else ""}
   nbthread {n}
   limited-quic
   maxconn 9000
@@ -102,6 +106,7 @@ frontend f
     srv = f"server s quic4@127.0.0.1:{port} ssl verify none alpn h3 sni str(a.example) {r['srv']}"
     retry = "  retry-on 0rtt-rejected conn-failure\n" if "allow-0rtt" in r["srv"] else ""
     cli = f"""global
+{f"  tune.quic.be.stream.max-concurrent {many}" if many else ""}
   nbthread {args.client_threads}
   tune.rcvbuf.backend 4m
   tune.rcvbuf.server 4m
