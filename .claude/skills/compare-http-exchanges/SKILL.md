@@ -598,6 +598,12 @@ picks one of three queues by chance.
 - Under valgrind ours does not get to its start where it uses TLS: graviola panics on the CPU it is shown. For time
   spent loading, compare sizes and variants of the configuration instead.
 
+## Lists of expressions
+
+`scripts/regex_lists.py` (its docstring has the rows and the method) measures `-m reg` lists against the reference and,
+with `big`, what ten times the size does under changes. A figure "above a plain request" of one run after another was
+noise of several microseconds either way: all binaries up at once, asked in turns, the least of 15 rounds.
+
 ## What rules and Lua cost
 
 `scripts/rules_cost.py LABEL=BINARY...` (reference first) has one frontend a kind of rule, converter, matching method,

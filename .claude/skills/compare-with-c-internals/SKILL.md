@@ -204,6 +204,8 @@ the library's answers:
 - To tell a rule of the syntax from one of the optimizer, compile the same pattern with `(*NO_AUTO_POSSESS)` or
   `(*NO_START_OPT)` and compare the library with itself. The library's answer counts.
 - A panic of a matching library shows in the harness as `PANIC`: subjects come from the network, so none may be left.
+- `SCREEN` means that a subject matched and held none of `Regex::required_literals()`, by which long lists leave
+  patterns out (`pattern/screen.rs`): run `diff.py` after a change to `regex/literals.rs` or the tree.
 - `LIMITED=.6` gives most patterns small limits (`(*LIMIT_MATCH=k)`), which shows whether frames are counted as the
   library counts them; `DEEP=1` makes long subjects over few letters, `WIDE=.7` mostly UTF and UCP patterns.
 - Where a frame is made and what is possessified shows only under a small limit: `scripts/regex/limits.py MODE SEED
