@@ -1,5 +1,5 @@
 title = "Arguments of keywords which Lua calls, and filter calls where nothing new has come"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["lua-call-cost", "filtered-copies"]
 touches = ["crates/hap-sample/", "crates/hap-lua/src/api/", "crates/hap-proxy/src/stream/filtering.rs"]
