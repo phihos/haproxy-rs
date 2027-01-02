@@ -1,5 +1,5 @@
 title = "Memory of a standing tunnel, the rest: WebSockets over HTTP/1, mode tcp, after a download"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["tcp-paths"]
 touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-net/src/"]
