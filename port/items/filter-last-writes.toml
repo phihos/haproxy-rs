@@ -1,0 +1,15 @@
+title = "Filters: which write meets the trailers at some sizes"
+status = "ready"
+priority = 13
+depends_on = ["filter-read-room"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_make_trailers()", "src/stream.c: process_stream()", "src/http_ana.c: http_request_forward_body()"]
+vtc = []
+details = """
+filter-read-room brought reads of a filtered body to C's sizes. Only filters which pass a body with trailers in parts of a few bytes (Lua, `msg:forward(3)`) still differ, `sizes.py` of compare-filters:
+1. `forward - req`, chunked with a trailer: 200 in C and 500 in ours at 15250, 15350, 16250; the other way round at 16000, 16100, 100002. At 15250 the calls are equal until the last 6 bytes, then ours makes 3 fewer: trace the pacing of writes (filters/sends.rs) against C's wakes.
+2. Responses, log state only: `forward` 100000, 100001, 189449 (`--` in C, `SD` in ours), 85406 (the other way round); `limit:3` the same and 10000, 200000.
+3. A chunked PUT of 30 bytes with a trailer: one more call with nothing in ours. `set req` 40000 over HTTP/1: C reads a second buffer before its 400 (30576 bytes in the log, ours 16273).
+4. Not yet compared: HTTP/3, bodies in several pieces, `upper_hold`.
+"""
