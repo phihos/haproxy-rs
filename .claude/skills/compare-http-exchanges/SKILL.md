@@ -1712,3 +1712,17 @@ itself, which a child of another test's `spawn` held until its `exec()`: `common
   with it the pipe of the command: find it by the config path (`pgrep -f`) and kill that pid.
 - Ours makes the first read of a connection without asking the poller: a second read in the same turn reports nothing
   waiting although more is there. Cases whose head fills the read buffer show it in what a data filter is handed.
+
+## CPU which the instruction count does not show
+
+Before taking an instruction gap from an earlier report, count it again on a shipped build beside the reference: `icount.py`
+works on shipped binaries (they have symbols), and the gap of "half as many again" in the stream engine was one of builds
+without the profile (2 January 2027: a kept request 34.7k and 40.2k, HTTP/2 43.2k and 44.9k, ours first). Where CPU still
+differs, look at the samples of the load which shows it (`STREAMS=64 CONNS=1 N=200000 RECORD=DIR saturate.py`, then
+`perf report -i DIR/NAME-1.data --no-children --sort dso,sym`). A walk over a list costs far more than its instructions
+say: looking through 64 idle server connections was 1.1k instructions and a tenth of the samples. `icount.py` sends a batch
+and waits for it; for continuous streams run `h2load` by hand against the proxy under callgrind, with
+`VALGRIND_OPTS=--cache-sim=yes` for the instruction cache (`I1mr`: 1.9k a request against C's 0.6k).
+
+How often a stream's task runs for a request needs no tracing: `%[cpu_calls]` in both `log-format` strings (2, 2, 3 and 2
+for GET, POST in one write, POST in two and HTTP/2, ours as C's).
