@@ -416,3 +416,6 @@ p50 did not change.
 **tcp-paths, 2 January 2027.** Small exchanges through `mode tcp`, by SNI and over WebSockets cost C's CPU or less. An idle tunnel held its two
 buffers for life: kB, C / before / after: `mode tcp` 3.7 / 47.9 / 7.1, with TLS at the bind line 31.8 / 62.6 / 17.6, WebSocket over HTTP/1 5.0 /
 21.6 / 15.4, over HTTP/2 27.0 / 26.1 / 19.3. An empty buffer now goes to a list of its thread.
+
+**filters-rare, 2 January 2027.** Filters get two reads of small chunks at once, as in C: chunks a compressed response leaves in, C / before / after:
+300,000 of 1 byte 57 / 114 / 58 (7016 / 9525 / 7096 bytes), 5,000 of 100 bytes 34 / 40 / 36, 2,000 of 1000 bytes 132 / 163 / 148.
