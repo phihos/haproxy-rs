@@ -334,7 +334,11 @@ pub(super) fn send_request(
                 let _ = server.shutdown().await;
             }
             if progress.client_unheard.get() {
-                std::future::pending::<()>().await;
+                // Where only the response's end is lost, C still ends the stream at a reset.
+                if !progress.end_lost.get() {
+                    std::future::pending::<()>().await;
+                }
+                client.reset().await;
             }
         }
         if progress.client_over.get() {

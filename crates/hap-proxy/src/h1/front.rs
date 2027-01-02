@@ -261,6 +261,7 @@ impl Client for Front {
             empties: false,
             room: None,
             ignore_close: *ignore_close,
+            failed: false,
             tunnel_attempt,
             refused_body,
             glitches: &self.glitches,
@@ -431,6 +432,8 @@ pub struct H1Request<'a> {
     /// What the server's multiplexer takes in one piece, if it is read for that.
     room: Option<usize>,
     ignore_close: bool,
+    /// A read has found the connection broken.
+    failed: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
     refused_body: &'a mut Option<Box<Refused>>,
@@ -672,7 +675,11 @@ impl Request for H1Request<'_> {
                 Err(ReadError::Closed) if self.stays_after_close() => {
                     std::future::pending::<()>().await;
                 }
-                Err(_) => break,
+                Err(error) => {
+                    // Said once by the socket, which shows no error behind it.
+                    self.failed |= matches!(error, ReadError::Failed);
+                    break;
+                }
             }
         }
     }
@@ -691,6 +698,14 @@ impl Request for H1Request<'_> {
             biased;
             () = self.gone(None) => {}
             () = hung_up => {}
+        }
+    }
+
+    async fn reset(&mut self) {
+        match &self.socket.hang_up {
+            _ if self.failed => {}
+            Some(socket) if socket.failed().await.is_ok() => {}
+            _ => std::future::pending().await,
         }
     }
 

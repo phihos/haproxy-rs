@@ -142,6 +142,12 @@ pub trait Request {
         false
     }
 
+    /// Waits for the client's connection to fail, which over HTTP/1 a reset does also behind a close of its
+    /// side. A stream of its own over HTTP/2 or HTTP/3 has nothing to fail once its response has ended.
+    async fn reset(&mut self) {
+        std::future::pending().await
+    }
+
     /// Like [`Request::gone`], for a request which will never be read further: over HTTP/1 the client's
     /// leaving is seen although what it sent before is still unread.
     async fn gone_unread(&mut self) {

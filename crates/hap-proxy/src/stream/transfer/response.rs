@@ -1549,7 +1549,7 @@ pub(super) fn receive_response<'r>(
                                 look_again(source, None).await,
                                 Err(ReadError::Closed | ReadError::Failed)
                             );
-                        let unheard = &progress.client_unheard;
+                        let unheard = (&progress.client_unheard, &progress.end_lost);
                         rarely(filtering::end_unseen(cell, unheard, shut, client_timeout)).await;
                         return Ok(());
                     }

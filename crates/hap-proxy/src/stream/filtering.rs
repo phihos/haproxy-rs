@@ -440,11 +440,12 @@ pub(super) async fn end_waiting(stream: &mut Stream<'_>, from: Direction) {
 /// the request's side hears of, ends the stream. C: http_ana.c: http_response_forward_body
 pub(super) async fn end_unseen(
     stream: &RefCell<&mut Stream<'_>>,
-    client_unheard: &Cell<bool>,
+    (client_unheard, end_lost): (&Cell<bool>, &Cell<bool>),
     server_shut: bool,
     client_timeout: Option<Duration>,
 ) {
     client_unheard.set(client_timeout.is_some());
+    end_lost.set(true);
     if !server_shut {
         match client_timeout {
             Some(limit) => sleep_until(Instant::now() + limit).await,
