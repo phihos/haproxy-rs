@@ -79,11 +79,14 @@ struct Flow {
     body: Body,
     /// The peer which is written to is one of HTTP/2 or HTTP/3.
     multiplexed: bool,
-    /// The bytes of data which have come to the filters.
-    taken: usize,
     /// What the removed blocks of a head still take of C's buffer while data which came with that head is
     /// held: C clamps to the free space before it packs the message (`htx_add_data`).
     holes: usize,
+    /// The bytes which have left the front of C's buffer since it was last empty: a data block gets no room
+    /// back for them (`htx_cut_data_blk`), and what is read is appended behind it.
+    spent: usize,
+    /// Of those, what has left at each of the last two looks which passed something on.
+    recent: [usize; 2],
     /// How an HTTP/1 message said how long it is, before any filter changed that.
     framing: Option<Framing>,
     /// What is held keeps a block of its own in C's buffer, and what is read next pays for its own.
@@ -167,7 +170,8 @@ pub(crate) struct Chain {
     looked_again: Cell<bool>,
     /// The server's side is shut, as the filters are asked a last time.
     shut: Cell<bool>,
-    bufsize: usize,
+    /// `tune.maxrewrite`, which is kept free of what is read.
+    rewrite: usize,
     /// A fault of the look which C has after it has written the request's head (see [`Chain::fail_later`]).
     failed_later: Cell<Option<Failed>>,
     info: Rc<StreamInfo>,
@@ -265,7 +269,7 @@ impl Chain {
             traced: Cell::new(false),
             looked_again: Cell::new(false),
             shut: Cell::new(false),
-            bufsize: shared.global.tune.bufsize as usize,
+            rewrite: shared.global.tune.max_rewrite.max(0) as usize,
             failed_later: Cell::new(None),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
@@ -824,15 +828,23 @@ impl Chain {
         self.state.borrow().flows[side(direction)].apart
     }
 
-    /// The bytes of the buffer which what is held back takes: those of the body, and what a head which
-    /// came with it has left there.
+    /// The bytes of the buffer which what is held back takes: those of the body and what a head which
+    /// came with it has left there, or, if that is more, all that has come since the buffer was empty, less
+    /// the room which is kept free anyway: C's reads end where the buffer does (`htx_add_data`), and have
+    /// all of it again only once it is empty.
     pub fn held(&self, direction: Direction) -> usize {
         let flow = &self.state.borrow().flows[side(direction)];
         let block = match flow.apart && flow.body.len() > 0 {
             true => BLOCK_OVERHEAD,
             false => 0,
         };
-        flow.body.len() + flow.holes + block
+        let used = flow.body.len() + flow.holes + block;
+        match flow.body.len() {
+            0 => used,
+            // Where the data behind what has left reaches the end of the buffer, that limits the read
+            // and no longer what is used of it.
+            len => used.max(len + flow.holes + flow.spent.saturating_sub(self.rewrite)),
+        }
     }
 
     /// Whether the last [`Chain::payload`] passed anything on, for which C forwards and then calls the
@@ -870,6 +882,12 @@ impl Chain {
         // A trailer field passed in part moves on with nothing to write.
         let unwritten = flow.moved && given.is_empty();
         let (now, writes) = flow.sends.pace(given, last, idle, flow.body.torn);
+        // C packs the request's buffer at the first read it makes with the head and what has been
+        // passed on so far written (`sc_conn_recv`), which gives that room back.
+        // What the last two writes of that wake take is still in front of it then.
+        if flow.sends.first_wake_over() && direction == Direction::Request {
+            (flow.spent, flow.holes) = (flow.recent.iter().sum(), 0);
+        }
         flow.moved = writes || unwritten;
         // What waits has not met the multiplexer, and the end may pass with it.
         if flow.sends.holds() && !flow.multiplexed {
@@ -983,6 +1001,9 @@ impl Chain {
             let count = self.filters.borrow().len();
             let flow = &mut state.flows[side];
             flow.passed.resize(count, 0);
+            if flow.body.len() == 0 {
+                flow.spent = 0;
+            }
             let first = !std::mem::replace(&mut flow.in_body, true);
             (
                 std::mem::take(&mut flow.body),
@@ -999,8 +1020,6 @@ impl Chain {
         for block in message.take_body() {
             match block {
                 Block::Data(data) => {
-                    let flow = &mut self.state.borrow_mut().flows[side];
-                    flow.taken = flow.taken.saturating_add(data.len());
                     body.push_data(data);
                 }
                 block => body.push_trailer(block),
@@ -1026,6 +1045,10 @@ impl Chain {
             flow.apart |= flow.framing == Some(Framing::Chunked)
                 || with_head && flow.framing == Some(Framing::Close);
         }
+        let head_blocks = match first && headers > 0 {
+            true => out.blocks().map(Block::size).sum(),
+            false => 0,
+        };
         let headers = if first { headers } else { 0 };
         // How far the last filter had come.
         let before = list.last().map_or(0, |&at| passed[at]);
@@ -1033,13 +1056,6 @@ impl Chain {
         let mut failed = None;
         // The end is hidden from the filters behind one which holds it.
         let ends = body.ended;
-        // How C's writes fall to the trailers has been compared for a response of a buffer, and of two
-        // over HTTP/1. A longer one ends as if they had passed in one. A request's analyser keeps it.
-        let unproven = {
-            let flow = &self.state.borrow().flows[side];
-            let buffers = if flow.multiplexed { 1 } else { 2 };
-            direction == Direction::Response && flow.taken >= buffers * self.bufsize
-        };
         let (mut held_end, mut again) = (false, false);
         // The fetches of a script's first call still find the head in the stream.
         let shown = match &mut target {
@@ -1112,7 +1128,6 @@ impl Chain {
             *passed = passed.saturating_sub(gone);
         }
         body.ended = ends;
-        body.unending &= !unproven;
         let moved = failed.is_none() && (upto > before || again);
         // An end which is lost holds back a request's. A response's has gone to the client with the
         // trailers, which an HTTP/2 one is told by this; that the filters never learn of it ends the
@@ -1133,6 +1148,12 @@ impl Chain {
             let flow = &mut state.flows[side];
             if body.len() == 0 {
                 flow.holes = 0;
+            }
+            // A request gets the head back: C packs its message once it has edited it.
+            // With the head its blocks leave the front, whose entries in C's table stay too.
+            flow.spent += gone + head_blocks;
+            if gone > 0 {
+                flow.recent = [flow.recent[1], gone];
             }
             flow.body = body;
             flow.sends.starts_block(starts);

@@ -18,9 +18,36 @@ pub(crate) struct Sends {
     left: Option<Message>,
     /// The data passed on last starts where a block does, so it does not join what waits.
     starts: bool,
+    /// A wake has ended with its writes used up, which has happened once at least.
+    ended: Ended,
+}
+
+/// How far the first wake which used up its writes has been told of.
+#[derive(Default, PartialEq)]
+enum Ended {
+    #[default]
+    None,
+    Now,
+    Told,
 }
 
 impl Sends {
+    /// True once: behind the first wake which has used up its writes.
+    pub fn first_wake_over(&mut self) -> bool {
+        let now = self.ended == Ended::Now;
+        if now {
+            self.ended = Ended::Told;
+        }
+        now
+    }
+
+    fn end_wake(&mut self) {
+        (self.count, self.asked) = (0, true);
+        if self.ended == Ended::None {
+            self.ended = Ended::Now;
+        }
+    }
+
     /// The writes go to a connection which is new.
     pub fn fresh(&mut self) {
         self.spare = true;
@@ -91,11 +118,11 @@ impl Sends {
         }
         if self.count == 2 && std::mem::take(&mut self.spare) {
             // It ends the wake. The one which follows is the stream's own too.
-            (self.count, self.asked) = (0, true);
+            self.end_wake();
             return (passed, true);
         }
         if self.count == 2 && !last {
-            (self.count, self.asked) = (0, true);
+            self.end_wake();
             let room = Message::new(u32::MAX as usize);
             self.left = Some(passed);
             return (room, true);

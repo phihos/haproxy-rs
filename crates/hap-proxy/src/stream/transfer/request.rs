@@ -459,9 +459,10 @@ async fn forward_body(
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
     // What is held stays in C's buffer, which leaves that much less room for more.
-    let room = || match filtered.map_or(0, |f| f.held(Direction::Request)) {
-        0 => Message::new(shared.message_capacity()),
-        held => Message::new(limit.saturating_sub(held)),
+    // A filter's data keeps `tune.maxrewrite` free like any other which has not been passed on.
+    let room = || match filtered {
+        None => Message::new(shared.message_capacity()),
+        Some(f) => Message::new(limit.saturating_sub(f.held(Direction::Request))),
     };
     let mut message = room();
     // What the filters held back before the server was connected goes first.
